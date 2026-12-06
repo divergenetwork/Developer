@@ -475,7 +475,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "developer-sandbox"
+name = "developer-sandbox-rust-tool"
 version = "0.1.0"
 dependencies = [
  "axum",

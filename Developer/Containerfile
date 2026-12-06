@@ -26,7 +26,7 @@ WORKDIR /build
 # there, and only this one is built.
 COPY Cargo.toml Cargo.lock ./
 COPY Developer Developer
-COPY Developer-Sandbox Developer-Sandbox
+COPY Developer-Sandbox-Rust-Tool Developer-Sandbox-Rust-Tool
 
 RUN cargo build --release --locked -p developer
 

@@ -1,8 +1,8 @@
-# Developer: a tool for developing Diverge tools, and the sandbox it
+# Developer: a tool for developing Diverge tools, and the sandboxes it
 # deploys them into. Each member is one of its images.
 [workspace]
 resolver = "3"
-members = ["Developer", "Developer-Sandbox"]
+members = ["Developer", "Developer-Sandbox-Rust-Tool"]
 
 [workspace.package]
 edition = "2024"
