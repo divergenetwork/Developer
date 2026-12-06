@@ -1,0 +1,26 @@
+# The project a Rust tool sandbox starts from: a Diverge tool, hello
+# world. It is copied into the sandbox's image as `/project`, and is its
+# own Cargo project, in no workspace.
+# Its own workspace root, wherever it sits.
+[workspace]
+
+[package]
+name = "project"
+publish = false
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "project"
+path = "src/main.rs"
+
+[dependencies]
+# The container's contract with the proxy beside it.
+diverge-sdk = { version = "1.0.3" }
+# The program's door: `/register`, and the MCP server at `/mcp`.
+axum = { version = "0.8.9" }
+rmcp = { version = "3.11.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+schemars = { version = "1.2.3" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+tokio = { version = "1.54.1", default-features = false, features = ["net", "rt-multi-thread"] }
