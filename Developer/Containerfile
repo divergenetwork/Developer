@@ -1,0 +1,45 @@
+# Developer's image: a musl binary on Alpine.
+#
+# The container proxy is NOT in this image. The host injects it at
+# runtime, beside the program.
+#
+# Build from this repository's ROOT, since the crate is a member of its
+# workspace:
+#
+#     podman build -f Developer/Containerfile .
+#
+# The Diverge SDK comes from crates.io, so the build needs the network
+# and nothing else beside this repository.
+#
+# Digests as Diverge's own example images pin them; bump deliberately.
+
+# rust:1.98.0-alpine3.24: the musl toolchain is the image's default
+# target, so what it builds runs on the Alpine below.
+FROM docker.io/library/rust:1.98.0-alpine3.24@sha256:a10e64dd139b7387337c7fbe8aca31b959b57b2fd4c8ae20a02cf1d6ea424dce AS build
+
+# A C toolchain, for any dependency that compiles C.
+RUN apk add --no-cache build-base
+
+WORKDIR /build
+
+# The whole workspace: its manifest names every member, so each is
+# there, and only this one is built.
+COPY Cargo.toml Cargo.lock ./
+COPY Developer Developer
+COPY Developer-Sandbox Developer-Sandbox
+
+RUN cargo build --release --locked -p developer
+
+# alpine:latest, by digest.
+FROM docker.io/library/alpine@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
+
+COPY --from=build /build/target/release/developer /usr/local/bin/developer
+
+# The image's arguments schema and its description, read by the proxy.
+COPY Developer/.diverge /.diverge
+
+# Developer's own server, on the loopback: 8080, or whatever `PORT`
+# names. Nothing is exposed: the proxy the host injects is the only
+# thing that dials it, and it is beside it.
+
+ENTRYPOINT ["/usr/local/bin/developer"]
