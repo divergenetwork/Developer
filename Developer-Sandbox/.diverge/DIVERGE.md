@@ -1,12 +1,12 @@
 ---
 {
   "type": "tool",
-  "name": "developer-sandbox-rust-tool",
-  "description": "A sandbox for developing a Diverge tool in Rust. For now, hello world.",
+  "name": "developer-sandbox",
+  "description": "A sandbox for developing Diverge tools and agents. For now, hello world.",
   "schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Arguments",
-    "description": "The arguments a Developer-Sandbox-Rust-Tool tool is made with.\n\nNone. `{}` is the one value; any member is refused, so a misspelled\nsetting is never silently ignored.",
+    "description": "The arguments a Developer-Sandbox tool is made with.\n\nNone. `{}` is the one value; any member is refused, so a misspelled\nsetting is never silently ignored.",
     "type": "object",
     "additionalProperties": false
   },
@@ -16,9 +16,9 @@
   "scope": "instance"
 }
 ---
-# Developer-Sandbox-Rust-Tool
+# Developer-Sandbox
 
-A sandbox for developing a Diverge tool in Rust. For now, hello world.
+A sandbox for developing Diverge tools and agents. For now, hello world.
 The project it starts from, itself a hello world tool, is in the image
 at `/project`. Source:
 [github.com/divergenetwork/Developer](https://github.com/divergenetwork/Developer).

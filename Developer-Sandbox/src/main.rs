@@ -1,4 +1,4 @@
-//! Developer-Sandbox-Rust-Tool, as a tool container: for now, hello world.
+//! Developer-Sandbox, as a tool container: for now, hello world.
 //!
 //! The program is an HTTP server on the container's loopback, at the
 //! port [`diverge_sdk::container_proxy::inside::port()`] names: `POST
@@ -22,12 +22,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// The image's name, as its MCP server states it.
-const NAME: &str = "developer-sandbox-rust-tool";
+const NAME: &str = "developer-sandbox";
 
 /// What `hello` answers.
-const GREETING: &str = "Hello from Developer-Sandbox-Rust-Tool!";
+const GREETING: &str = "Hello from Developer-Sandbox!";
 
-/// The arguments a Developer-Sandbox-Rust-Tool tool is made with.
+/// The arguments a Developer-Sandbox tool is made with.
 ///
 /// None. `{}` is the one value; any member is refused, so a misspelled
 /// setting is never silently ignored.

@@ -3,7 +3,7 @@
 # `latest`.
 #
 # It is not run by itself. Each image has a workflow of its own that
-# calls it, run by hand: `release-developer.yml` for Developer, `release-developer-sandbox-rust-tool.yml` for Developer-Sandbox-Rust-Tool.
+# calls it, run by hand: `release-developer.yml` for Developer, `release-developer-sandbox.yml` for Developer-Sandbox.
 #
 # WHAT IT PUBLISHES
 #

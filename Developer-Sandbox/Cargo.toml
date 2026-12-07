@@ -1,5 +1,5 @@
 [package]
-name = "developer-sandbox-rust-tool"
+name = "developer-sandbox"
 publish = false
 version = "0.1.0"
 edition.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [[bin]]
-name = "developer-sandbox-rust-tool"
+name = "developer-sandbox"
 path = "src/main.rs"
 
 [dependencies]

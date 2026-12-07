@@ -1,4 +1,4 @@
-# The project a Rust tool sandbox starts from: a Diverge tool, hello
+# The project a sandbox starts from: a Diverge tool, hello
 # world. It is copied into the sandbox's image as `/project`, and is its
 # own Cargo project, in no workspace.
 # Its own workspace root, wherever it sits.

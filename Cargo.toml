@@ -2,7 +2,7 @@
 # deploys them into. Each member is one of its images.
 [workspace]
 resolver = "3"
-members = ["Developer", "Developer-Sandbox-Rust-Tool"]
+members = ["Developer", "Developer-Sandbox"]
 
 [workspace.package]
 edition = "2024"

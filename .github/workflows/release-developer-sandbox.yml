@@ -1,17 +1,17 @@
-# Releases Developer-Sandbox-Rust-Tool's image, `developer-sandbox-rust-tool`, to registry.diverge.network,
+# Releases Developer-Sandbox's image, `developer-sandbox`, to registry.diverge.network,
 # by hand: Actions, this workflow, Run workflow.
 #
-# Its version is the `version` of `Developer-Sandbox-Rust-Tool/Cargo.toml`. It is tagged
+# Its version is the `version` of `Developer-Sandbox/Cargo.toml`. It is tagged
 # with that and with `latest`. What it does is `release-image.yml`.
 
-name: release developer-sandbox-rust-tool
+name: release developer-sandbox
 
 on:
   workflow_dispatch:
 
 # One release of this image at a time, and none cut short.
 concurrency:
-  group: release-developer-sandbox-rust-tool
+  group: release-developer-sandbox
   cancel-in-progress: false
 
 permissions:
@@ -22,5 +22,5 @@ jobs:
   release:
     uses: ./.github/workflows/release-image.yml
     with:
-      image: developer-sandbox-rust-tool
-      folder: Developer-Sandbox-Rust-Tool
+      image: developer-sandbox
+      folder: Developer-Sandbox
