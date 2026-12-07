@@ -1,17 +1,16 @@
-//! `list_providers`: the providers the daemon has a record of, in
+//! `list_providers`: the providers an image can be pushed to, in
 //! alphabetical order, a page at a time.
 //!
 //! A push names the provider it goes to, and this is where an agent
-//! finds one: each provider with its identity, whether the daemon is
-//! connected to it, whether it keeps a Store to push into and how much
-//! room that has, and the platforms it runs containers on.
+//! finds one. Only a provider a push would work on is listed: see
+//! [`takes_a_push`].
 
 use std::cmp::Ordering;
 
 use diverge_sdk::container_proxy::inside::Client;
 use diverge_sdk::daemon::endpoints::providers::Status;
 use diverge_sdk::daemon::endpoints::providers::list::client::execute::execute;
-use diverge_sdk::daemon::endpoints::providers::list::client::request::Frame as Request;
+use diverge_sdk::daemon::endpoints::providers::list::client::request::{Filter, Frame as Request};
 use diverge_sdk::daemon::endpoints::providers::list::server::response::{Frame as Answer, Provider as Record};
 use futures_util::StreamExt as _;
 use serde::Deserialize;
@@ -92,22 +91,20 @@ fn page<T>(sorted: Vec<T>, list: &List, identity: impl Fn(&T) -> (&str, &str)) -
     (sorted.into_iter().skip(start).take(taken).collect(), start > 0, start + taken < total)
 }
 
-/// One provider, as the list answers it. The rules:
+/// Whether an image can be pushed to the provider now. The rules:
 ///
-/// 1. `provider` is its identity, as `push_image` takes it.
-/// 2. `status` is `connected`, `disconnected` or `different_version`.
-///    Only a connected one can be pushed to. One that is not says
-///    `reason`, where the daemon has one.
-/// 3. `version`, `store`, `platforms` and the room it has are what the
-///    provider answered the daemon, so they are there only while the
-///    daemon holds a connection to it.
-/// 4. `store` is whether it keeps a Store, which a push goes into;
-///    `store_free_bytes` is the room left in it.
-/// 5. `platforms` are the ones it runs containers on: an image of
-///    another platform can be pushed to it and not run on it. Absent,
-///    it runs no containers.
-/// 6. `container_memory_free_bytes` and `container_disk_free_bytes`
-///    are the room it has for a container, where it runs them.
+/// 1. The daemon works with it: its record is enabled.
+/// 2. The daemon holds a connection to it that it uses: one of
+///    another version than the daemon's is used for nothing.
+/// 3. It keeps a Store, which is what a push goes into.
+fn takes_a_push(record: &Record) -> bool {
+    record.enabled && matches!(&record.status, Status::Connected { info } if info.capabilities.images.store.is_some())
+}
+
+/// One provider, as the list answers it: `provider`, its identity as
+/// `push_image` takes it; `description` and `tags`, where its record
+/// has them; and `store_free_bytes`, the room left in its Store,
+/// where the provider has said.
 fn entry(record: &Record) -> Value {
     let mut entry = Map::new();
     entry.insert("provider".to_string(), json!({ "issuer": record.identity.issuer, "subject": record.identity.subject }));
@@ -117,44 +114,19 @@ fn entry(record: &Record) -> Value {
     if !record.tags.is_empty() {
         entry.insert("tags".to_string(), json!(record.tags));
     }
-    entry.insert("enabled".to_string(), json!(record.enabled));
-    let (status, info) = match &record.status {
-        Status::Connected { info } => ("connected", Some(info)),
-        Status::DifferentVersion { info } => ("different_version", Some(info)),
-        Status::Disconnected { reason } => {
-            if let Some(reason) = reason {
-                entry.insert("reason".to_string(), json!(reason));
-            }
-            ("disconnected", None)
-        }
-    };
-    entry.insert("status".to_string(), json!(status));
-    // Rule 3.
-    if let Some(info) = info {
-        entry.insert("version".to_string(), json!(info.version));
-        let store = info.capabilities.images.store.is_some();
-        entry.insert("store".to_string(), json!(store));
-        if let Some(containers) = &info.capabilities.containers {
-            entry.insert("platforms".to_string(), json!(containers.platforms));
-        }
-        if let Some(capacity) = &record.capacity {
-            if store {
-                entry.insert("store_free_bytes".to_string(), json!(capacity.images_disk));
-            }
-            if info.capabilities.containers.is_some() {
-                entry.insert("container_memory_free_bytes".to_string(), json!(capacity.container_memory));
-                entry.insert("container_disk_free_bytes".to_string(), json!(capacity.container_disk));
-            }
-        }
+    if let Some(capacity) = &record.capacity {
+        entry.insert("store_free_bytes".to_string(), json!(capacity.images_disk));
     }
     Value::Object(entry)
 }
 
-/// Every provider the daemon lets the sandbox see: its list, read to
-/// its end, and let go.
+/// Every provider the daemon lets the sandbox see that an image can
+/// be pushed to: its list, read to its end, and let go. The daemon is
+/// asked for the enabled and connected ones, and each is held to
+/// [`takes_a_push`] here.
 async fn records() -> Result<Vec<Record>, String> {
     let handle = Client::new().daemon().await.map_err(|error| format!("the daemon could not be reached: {error}"))?;
-    let (mut answers, cancel) = execute(&handle, &Request::default()).await.map_err(|error| format!("the providers could not be asked of the daemon: {error}"))?;
+    let (mut answers, cancel) = execute(&handle, &Request { filter: Filter { connected: Some(true), enabled: Some(true), ..Filter::default() }, ..Request::default() }).await.map_err(|error| format!("the providers could not be asked of the daemon: {error}"))?;
     let mut records: Vec<Record> = Vec::new();
     let outcome = loop {
         match answers.next().await {
@@ -163,7 +135,7 @@ async fn records() -> Result<Vec<Record>, String> {
                 records.push(record);
             }
             Some(Ok(Answer::Removed(record))) => records.retain(|known| known.identity != record.identity),
-            Some(Ok(Answer::Listed)) => break Ok(records),
+            Some(Ok(Answer::Listed)) => break Ok(records.into_iter().filter(takes_a_push).collect()),
             Some(Ok(Answer::Forbidden)) => break Err("the daemon does not let the sandbox list its providers".to_string()),
             Some(Ok(Answer::Error(error))) => break Err(error.0.to_string()),
             Some(Err(error)) => break Err(error.to_string()),
@@ -174,9 +146,10 @@ async fn records() -> Result<Vec<Record>, String> {
     outcome
 }
 
-/// `list_providers`: a page of the daemon's providers, in the list's
-/// order, as `providers`; and `more_before` and `more_after`, whether
-/// there are providers before the page and after it.
+/// `list_providers`: a page of the providers an image can be pushed
+/// to, in the list's order, as `providers`; and `more_before` and
+/// `more_after`, whether there are such providers before the page and
+/// after it.
 pub async fn list(parameters: List) -> Result<Value, String> {
     if parameters.count == Some(0) {
         return Err("`count` is how many providers to answer at most, and is at least 1".to_string());
@@ -235,39 +208,49 @@ mod tests {
         assert_eq!(asked(List { after: Some(named("e")), ..List::default() }), (letters(&[]), true, false));
     }
 
-    #[test]
-    fn what_a_provider_says() {
-        let record: Record = serde_json::from_value(json!({
+    /// A provider's record: enabled or not, of `status`, with or
+    /// without a Store.
+    fn record(enabled: bool, status: &str, store: bool) -> Record {
+        let images = if store { json!({ "store": {}, "registries": ["docker.io"] }) } else { json!({ "registries": ["docker.io"] }) };
+        let status = match status {
+            "disconnected" => json!({ "type": "disconnected", "reason": "refused" }),
+            other => json!({ "type": other, "info": { "version": "1.0.3", "capabilities": { "containers": { "platforms": ["linux/amd64"] }, "images": images } } }),
+        };
+        serde_json::from_value(json!({
             "identity": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" },
             "direction": "incoming",
             "announcement": false,
             "accept_daemons": false,
             "messageable": false,
-            "enabled": true,
-            "description": "",
+            "enabled": enabled,
+            "description": "the big one",
             "tags": ["gpu"],
             "created": "2026-01-01T00:00:00Z",
             "creator": { "type": "client", "identity": { "issuer": "https://identity.diverge.network", "subject": "ronald.admin" } },
-            "status": { "type": "connected", "info": { "version": "1.0.3", "capabilities": {
-                "containers": { "platforms": ["linux/amd64"] },
-                "images": { "store": {}, "registries": ["docker.io"] }
-            } } },
+            "status": status,
             "capacity": { "volumes_disk": 1, "images_disk": 2, "container_memory": 3, "container_disk": 4, "fuse_disk": 5 }
         }))
-        .expect("a provider's record");
+        .expect("a provider's record")
+    }
+
+    #[test]
+    fn only_a_provider_a_push_works_on_is_listed() {
+        assert!(takes_a_push(&record(true, "connected", true)));
+        assert!(!takes_a_push(&record(false, "connected", true)));
+        assert!(!takes_a_push(&record(true, "connected", false)));
+        assert!(!takes_a_push(&record(true, "different_version", true)));
+        assert!(!takes_a_push(&record(true, "disconnected", true)));
+    }
+
+    #[test]
+    fn what_a_provider_says() {
         assert_eq!(
-            entry(&record),
+            entry(&record(true, "connected", true)),
             json!({
                 "provider": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" },
+                "description": "the big one",
                 "tags": ["gpu"],
-                "enabled": true,
-                "status": "connected",
-                "version": "1.0.3",
-                "store": true,
-                "platforms": ["linux/amd64"],
                 "store_free_bytes": 2,
-                "container_memory_free_bytes": 3,
-                "container_disk_free_bytes": 4,
             })
         );
     }

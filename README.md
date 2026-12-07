@@ -12,7 +12,7 @@ Developer is hello world for now: one tool, `hello`. The sandbox has
 [buildah](https://buildah.io) in its image, and its tools run it:
 `build_image` builds an image from a Containerfile, with its layers
 cached, and answers the image's digest; `list_images` lists what was
-built; `list_providers` lists the daemon's providers; `push_image`
+built; `list_providers` lists the providers one can be pushed to; `push_image`
 pushes an image built there into the daemon's Store on one of them; `image_cache_size` and `clear_image_cache` measure and empty
 the cache.
 

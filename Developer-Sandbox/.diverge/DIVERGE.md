@@ -29,7 +29,7 @@ tools run it and push what it built into Diverge. Source:
 |---|---|
 | `build_image` | builds an image from a Containerfile, and answers its digest |
 | `list_images` | the images in the sandbox, and what each was built from |
-| `list_providers` | the daemon's providers, to choose one to push to |
+| `list_providers` | the providers an image can be pushed to |
 | `push_image` | pushes an image built here into the daemon's Store on a provider |
 | `image_cache_size` | how many bytes buildah's cache takes on the disk |
 | `clear_image_cache` | empties buildah's cache |
@@ -91,8 +91,10 @@ Every image in the sandbox, the newest first. It takes nothing.
 
 ## Where to push: `list_providers`
 
-The providers the daemon has a record of, in alphabetical order by
-subject, a page at a time.
+The providers an image can be pushed to, in alphabetical order by
+subject, a page at a time. A provider a push would not work on is not
+listed: one the daemon is not connected to, one that is disabled, one
+that keeps no Store.
 
 ```json
 { "after": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" }, "count": 20 }
@@ -110,26 +112,14 @@ there are providers before the page and after it.
 ```json
 { "providers": [
   { "provider": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" },
-    "enabled": true, "status": "connected", "version": "1.0.3",
-    "store": true, "store_free_bytes": 53687091200,
-    "platforms": ["linux/amd64"],
-    "container_memory_free_bytes": 4294967296, "container_disk_free_bytes": 17179869184 }
+    "description": "the big one", "tags": ["gpu"], "store_free_bytes": 53687091200 }
 ], "more_before": false, "more_after": false }
 ```
 
 - **`provider`** is the identity `push_image` takes, as it is.
-- **`status`** is `connected`, `disconnected` or `different_version`.
-  Only a connected provider can be pushed to; one that is not says
-  `reason`, where the daemon has one.
-- **`store`** is whether it keeps a Store, which a push goes into, and
-  **`store_free_bytes`** the room left in it.
-- **`platforms`** are the ones it runs containers on. An image of
-  another platform can be pushed to it, and does not run on it.
-- **`container_memory_free_bytes`** and
-  **`container_disk_free_bytes`** are the room it has for a container.
-- `description` and `tags` are there where the provider's record has
-  them. Everything from `version` on is there only while the daemon is
-  connected to the provider.
+- **`description`** and **`tags`** are there where the provider's
+  record has them.
+- **`store_free_bytes`** is the room left in its Store.
 
 ## Pushing: `push_image`
 
