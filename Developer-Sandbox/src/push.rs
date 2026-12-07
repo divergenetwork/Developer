@@ -34,15 +34,6 @@ pub struct Push {
     pub digest: String,
     /// The provider whose Store of the daemon's the image goes into.
     pub provider: Provider,
-    /// Whether the image's layers are compressed, with gzip, before
-    /// they are sent. Absent, `false`: they are sent as they are,
-    /// which takes no time to prepare and more bytes to send. `true`
-    /// is for an image that will be published to a registry from
-    /// there, or sent to a provider far away. The image is then held
-    /// under another digest than the one named here, which the answer
-    /// states.
-    #[serde(default)]
-    pub compress: bool,
 }
 
 /// A provider, by its identity, as the daemon's list of providers
@@ -70,17 +61,18 @@ impl Push {
         None
     }
 
-    /// The arguments `buildah` is run with to write the image `id`
-    /// out as an OCI image layout in `directory`.
-    fn arguments(&self, id: &str, directory: &str) -> Vec<String> {
-        let mut arguments = vec!["push".to_string()];
-        if !self.compress {
-            arguments.push("--disable-compression".to_string());
-        }
-        arguments.push(id.to_string());
-        arguments.push(format!("oci:{directory}"));
-        arguments
-    }
+}
+
+/// The arguments `buildah` is run with to write the image `id` out as
+/// an OCI image layout in `directory`.
+///
+/// `--disable-compression`: the layers are written as they are. In
+/// `buildah`'s storage a layer is its files, and no archive of it is
+/// kept, so compressing would be done again, for every layer, at
+/// every push, and the image would be held under another digest than
+/// the one a build answered.
+fn arguments(id: &str, directory: &str) -> [String; 4] {
+    ["push".to_string(), "--disable-compression".to_string(), id.to_string(), format!("oci:{directory}")]
 }
 
 /// A directory no other push writes its image to.
@@ -99,9 +91,10 @@ fn directory() -> String {
 ///    of the push's own, which is removed when the push ends, however
 ///    it ends.
 /// 2. The digest pushed is the digest of the image as written out,
-///    which is the digest named unless writing it out changed its
-///    manifest, as compressing its layers does. The platform is the
-///    one its config states, and is not asked of the caller.
+///    read from what was written and not taken from the caller: it is
+///    the digest named unless writing the image out changed its
+///    manifest. The platform is the one its config states, and is not
+///    asked of the caller.
 /// 3. A push that ends with the image in the Store answers `digest`,
 ///    which a template names; `pushed`, `false` where the Store held
 ///    it already and nothing moved; `platforms`; and, where it moved,
@@ -122,7 +115,7 @@ pub async fn push(parameters: Push) -> Result<Value, String> {
 async fn written(parameters: &Push, directory: &str) -> Result<Value, String> {
     // Rule 1.
     let id = images::id_of(&parameters.digest).await?;
-    let said = buildah::say(&parameters.arguments(&id, directory)).await?;
+    let said = buildah::say(&arguments(&id, directory)).await?;
     if !said.success {
         return Err(format!("the image could not be written out of buildah's storage, {}:\n{}", said.status, end(&said.output())));
     }
@@ -176,9 +169,8 @@ mod tests {
         let provider = json!({ "issuer": "https://identity.diverge.network", "subject": "ronald.provider" });
         let push = parameters(json!({ "digest": digest, "provider": provider }));
         assert_eq!(push.refused(), None);
-        assert_eq!(push.arguments(&id, "/tmp/x.oci"), ["push", "--disable-compression", id.as_str(), "oci:/tmp/x.oci"]);
-        let push = parameters(json!({ "digest": digest, "provider": provider, "compress": true }));
-        assert_eq!(push.arguments(&id, "/tmp/x.oci"), ["push", id.as_str(), "oci:/tmp/x.oci"]);
+        assert_eq!(arguments(&id, "/tmp/x.oci"), ["push", "--disable-compression", id.as_str(), "oci:/tmp/x.oci"]);
+        assert!(serde_json::from_value::<Push>(json!({ "digest": digest, "provider": provider, "compress": true })).is_err());
     }
 
     #[test]

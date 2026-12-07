@@ -97,8 +97,7 @@ that names its digest runs it there, with no registry.
 ```json
 {
   "digest": "sha256:9f2c…",
-  "provider": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" },
-  "compress": false
+  "provider": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" }
 }
 ```
 
@@ -106,18 +105,14 @@ that names its digest runs it there, with no registry.
   `list_images` lists. Required.
 - **`provider`:** the provider whose Store the image goes into, by
   its identity, as the daemon's list of providers states it. Required.
-- **`compress`:** absent, `false`: the layers are sent as they are.
-  `true` compresses them with gzip first, which takes longer to
-  prepare and sends less: for an image that will be published to a
-  registry from there. The image is then held under another digest
-  than the one named, which the answer states.
 
 It answers `digest`, `pushed`, `platforms` and, where anything moved,
 `bytes`.
 
 - **`digest` is the one a template names.** It is the digest of the
-  image as it was sent: the one named, unless sending changed the
-  image's manifest, as `compress` does.
+  image as it was sent.
+- **The layers are sent as they are, not compressed.** Nothing is
+  spent preparing them.
 - **`pushed`** is `false` where the Store held that image already,
   and nothing moved.
 - **The platform is the image's own**, the one of the machine the
