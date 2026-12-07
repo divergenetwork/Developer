@@ -479,7 +479,9 @@ name = "developer-sandbox"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "bytes",
  "diverge-sdk",
+ "futures-util",
  "rmcp",
  "schemars",
  "serde",
