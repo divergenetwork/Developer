@@ -12,6 +12,7 @@
 mod build;
 mod buildah;
 mod cache;
+mod images;
 mod layout;
 mod push;
 mod tools;
@@ -23,7 +24,7 @@ use axum::Json;
 use axum::http::StatusCode;
 use diverge_sdk::container_proxy::inside::register::request::Request;
 use diverge_sdk::container_proxy::inside::register::response::Response;
-use diverge_sdk::shared::permission::{Grant, Reach, images};
+use diverge_sdk::shared::permission::{self, Grant, Reach};
 use rmcp::model::{CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig};
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -87,10 +88,10 @@ async fn serve() {
 }
 
 /// What the sandbox asks of the daemon: `push` over images, into the
-/// daemon's Store on any provider, which is what `diverge_push` does.
+/// daemon's Store on any provider, which is what `push_image` does.
 /// It asks for nothing else.
 fn permissions() -> Vec<Grant> {
-    vec![Grant::Images(images::Permission::Over { actions: vec![images::Action::Push], within: Reach::Any })]
+    vec![Grant::Images(permission::images::Permission::Over { actions: vec![permission::images::Action::Push], within: Reach::Any })]
 }
 
 /// `POST /register`: arguments that are not [`Arguments`] are `400`; a

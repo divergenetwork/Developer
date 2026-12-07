@@ -1,5 +1,5 @@
-//! The tools: `buildah`, run for the calling agent, and what it built
-//! pushed to the daemon.
+//! The tools: images built with `buildah` for the calling agent,
+//! listed, and pushed to the daemon.
 
 use std::sync::Arc;
 
@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::{build, buildah, cache, push};
+use crate::{build, buildah, cache, images, push};
 
 /// The parameters of a tool that takes none.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -17,34 +17,48 @@ use crate::{build, buildah, cache, push};
 pub struct Nothing {}
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 6] = ["buildah_version", "buildah_info", "buildah_build", "buildah_cache_size", "buildah_cache_clear", "diverge_push"];
+pub const NAMES: [&str; 7] = ["build_image", "list_images", "push_image", "cache_size", "clear_cache", "buildah_version", "buildah_info"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
     vec![
-        tool::<Nothing>("buildah_version", "The version of `buildah` in the sandbox."),
-        tool::<Nothing>("buildah_info", "What `buildah` says of itself and of where it runs: its storage, its host and its registries, as JSON."),
         tool::<build::Build>(
-            "buildah_build",
+            "build_image",
             "Build an image from a Containerfile in the sandbox, with `buildah`. Layers are cached: a step whose inputs have not changed is not run again. \
              `mounts` are directories of yours mounted into every `RUN` step, for what a package manager or a compiler keeps between builds. \
              Answers `digest`, the image's digest; `id`, its id in the sandbox's storage; and `output`, the end of what the build wrote. \
-             A build that fails answers how it ended and the end of what it wrote. A build is never cut short for taking long. \n             To run the image in Diverge, hand `id` to `diverge_push`, and name the image by the digest that answers.",
+             A build that fails answers how it ended and the end of what it wrote. A build is never cut short for taking long. \
+             To run the image in Diverge, hand `digest` to `push_image`.",
         ),
         tool::<Nothing>(
-            "buildah_cache_size",
-            "How many bytes `buildah`'s cache takes on the disk: `storage_bytes`, its images and the layers a build reuses; `cache_mounts_bytes`, what `RUN --mount=type=cache` steps keep; and `total_bytes`. \
+            "list_images",
+            "The images in the sandbox, the newest first: each with its `digest`, which `push_image` takes, its `id`, and when it was made. \
+             One built here also has the `context` and the `containerfile` it was built from, and `built`, when. \
+             Any other was pulled by a build's `FROM`, and has its `names`. The layers a build keeps for its cache are not listed.",
+        ),
+        tool::<push::Push>(
+            "push_image",
+            "Push an image built here into the daemon's Store on a provider, where Diverge runs it from: \
+             an agent or a tool is then made from a template that names its digest, with no registry. \
+             `digest` is the one `build_image` answered or `list_images` lists; `provider` is the provider's identity. \
+             Answers `digest`, the digest the image is held under, which is the one a template names; \
+             `pushed`, false where the Store held it already; `platforms`; and `bytes`. \
+             Only what the provider lacks is sent, so a push after a small change is small.",
+        ),
+        tool::<Nothing>(
+            "cache_size",
+            "How many bytes `buildah`'s cache takes on the disk: `storage_bytes`, its images and the layers a build reuses; \
+             `cache_mounts_bytes`, what `RUN --mount=type=cache` steps keep; and `total_bytes`. \
              The directories you hand a build as `mounts` are yours, and are not counted.",
         ),
         tool::<Nothing>(
-            "buildah_cache_clear",
-            "Empty `buildah`'s cache: every image and every layer, the images built here included, and everything `RUN --mount=type=cache` steps kept. The next build runs every step again. \
+            "clear_cache",
+            "Empty `buildah`'s cache: every image and every layer, the images built here included, and everything `RUN --mount=type=cache` steps kept. \
+             The next build runs every step again, and `list_images` lists nothing. \
              The directories you hand a build as `mounts` are yours, and are left as they are. Answers the cache's size afterwards and `freed_bytes`.",
         ),
-        tool::<push::Push>(
-            "diverge_push",
-            "Push an image built here into the daemon's Store on a provider, where Diverge runs it from: an agent or a tool is then made from a template that names its digest, with no registry. \n             `id` is the id `buildah_build` answered; `provider` is the provider's identity. \n             Answers `digest`, the digest the image is held under, which is the one a template names and may differ from the build's; `pushed`, false where the Store held it already; `platforms`; and `bytes`. \n             Only what the provider lacks is sent, so a push after a small change is small.",
-        ),
+        tool::<Nothing>("buildah_version", "The version of `buildah` in the sandbox."),
+        tool::<Nothing>("buildah_info", "What `buildah` says of itself and of where it runs: its host and its storage, as JSON."),
     ]
 }
 
@@ -53,6 +67,20 @@ pub fn all() -> Vec<Tool> {
 pub async fn call(name: &str, arguments: JsonObject) -> CallToolResult {
     let outcome = async {
         Ok(match name {
+            "build_image" => build::build(parameters(arguments)?).await?,
+            "list_images" => {
+                parameters::<Nothing>(arguments)?;
+                images::list().await?
+            }
+            "push_image" => push::push(parameters(arguments)?).await?,
+            "cache_size" => {
+                parameters::<Nothing>(arguments)?;
+                cache::size().await?
+            }
+            "clear_cache" => {
+                parameters::<Nothing>(arguments)?;
+                cache::clear().await?
+            }
             "buildah_version" => {
                 parameters::<Nothing>(arguments)?;
                 Value::String(buildah::run(&["--version"]).await?)
@@ -61,16 +89,6 @@ pub async fn call(name: &str, arguments: JsonObject) -> CallToolResult {
                 parameters::<Nothing>(arguments)?;
                 Value::String(buildah::run(&["info"]).await?)
             }
-            "buildah_build" => build::build(parameters(arguments)?).await?,
-            "buildah_cache_size" => {
-                parameters::<Nothing>(arguments)?;
-                cache::size().await?
-            }
-            "buildah_cache_clear" => {
-                parameters::<Nothing>(arguments)?;
-                cache::clear().await?
-            }
-            "diverge_push" => push::push(parameters(arguments)?).await?,
             _ => return Err(format!("there is no tool named {name}")),
         })
     }
@@ -91,4 +109,19 @@ fn tool<P: JsonSchema>(name: &'static str, description: &'static str) -> Tool {
 /// The call's arguments, read as the tool's parameters.
 fn parameters<P: DeserializeOwned>(arguments: JsonObject) -> Result<P, String> {
     serde_json::from_value(Value::Object(arguments)).map_err(|error| format!("the parameters are not what this tool takes: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_name_is_a_tool_and_no_description_breaks_a_line() {
+        let tools = all();
+        assert_eq!(tools.iter().map(|tool| tool.name.as_ref()).collect::<Vec<_>>(), NAMES);
+        for tool in &tools {
+            let description = tool.description.as_deref().unwrap_or_default();
+            assert!(!description.is_empty() && !description.contains('\n') && !description.contains("  "), "{}: {description:?}", tool.name);
+        }
+    }
 }

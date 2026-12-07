@@ -27,17 +27,18 @@ tools run it and push what it built into Diverge. Source:
 
 | tool | what it does |
 |---|---|
+| `build_image` | builds an image from a Containerfile, and answers its digest |
+| `list_images` | the images in the sandbox, and what each was built from |
+| `push_image` | pushes an image built here into the daemon's Store on a provider |
+| `cache_size` | how many bytes buildah's cache takes on the disk |
+| `clear_cache` | empties buildah's cache |
 | `buildah_version` | the version of buildah in the sandbox |
 | `buildah_info` | what buildah says of itself and of where it runs, as JSON |
-| `buildah_build` | builds an image from a Containerfile, and answers its digest |
-| `buildah_cache_size` | how many bytes buildah's cache takes on the disk |
-| `buildah_cache_clear` | empties buildah's cache |
-| `diverge_push` | pushes an image built here into the daemon's Store on a provider |
 
 A tool's call is never cut short for being quiet or for taking long: a
 build may say nothing for a long while.
 
-## Building: `buildah_build`
+## Building: `build_image`
 
 The agent writes the code and the Containerfile in the sandbox, and
 names them:
@@ -63,12 +64,31 @@ names them:
 It answers `digest`, the image's digest in the sandbox; `id`, its id
 in the sandbox's storage; and `output`, the end of what the build
 wrote. A build that fails answers how it ended and the end of what it
-wrote. The `id` is what `diverge_push` takes.
+wrote. The `digest` is what `push_image` takes.
 
 Layers are cached: a step whose inputs have not changed is not run
 again.
 
-## Pushing: `diverge_push`
+## What was built: `list_images`
+
+Every image in the sandbox, the newest first. It takes nothing.
+
+```json
+{ "images": [
+  { "digest": "sha256:9f2c…", "id": "5d1e…", "created": 1796240000,
+    "context": "/work/my-tool", "containerfile": "/work/my-tool/Containerfile", "built": 1796240003 },
+  { "digest": "sha256:28bd…", "id": "a606…", "created": 1790000000, "names": ["docker.io/library/alpine:latest"] }
+] }
+```
+
+- **An image built here** has the `context` and the `containerfile`
+  it was built from, and `built`, when the build ended.
+- **Any other** was pulled by a build's `FROM`, and has its `names`.
+- The layers a build keeps for its cache are not listed.
+- Times are seconds since 1970. `size`, where it is there, is in
+  buildah's own words.
+
+## Pushing: `push_image`
 
 An image built here is in the sandbox and nowhere else. A push puts
 it into the daemon's Store on a provider, and from then on a template
@@ -76,26 +96,28 @@ that names its digest runs it there, with no registry.
 
 ```json
 {
-  "id": "9f2c…",
+  "digest": "sha256:9f2c…",
   "provider": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" },
   "compress": false
 }
 ```
 
-- **`id`:** the `id` a `buildah_build` answered. Required.
+- **`digest`:** the `digest` a `build_image` answered, or one
+  `list_images` lists. Required.
 - **`provider`:** the provider whose Store the image goes into, by
   its identity, as the daemon's list of providers states it. Required.
 - **`compress`:** absent, `false`: the layers are sent as they are.
   `true` compresses them with gzip first, which takes longer to
   prepare and sends less: for an image that will be published to a
-  registry from there. The digest differs between the two.
+  registry from there. The image is then held under another digest
+  than the one named, which the answer states.
 
 It answers `digest`, `pushed`, `platforms` and, where anything moved,
 `bytes`.
 
 - **`digest` is the one a template names.** It is the digest of the
-  image as it was sent, and may differ from the one the build
-  answered.
+  image as it was sent: the one named, unless sending changed the
+  image's manifest, as `compress` does.
 - **`pushed`** is `false` where the Store held that image already,
   and nothing moved.
 - **The platform is the image's own**, the one of the machine the
@@ -113,9 +135,9 @@ the sandbox push there.
 
 What buildah keeps between builds is its storage (every image, and
 the layers a build reuses) and what `RUN --mount=type=cache` steps
-keep. `buildah_cache_size` measures both; `buildah_cache_clear`
+keep. `cache_size` measures both; `clear_cache`
 empties both, the images built here included, so the next build runs
-every step again. Neither touches the directories handed to a build as
+every step again and `list_images` lists nothing. Neither touches the directories handed to a build as
 `mounts`.
 
 ## What it needs

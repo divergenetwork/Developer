@@ -1,4 +1,4 @@
-//! `buildah_cache_size` and `buildah_cache_clear`: what `buildah`
+//! `cache_size` and `clear_cache`: what `buildah`
 //! keeps between builds, measured and thrown away.
 //!
 //! The cache is two things, and both are `buildah`'s own:
@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::buildah;
+use crate::{buildah, images};
 
 /// Where `buildah` keeps its storage when it does not say.
 const STORAGE: &str = "/var/lib/containers/storage";
@@ -86,15 +86,16 @@ async fn sizes() -> Result<Value, String> {
     Ok(json!({ "storage_bytes": storage_bytes, "cache_mounts_bytes": cache_mounts_bytes, "total_bytes": storage_bytes + cache_mounts_bytes }))
 }
 
-/// `buildah_cache_size`: how many bytes the cache takes on the disk.
+/// `cache_size`: how many bytes the cache takes on the disk.
 pub async fn size() -> Result<Value, String> {
     sizes().await
 }
 
-/// `buildah_cache_clear`: the cache, emptied. The rules:
+/// `clear_cache`: the cache, emptied. The rules:
 ///
 /// 1. Every working container of `buildah`'s is removed, then every
-///    image and every layer: the images built here go with them.
+///    image and every layer: the images built here go with them, and
+///    the record of builds with those.
 /// 2. Everything in the cache mounts is removed.
 /// 3. The answer is the cache's size afterwards, and `freed_bytes`,
 ///    how much smaller that is than before.
@@ -104,6 +105,7 @@ pub async fn clear() -> Result<Value, String> {
     // images by force takes, and says what it could not.
     let _ = buildah::run(&["rm", "--all"]).await;
     buildah::run(&["rmi", "--all", "--force"]).await?;
+    images::forget().await;
     let cache_mounts = cache_mounts();
     match tokio::fs::remove_dir_all(&cache_mounts).await {
         Ok(()) => {}

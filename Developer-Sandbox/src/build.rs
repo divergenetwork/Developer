@@ -1,4 +1,4 @@
-//! `buildah_build`: an image, built from a Containerfile the agent
+//! `build_image`: an image, built from a Containerfile the agent
 //! wrote, and its digest.
 
 use std::collections::BTreeMap;
@@ -8,13 +8,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::buildah;
+use crate::{buildah, images};
 
 /// How much of what a build wrote is answered: its end, where a
 /// failure says why and a success says what was cached.
 const OUTPUT_CHARACTERS: usize = 20_000;
 
-/// `buildah_build`'s parameters.
+/// `build_image`'s parameters.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Build {
@@ -138,18 +138,16 @@ async fn digest(id: &str) -> Result<String, String> {
     if let Some(found) = inspected.as_deref().ok().and_then(digest) {
         return Ok(found);
     }
-    let listed = buildah::run(&["images", "--all", "--no-trunc", "--json"]).await?;
-    let images: Vec<Value> = serde_json::from_str(&listed).map_err(|error| format!("`buildah images` did not answer JSON: {error}"))?;
     let bare = id.trim_start_matches("sha256:");
-    images
-        .iter()
-        .find(|image| image.get("id").and_then(Value::as_str).is_some_and(|listed| listed.trim_start_matches("sha256:") == bare))
-        .and_then(|image| image.get("digest").and_then(Value::as_str))
-        .and_then(digest)
+    images::stored(true)
+        .await?
+        .into_iter()
+        .find(|image| image.id == bare)
+        .and_then(|image| image.digest.as_deref().and_then(digest))
         .ok_or_else(|| format!("the image {id} was built, and buildah states no digest for it"))
 }
 
-/// `buildah_build`: the image built, and the digest of it.
+/// `build_image`: the image built, and the digest of it.
 ///
 /// The rules:
 ///
@@ -162,6 +160,8 @@ async fn digest(id: &str) -> Result<String, String> {
 /// 4. A build that succeeds answers `digest`, the image's digest in
 ///    the sandbox's storage; `id`, the image's id there; and `output`,
 ///    the end of what the build wrote.
+/// 5. A build that succeeds is put into the record of builds, with
+///    its context and its Containerfile, for `list_images`.
 pub async fn build(parameters: Build) -> Result<Value, String> {
     if let Some(why) = parameters.refused() {
         return Err(why);
@@ -186,7 +186,10 @@ pub async fn build(parameters: Build) -> Result<Value, String> {
     }
     let id = id.map_err(|error| format!("the build succeeded, and the id of its image could not be read: {error}"))?;
     let id = id.trim();
-    Ok(json!({ "digest": digest(id).await?, "id": id, "output": end(&said.output()) }))
+    let digest = digest(id).await?;
+    // Rule 5.
+    images::remember(images::Built::now(id, &digest, &parameters.context, &containerfile)).await;
+    Ok(json!({ "digest": digest, "id": id, "output": end(&said.output()) }))
 }
 
 #[cfg(test)]

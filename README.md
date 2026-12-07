@@ -10,10 +10,11 @@ optimized for developing Diverge agents and tools.
 
 Developer is hello world for now: one tool, `hello`. The sandbox has
 [buildah](https://buildah.io) in its image, and its tools run it:
-`buildah_build` builds an image from a Containerfile, with its layers
-cached, and answers the image's digest; `buildah_cache_size` and
-`buildah_cache_clear` measure and empty the cache; `diverge_push`
-pushes an image built there into the daemon's Store on a provider.
+`build_image` builds an image from a Containerfile, with its layers
+cached, and answers the image's digest; `list_images` lists what was
+built; `push_image` pushes an image built there into the daemon's
+Store on a provider; `cache_size` and `clear_cache` measure and empty
+the cache.
 
 ## Releasing
 
