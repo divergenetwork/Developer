@@ -13,7 +13,7 @@ Developer is hello world for now: one tool, `hello`. The sandbox has
 `build_image` builds an image from a Containerfile, with its layers
 cached, and answers the image's digest; `list_images` lists what was
 built; `push_image` pushes an image built there into the daemon's
-Store on a provider; `cache_size` and `clear_cache` measure and empty
+Store on a provider; `image_cache_size` and `clear_image_cache` measure and empty
 the cache.
 
 ## Releasing

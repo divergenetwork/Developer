@@ -1,4 +1,4 @@
-//! `cache_size` and `clear_cache`: what `buildah`
+//! `image_cache_size` and `clear_image_cache`: what `buildah`
 //! keeps between builds, measured and thrown away.
 //!
 //! The cache is two things, and both are `buildah`'s own:
@@ -86,12 +86,12 @@ async fn sizes() -> Result<Value, String> {
     Ok(json!({ "storage_bytes": storage_bytes, "cache_mounts_bytes": cache_mounts_bytes, "total_bytes": storage_bytes + cache_mounts_bytes }))
 }
 
-/// `cache_size`: how many bytes the cache takes on the disk.
+/// `image_cache_size`: how many bytes the cache takes on the disk.
 pub async fn size() -> Result<Value, String> {
     sizes().await
 }
 
-/// `clear_cache`: the cache, emptied. The rules:
+/// `clear_image_cache`: the cache, emptied. The rules:
 ///
 /// 1. Every working container of `buildah`'s is removed, then every
 ///    image and every layer: the images built here go with them, and

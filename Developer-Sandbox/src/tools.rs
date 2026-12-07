@@ -17,7 +17,7 @@ use crate::{build, buildah, cache, images, push};
 pub struct Nothing {}
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 7] = ["build_image", "list_images", "push_image", "cache_size", "clear_cache", "buildah_version", "buildah_info"];
+pub const NAMES: [&str; 7] = ["build_image", "list_images", "push_image", "image_cache_size", "clear_image_cache", "buildah_version", "buildah_info"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -46,13 +46,13 @@ pub fn all() -> Vec<Tool> {
              Only what the provider lacks is sent, so a push after a small change is small.",
         ),
         tool::<Nothing>(
-            "cache_size",
+            "image_cache_size",
             "How many bytes `buildah`'s cache takes on the disk: `storage_bytes`, its images and the layers a build reuses; \
              `cache_mounts_bytes`, what `RUN --mount=type=cache` steps keep; and `total_bytes`. \
              The directories you hand a build as `mounts` are yours, and are not counted.",
         ),
         tool::<Nothing>(
-            "clear_cache",
+            "clear_image_cache",
             "Empty `buildah`'s cache: every image and every layer, the images built here included, and everything `RUN --mount=type=cache` steps kept. \
              The next build runs every step again, and `list_images` lists nothing. \
              The directories you hand a build as `mounts` are yours, and are left as they are. Answers the cache's size afterwards and `freed_bytes`.",
@@ -73,11 +73,11 @@ pub async fn call(name: &str, arguments: JsonObject) -> CallToolResult {
                 images::list().await?
             }
             "push_image" => push::push(parameters(arguments)?).await?,
-            "cache_size" => {
+            "image_cache_size" => {
                 parameters::<Nothing>(arguments)?;
                 cache::size().await?
             }
-            "clear_cache" => {
+            "clear_image_cache" => {
                 parameters::<Nothing>(arguments)?;
                 cache::clear().await?
             }

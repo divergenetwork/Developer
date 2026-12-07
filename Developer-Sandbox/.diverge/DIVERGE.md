@@ -30,8 +30,8 @@ tools run it and push what it built into Diverge. Source:
 | `build_image` | builds an image from a Containerfile, and answers its digest |
 | `list_images` | the images in the sandbox, and what each was built from |
 | `push_image` | pushes an image built here into the daemon's Store on a provider |
-| `cache_size` | how many bytes buildah's cache takes on the disk |
-| `clear_cache` | empties buildah's cache |
+| `image_cache_size` | how many bytes buildah's cache takes on the disk |
+| `clear_image_cache` | empties buildah's cache |
 | `buildah_version` | the version of buildah in the sandbox |
 | `buildah_info` | what buildah says of itself and of where it runs, as JSON |
 
@@ -135,7 +135,7 @@ the sandbox push there.
 
 What buildah keeps between builds is its storage (every image, and
 the layers a build reuses) and what `RUN --mount=type=cache` steps
-keep. `cache_size` measures both; `clear_cache`
+keep. `image_cache_size` measures both; `clear_image_cache`
 empties both, the images built here included, so the next build runs
 every step again and `list_images` lists nothing. Neither touches the directories handed to a build as
 `mounts`.
