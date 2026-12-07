@@ -29,6 +29,7 @@ tools run it and push what it built into Diverge. Source:
 |---|---|
 | `build_image` | builds an image from a Containerfile, and answers its digest |
 | `list_images` | the images in the sandbox, and what each was built from |
+| `list_providers` | the daemon's providers, to choose one to push to |
 | `push_image` | pushes an image built here into the daemon's Store on a provider |
 | `image_cache_size` | how many bytes buildah's cache takes on the disk |
 | `clear_image_cache` | empties buildah's cache |
@@ -88,6 +89,48 @@ Every image in the sandbox, the newest first. It takes nothing.
 - Times are seconds since 1970. `size`, where it is there, is in
   buildah's own words.
 
+## Where to push: `list_providers`
+
+The providers the daemon has a record of, in alphabetical order by
+subject, a page at a time.
+
+```json
+{ "after": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" }, "count": 20 }
+```
+
+- **`count`:** how many to answer at most. Absent, 50.
+- **`after`:** only the providers after this one. The last `provider`
+  of one answer, to have the next page.
+- **`before`:** only the providers before this one. Alone, it asks
+  for the page that ends just before it.
+
+It answers `providers`, and `more_before` and `more_after`: whether
+there are providers before the page and after it.
+
+```json
+{ "providers": [
+  { "provider": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" },
+    "enabled": true, "status": "connected", "version": "1.0.3",
+    "store": true, "store_free_bytes": 53687091200,
+    "platforms": ["linux/amd64"],
+    "container_memory_free_bytes": 4294967296, "container_disk_free_bytes": 17179869184 }
+], "more_before": false, "more_after": false }
+```
+
+- **`provider`** is the identity `push_image` takes, as it is.
+- **`status`** is `connected`, `disconnected` or `different_version`.
+  Only a connected provider can be pushed to; one that is not says
+  `reason`, where the daemon has one.
+- **`store`** is whether it keeps a Store, which a push goes into, and
+  **`store_free_bytes`** the room left in it.
+- **`platforms`** are the ones it runs containers on. An image of
+  another platform can be pushed to it, and does not run on it.
+- **`container_memory_free_bytes`** and
+  **`container_disk_free_bytes`** are the room it has for a container.
+- `description` and `tags` are there where the provider's record has
+  them. Everything from `version` on is there only while the daemon is
+  connected to the provider.
+
 ## Pushing: `push_image`
 
 An image built here is in the sandbox and nowhere else. A push puts
@@ -104,7 +147,7 @@ that names its digest runs it there, with no registry.
 - **`digest`:** the `digest` a `build_image` answered, or one
   `list_images` lists. Required.
 - **`provider`:** the provider whose Store the image goes into, by
-  its identity, as the daemon's list of providers states it. Required.
+  its identity, as `list_providers` answers it. Required.
 
 It answers `digest`, `pushed`, `platforms` and, where anything moved,
 `bytes`.
@@ -137,8 +180,8 @@ every step again and `list_images` lists nothing. Neither touches the directorie
 
 ## What it needs
 
-One permission of the daemon: `push` over images, to any provider.
-It asks for nothing else, and reads nothing of the daemon's.
+Two permissions of the daemon, and nothing else: `push` over images,
+to any provider, and `list` over providers.
 
 1 GiB of memory and 8 GiB of disk, at least. A build's `RUN` steps
 run in the sandbox, and every layer is kept on its disk: an agent that

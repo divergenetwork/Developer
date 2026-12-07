@@ -14,6 +14,7 @@ mod buildah;
 mod cache;
 mod images;
 mod layout;
+mod providers;
 mod push;
 mod tools;
 
@@ -87,11 +88,16 @@ async fn serve() {
     axum::serve(listener, app).await.expect("the server stopped unexpectedly");
 }
 
-/// What the sandbox asks of the daemon: `push` over images, into the
-/// daemon's Store on any provider, which is what `push_image` does.
-/// It asks for nothing else.
+/// What the sandbox asks of the daemon, and nothing else:
+///
+/// 1. `push` over images, into the daemon's Store on any provider,
+///    which is what `push_image` does.
+/// 2. `list` over providers, which is what `list_providers` does.
 fn permissions() -> Vec<Grant> {
-    vec![Grant::Images(permission::images::Permission::Over { actions: vec![permission::images::Action::Push], within: Reach::Any })]
+    vec![
+        Grant::Images(permission::images::Permission::Over { actions: vec![permission::images::Action::Push], within: Reach::Any }),
+        Grant::Providers(permission::providers::Permission::Over { actions: vec![permission::providers::Over::List], within: Reach::Any }),
+    ]
 }
 
 /// `POST /register`: arguments that are not [`Arguments`] are `400`; a

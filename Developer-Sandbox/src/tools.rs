@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::{build, buildah, cache, images, push};
+use crate::{build, buildah, cache, images, providers, push};
 
 /// The parameters of a tool that takes none.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -17,7 +17,7 @@ use crate::{build, buildah, cache, images, push};
 pub struct Nothing {}
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 7] = ["build_image", "list_images", "push_image", "image_cache_size", "clear_image_cache", "buildah_version", "buildah_info"];
+pub const NAMES: [&str; 8] = ["build_image", "list_images", "list_providers", "push_image", "image_cache_size", "clear_image_cache", "buildah_version", "buildah_info"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -36,11 +36,19 @@ pub fn all() -> Vec<Tool> {
              One built here also has the `context` and the `containerfile` it was built from, and `built`, when. \
              Any other was pulled by a build's `FROM`, and has its `names`. The layers a build keeps for its cache are not listed.",
         ),
+        tool::<providers::List>(
+            "list_providers",
+            "The providers the daemon has a record of, in alphabetical order by subject: each with `provider`, its identity as `push_image` takes it; \
+             `status`, where only `connected` can be pushed to; `store`, whether it keeps a Store to push into, and `store_free_bytes`, the room left in it; \
+             `platforms`, the ones it runs containers on; and the memory and disk it has left for a container. \
+             `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `provider` answered. \
+             `before` asks for the page that ends just before a provider.",
+        ),
         tool::<push::Push>(
             "push_image",
             "Push an image built here into the daemon's Store on a provider, where Diverge runs it from: \
              an agent or a tool is then made from a template that names its digest, with no registry. \
-             `digest` is the one `build_image` answered or `list_images` lists; `provider` is the provider's identity. \
+             `digest` is the one `build_image` answered or `list_images` lists; `provider` is a provider's identity, as `list_providers` answers it. \
              Answers `digest`, the digest the image is held under, which is the one a template names; \
              `pushed`, false where the Store held it already; `platforms`; and `bytes`. \
              Only what the provider lacks is sent, so a push after a small change is small.",
@@ -72,6 +80,7 @@ pub async fn call(name: &str, arguments: JsonObject) -> CallToolResult {
                 parameters::<Nothing>(arguments)?;
                 images::list().await?
             }
+            "list_providers" => providers::list(parameters(arguments)?).await?,
             "push_image" => push::push(parameters(arguments)?).await?,
             "image_cache_size" => {
                 parameters::<Nothing>(arguments)?;

@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 
 use crate::build::end;
 use crate::layout::Layout;
+use crate::providers::Provider;
 use crate::{buildah, images};
 
 /// `push_image`'s parameters.
@@ -32,20 +33,9 @@ pub struct Push {
     /// The image to push, by its digest in the sandbox: the `digest`
     /// a `build_image` answered, or one `list_images` lists.
     pub digest: String,
-    /// The provider whose Store of the daemon's the image goes into.
+    /// The provider whose Store of the daemon's the image goes into,
+    /// by its identity: `list_providers` lists them.
     pub provider: Provider,
-}
-
-/// A provider, by its identity, as the daemon's list of providers
-/// states it.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Provider {
-    /// The issuer of the provider's identity, as
-    /// `https://identity.diverge.network` is.
-    pub issuer: String,
-    /// The subject of the provider's identity.
-    pub subject: String,
 }
 
 impl Push {
