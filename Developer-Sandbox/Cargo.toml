@@ -25,5 +25,6 @@ serde_json = { workspace = true }
 bytes = { version = "1.12.2", default-features = false }
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 # `process`: `buildah` is run as a command. `fs` and `io-util`: an
-# image written out is read from its files. `macros`: the tests.
-tokio = { workspace = true, features = ["process", "fs", "io-util", "macros"] }
+# image written out is read from its files. `sync`: one writer of the
+# record of builds at a time. `macros`: the tests.
+tokio = { workspace = true, features = ["process", "fs", "io-util", "sync", "macros"] }
