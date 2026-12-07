@@ -9,8 +9,10 @@ optimized for developing Diverge agents and tools.
 | [`registry.diverge.network/diverge/developer-sandbox`](https://diverge.network/registry/diverge/developer-sandbox) | [`Developer-Sandbox`](Developer-Sandbox) | the sandbox tools and agents are developed in, and their images built in |
 
 Developer is hello world for now: one tool, `hello`. The sandbox has
-[buildah](https://buildah.io) in its image, and two tools that run it:
-`buildah_version` and `buildah_info`.
+[buildah](https://buildah.io) in its image, and its tools run it:
+`buildah_build` builds an image from a Containerfile, with its layers
+cached, and answers the image's digest; `buildah_cache_size` and
+`buildah_cache_clear` measure and empty the cache.
 
 ## Releasing
 
