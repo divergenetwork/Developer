@@ -6,10 +6,12 @@
 //! /register` once, and the MCP server at `/mcp`. `--schema`, its one
 //! argument, prints the JSON Schema of its arguments.
 //!
-//! For now its tools are hello world: each runs `buildah` once and
-//! answers what it said.
+//! Its tools run `buildah`: see [`tools`].
 
+mod build;
 mod buildah;
+mod cache;
+mod tools;
 
 use std::io::Write as _;
 use std::sync::{Arc, OnceLock};
@@ -18,7 +20,7 @@ use axum::Json;
 use axum::http::StatusCode;
 use diverge_sdk::container_proxy::inside::register::request::Request;
 use diverge_sdk::container_proxy::inside::register::response::Response;
-use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool};
+use rmcp::model::{CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig};
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
@@ -29,13 +31,6 @@ use serde_json::{Value, json};
 /// The image's name, as its MCP server states it.
 const NAME: &str = "developer-sandbox";
 
-/// Every tool: its name, what it does, and the arguments `buildah` is
-/// run with for it.
-const TOOLS: [(&str, &str, &[&str]); 2] = [
-    ("buildah_version", "The version of `buildah` in the sandbox.", &["--version"]),
-    ("buildah_info", "What `buildah` says of itself and of where it runs: its storage, its host and its registries, as JSON.", &["info"]),
-];
-
 /// The arguments a Developer-Sandbox tool is made with.
 ///
 /// None. `{}` is the one value; any member is refused, so a misspelled
@@ -43,11 +38,6 @@ const TOOLS: [(&str, &str, &[&str]); 2] = [
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Arguments {}
-
-/// The parameters of a tool that takes none.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Nothing {}
 
 /// The one registration.
 static REGISTERED: OnceLock<Request> = OnceLock::new();
@@ -112,23 +102,13 @@ impl ServerHandler for Server {
     }
 
     async fn list_tools(&self, _request: Option<PaginatedRequestParams>, _context: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
-        let schema = Arc::new(serde_json::to_value(schemars::schema_for!(Nothing)).ok().and_then(|value| value.as_object().cloned()).unwrap_or_default());
-        Ok(ListToolsResult::with_all_items(TOOLS.iter().map(|(name, description, _)| Tool::new(*name, *description, schema.clone())).collect()))
+        Ok(ListToolsResult::with_all_items(tools::all()))
     }
 
-    /// Every tool takes no parameters and runs `buildah` once. What
-    /// `buildah` wrote is the result; that it failed, and why, is the
-    /// tool's error result, for the agent to read.
     async fn call_tool(&self, request: CallToolRequestParams, _context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
-        let Some((_, _, arguments)) = TOOLS.iter().find(|(name, _, _)| *name == request.name) else {
+        if !tools::NAMES.contains(&request.name.as_ref()) {
             return Err(ErrorData::invalid_params(format!("there is no tool named {}", request.name), None));
-        };
-        if let Err(error) = serde_json::from_value::<Nothing>(Value::Object(request.arguments.unwrap_or_default())) {
-            return Ok(CallToolResponse::from(CallToolResult::error(vec![ContentBlock::text(format!("the parameters are not what this tool takes: {error}"))])));
         }
-        Ok(CallToolResponse::from(match buildah::run(arguments).await {
-            Ok(said) => CallToolResult::success(vec![ContentBlock::text(said)]),
-            Err(why) => CallToolResult::error(vec![ContentBlock::text(why)]),
-        }))
+        Ok(CallToolResponse::from(tools::call(&request.name, request.arguments.unwrap_or_default()).await))
     }
 }

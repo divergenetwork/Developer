@@ -3,24 +3,62 @@
 
 use std::process::Stdio;
 
-/// Run `buildah` with `arguments` to its end.
+/// What one run of `buildah` came to.
+#[derive(Debug)]
+pub struct Said {
+    /// Whether it ended in success.
+    pub success: bool,
+    /// How it ended, in words: its exit status.
+    pub status: String,
+    /// What it wrote to its standard output.
+    pub stdout: String,
+    /// What it wrote to its standard error.
+    pub stderr: String,
+}
+
+impl Said {
+    /// Everything it wrote: its standard output, then its standard
+    /// error.
+    pub fn output(&self) -> String {
+        match (self.stdout.trim_end(), self.stderr.trim_end()) {
+            (out, "") => out.to_string(),
+            ("", error) => error.to_string(),
+            (out, error) => format!("{out}\n{error}"),
+        }
+    }
+}
+
+/// Run `buildah` with `arguments` to its end, whatever its end is.
 ///
-/// What it wrote to its standard output, where it succeeded. Otherwise
-/// why it did not, for the calling agent to read: that it could not be
-/// started, or how it ended and what it wrote to its standard error.
-///
-/// A call that is dropped kills its `buildah`.
-pub async fn run(arguments: &[&str]) -> Result<String, String> {
+/// An error is `buildah` not having been started at all. A call that
+/// is dropped kills its `buildah`.
+pub async fn say<S: AsRef<str>>(arguments: &[S]) -> Result<Said, String> {
     let output = tokio::process::Command::new("buildah")
-        .args(arguments)
+        .args(arguments.iter().map(AsRef::as_ref))
         .stdin(Stdio::null())
         .kill_on_drop(true)
         .output()
         .await
         .map_err(|error| format!("buildah could not be started: {error}"))?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).trim_end().to_string())
+    Ok(Said {
+        success: output.status.success(),
+        status: output.status.to_string(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    })
+}
+
+/// Run `buildah` with `arguments` to its end.
+///
+/// What it wrote to its standard output, where it succeeded. Otherwise
+/// why it did not, for the calling agent to read: that it could not be
+/// started, or how it ended and what it wrote to its standard error.
+pub async fn run<S: AsRef<str>>(arguments: &[S]) -> Result<String, String> {
+    let said = say(arguments).await?;
+    if said.success {
+        Ok(said.stdout.trim_end().to_string())
     } else {
-        Err(format!("`buildah {}` failed, {}: {}", arguments.join(" "), output.status, String::from_utf8_lossy(&output.stderr).trim_end()))
+        let command = arguments.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(" ");
+        Err(format!("`buildah {command}` failed, {}: {}", said.status, said.stderr.trim_end()))
     }
 }
