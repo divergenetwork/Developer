@@ -110,7 +110,7 @@ impl Build {
 }
 
 /// The end of `text`, at most [`OUTPUT_CHARACTERS`] of it.
-fn end(text: &str) -> String {
+pub(crate) fn end(text: &str) -> String {
     let count = text.chars().count();
     if count <= OUTPUT_CHARACTERS {
         return text.to_string();

@@ -12,7 +12,8 @@ Developer is hello world for now: one tool, `hello`. The sandbox has
 [buildah](https://buildah.io) in its image, and its tools run it:
 `buildah_build` builds an image from a Containerfile, with its layers
 cached, and answers the image's digest; `buildah_cache_size` and
-`buildah_cache_clear` measure and empty the cache.
+`buildah_cache_clear` measure and empty the cache; `diverge_push`
+pushes an image built there into the daemon's Store on a provider.
 
 ## Releasing
 

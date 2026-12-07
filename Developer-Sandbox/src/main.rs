@@ -6,11 +6,14 @@
 //! /register` once, and the MCP server at `/mcp`. `--schema`, its one
 //! argument, prints the JSON Schema of its arguments.
 //!
-//! Its tools run `buildah`: see [`tools`].
+//! Its tools run `buildah`, and push what it built to the daemon: see
+//! [`tools`].
 
 mod build;
 mod buildah;
 mod cache;
+mod layout;
+mod push;
 mod tools;
 
 use std::io::Write as _;
@@ -20,6 +23,7 @@ use axum::Json;
 use axum::http::StatusCode;
 use diverge_sdk::container_proxy::inside::register::request::Request;
 use diverge_sdk::container_proxy::inside::register::response::Response;
+use diverge_sdk::shared::permission::{Grant, Reach, images};
 use rmcp::model::{CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig};
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -82,14 +86,21 @@ async fn serve() {
     axum::serve(listener, app).await.expect("the server stopped unexpectedly");
 }
 
+/// What the sandbox asks of the daemon: `push` over images, into the
+/// daemon's Store on any provider, which is what `diverge_push` does.
+/// It asks for nothing else.
+fn permissions() -> Vec<Grant> {
+    vec![Grant::Images(images::Permission::Over { actions: vec![images::Action::Push], within: Reach::Any })]
+}
+
 /// `POST /register`: arguments that are not [`Arguments`] are `400`; a
-/// second registration is `409`; otherwise `200`, asking for nothing.
+/// second registration is `409`; otherwise `200`, with [`permissions`].
 async fn register(Json(request): Json<Request>) -> Result<(StatusCode, Json<Response>), (StatusCode, Json<Value>)> {
     serde_json::from_value::<Arguments>(request.arguments.clone()).map_err(|error| (StatusCode::BAD_REQUEST, Json(json!({ "kind": "arguments", "error": error.to_string() }))))?;
     if REGISTERED.set(request).is_err() {
         return Err((StatusCode::CONFLICT, Json(json!({ "kind": "registered", "error": "already registered, and it never changes" }))));
     }
-    Ok((StatusCode::OK, Json(Response { dependencies: Vec::new(), permissions: Vec::new() })))
+    Ok((StatusCode::OK, Json(Response { dependencies: Vec::new(), permissions: permissions() })))
 }
 
 /// The MCP server.
