@@ -33,6 +33,19 @@ RUN cargo build --release --locked -p developer-sandbox
 # alpine:latest, by digest.
 FROM docker.io/library/alpine@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
 
+# buildah, which the sandbox's tools run to build images.
+RUN apk add --no-cache buildah
+
+# buildah inside a container, which may make no container of its own:
+#
+# 1. `chroot` isolation: a `RUN` step runs in a chroot of the image
+#    being built, not in a container.
+# 2. The `vfs` storage driver: layers are plain directories, so nothing
+#    is mounted. It copies where an overlay would not, which costs disk
+#    and time; it asks nothing of the container it is in.
+ENV BUILDAH_ISOLATION=chroot
+ENV STORAGE_DRIVER=vfs
+
 COPY --from=build /build/target/release/developer-sandbox /usr/local/bin/developer-sandbox
 
 # The image's arguments schema and its description, read by the proxy.

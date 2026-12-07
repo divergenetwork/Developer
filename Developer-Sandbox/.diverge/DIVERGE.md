@@ -2,7 +2,7 @@
 {
   "type": "tool",
   "name": "developer-sandbox",
-  "description": "A sandbox for developing Diverge tools and agents. For now, hello world.",
+  "description": "A sandbox for developing Diverge tools and agents, with buildah to build their images.",
   "schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Arguments",
@@ -18,13 +18,19 @@
 ---
 # Developer-Sandbox
 
-A sandbox for developing Diverge tools and agents. For now, hello world.
-The project it starts from, itself a hello world tool, is in the image
-at `/project`. Source:
+A sandbox for developing Diverge tools and agents. It has
+[buildah](https://buildah.io) in it, to build their images, and its
+tools run it. Source:
 [github.com/divergenetwork/Developer](https://github.com/divergenetwork/Developer).
 
 ## Tools
 
+For now, two, each taking no parameters:
+
 | tool | what it does |
 |---|---|
-| `hello` | says hello |
+| `buildah_version` | the version of buildah in the sandbox |
+| `buildah_info` | what buildah says of itself and of where it runs, as JSON |
+
+A tool's call is never cut short for being quiet: a build may say
+nothing for a long while.

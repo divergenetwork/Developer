@@ -1,10 +1,15 @@
-//! Developer-Sandbox, as a tool container: for now, hello world.
+//! Developer-Sandbox, as a tool container: where Diverge tools and
+//! agents are developed, and their images built with `buildah`.
 //!
 //! The program is an HTTP server on the container's loopback, at the
 //! port [`diverge_sdk::container_proxy::inside::port()`] names: `POST
-//! /register` once, and the MCP server at `/mcp`, whose one tool is
-//! `hello`. `--schema`, its one argument, prints the JSON Schema of its
-//! arguments.
+//! /register` once, and the MCP server at `/mcp`. `--schema`, its one
+//! argument, prints the JSON Schema of its arguments.
+//!
+//! For now its tools are hello world: each runs `buildah` once and
+//! answers what it said.
+
+mod buildah;
 
 use std::io::Write as _;
 use std::sync::{Arc, OnceLock};
@@ -24,8 +29,12 @@ use serde_json::{Value, json};
 /// The image's name, as its MCP server states it.
 const NAME: &str = "developer-sandbox";
 
-/// What `hello` answers.
-const GREETING: &str = "Hello from Developer-Sandbox!";
+/// Every tool: its name, what it does, and the arguments `buildah` is
+/// run with for it.
+const TOOLS: [(&str, &str, &[&str]); 2] = [
+    ("buildah_version", "The version of `buildah` in the sandbox.", &["--version"]),
+    ("buildah_info", "What `buildah` says of itself and of where it runs: its storage, its host and its registries, as JSON.", &["info"]),
+];
 
 /// The arguments a Developer-Sandbox tool is made with.
 ///
@@ -35,10 +44,10 @@ const GREETING: &str = "Hello from Developer-Sandbox!";
 #[serde(deny_unknown_fields)]
 pub struct Arguments {}
 
-/// `hello`'s parameters: none.
+/// The parameters of a tool that takes none.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Hello {}
+pub struct Nothing {}
 
 /// The one registration.
 static REGISTERED: OnceLock<Request> = OnceLock::new();
@@ -68,7 +77,16 @@ fn schema() {
 
 /// The server, for the container's life.
 async fn serve() {
-    let mcp = StreamableHttpService::new(|| Ok(Server), Arc::new(LocalSessionManager::default()), StreamableHttpServerConfig::default());
+    // No session ends for being idle, and none for being slow to
+    // begin. rmcp's defaults end a session after five minutes in which
+    // neither side sent anything, and one that is not initialized in
+    // time. A build is quiet for longer than that, and the only caller
+    // here is the proxy beside this program, on the loopback: a session
+    // of its ends when it ends it or the container does.
+    let mut sessions = LocalSessionManager::default();
+    sessions.session_config.keep_alive = None;
+    sessions.session_config.init_timeout = None;
+    let mcp = StreamableHttpService::new(|| Ok(Server), Arc::new(sessions), StreamableHttpServerConfig::default());
     let app = axum::Router::new().route("/register", axum::routing::post(register)).nest_service("/mcp", mcp);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", diverge_sdk::container_proxy::inside::port())).await.expect("the port could not be bound");
     axum::serve(listener, app).await.expect("the server stopped unexpectedly");
@@ -94,18 +112,23 @@ impl ServerHandler for Server {
     }
 
     async fn list_tools(&self, _request: Option<PaginatedRequestParams>, _context: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
-        let schema = serde_json::to_value(schemars::schema_for!(Hello)).ok().and_then(|value| value.as_object().cloned()).unwrap_or_default();
-        Ok(ListToolsResult::with_all_items(vec![Tool::new("hello", "Say hello.", Arc::new(schema))]))
+        let schema = Arc::new(serde_json::to_value(schemars::schema_for!(Nothing)).ok().and_then(|value| value.as_object().cloned()).unwrap_or_default());
+        Ok(ListToolsResult::with_all_items(TOOLS.iter().map(|(name, description, _)| Tool::new(*name, *description, schema.clone())).collect()))
     }
 
+    /// Every tool takes no parameters and runs `buildah` once. What
+    /// `buildah` wrote is the result; that it failed, and why, is the
+    /// tool's error result, for the agent to read.
     async fn call_tool(&self, request: CallToolRequestParams, _context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
-        if request.name != "hello" {
+        let Some((_, _, arguments)) = TOOLS.iter().find(|(name, _, _)| *name == request.name) else {
             return Err(ErrorData::invalid_params(format!("there is no tool named {}", request.name), None));
-        }
-        let result = match serde_json::from_value::<Hello>(Value::Object(request.arguments.unwrap_or_default())) {
-            Ok(Hello {}) => CallToolResult::success(vec![ContentBlock::text(GREETING)]),
-            Err(error) => CallToolResult::error(vec![ContentBlock::text(format!("the parameters are not what this tool takes: {error}"))]),
         };
-        Ok(CallToolResponse::from(result))
+        if let Err(error) = serde_json::from_value::<Nothing>(Value::Object(request.arguments.unwrap_or_default())) {
+            return Ok(CallToolResponse::from(CallToolResult::error(vec![ContentBlock::text(format!("the parameters are not what this tool takes: {error}"))])));
+        }
+        Ok(CallToolResponse::from(match buildah::run(arguments).await {
+            Ok(said) => CallToolResult::success(vec![ContentBlock::text(said)]),
+            Err(why) => CallToolResult::error(vec![ContentBlock::text(why)]),
+        }))
     }
 }
