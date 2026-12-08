@@ -15,10 +15,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use crate::paths::{BUILDAH_TMP, STORAGE};
 use crate::{buildah, images};
 
-/// Where `buildah` keeps its storage when it does not say.
-const STORAGE: &str = "/var/lib/containers/storage";
 
 /// Where `buildah` keeps its storage: the `GraphRoot` of the store it
 /// states in `buildah info`.
@@ -31,7 +30,8 @@ async fn storage() -> PathBuf {
 }
 
 /// Where `buildah` keeps its cache mounts: `buildah-cache-<uid>`, in
-/// `TMPDIR` or else `/var/tmp`, the uid the one it runs as.
+/// the temporary directory it is run with, the uid the one it runs
+/// as.
 fn cache_mounts() -> PathBuf {
     #[cfg(unix)]
     let uid = {
@@ -40,8 +40,7 @@ fn cache_mounts() -> PathBuf {
     };
     #[cfg(not(unix))]
     let uid = 0;
-    let temporary = std::env::var_os("TMPDIR").filter(|directory| !directory.is_empty()).map_or_else(|| PathBuf::from("/var/tmp"), PathBuf::from);
-    temporary.join(format!("buildah-cache-{uid}"))
+    PathBuf::from(BUILDAH_TMP).join(format!("buildah-cache-{uid}"))
 }
 
 /// The bytes one file takes on the disk.

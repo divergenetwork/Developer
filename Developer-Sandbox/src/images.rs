@@ -17,9 +17,8 @@ use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
 
 use crate::buildah;
+use crate::paths::RECORD;
 
-/// Where the record of builds is kept.
-const RECORD: &str = "/var/lib/developer-sandbox/builds.json";
 
 /// One writer of the record at a time.
 static WRITING: Mutex<()> = Mutex::const_new(());

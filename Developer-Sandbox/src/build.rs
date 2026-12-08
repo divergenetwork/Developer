@@ -119,11 +119,11 @@ pub(crate) fn end(text: &str) -> String {
     format!("[{} characters before this are left out]\n{kept}", count - OUTPUT_CHARACTERS)
 }
 
-/// A file no other build writes its image's id to.
+/// A file no other build writes its image's id to, among the
+/// sandbox's own temporary files.
 fn iidfile() -> String {
     static COUNT: AtomicU64 = AtomicU64::new(0);
-    let name = format!("developer-sandbox-{}-{}.iid", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
-    std::env::temp_dir().join(name).to_string_lossy().into_owned()
+    format!("{}/{}-{}.iid", crate::paths::TMP, std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed))
 }
 
 /// The digest of the image `id` names, in `buildah`'s storage: what
@@ -176,6 +176,7 @@ pub async fn build(parameters: Build) -> Result<Value, String> {
     for mount in &parameters.mounts {
         tokio::fs::create_dir_all(&mount.source).await.map_err(|error| format!("the mount {} could not be made: {error}", mount.source))?;
     }
+    tokio::fs::create_dir_all(crate::paths::TMP).await.map_err(|error| format!("the sandbox's temporary directory could not be made: {error}"))?;
     let iidfile = iidfile();
     let said = buildah::say(&parameters.arguments(&iidfile)).await;
     let id = tokio::fs::read_to_string(&iidfile).await;

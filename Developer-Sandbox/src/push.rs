@@ -65,11 +65,11 @@ fn arguments(id: &str, directory: &str) -> [String; 4] {
     ["push".to_string(), "--disable-compression".to_string(), id.to_string(), format!("oci:{directory}")]
 }
 
-/// A directory no other push writes its image to.
+/// A directory no other push writes its image to, among the
+/// sandbox's own temporary files.
 fn directory() -> String {
     static COUNT: AtomicU64 = AtomicU64::new(0);
-    let name = format!("developer-sandbox-{}-{}.oci", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
-    std::env::temp_dir().join(name).to_string_lossy().into_owned()
+    format!("{}/{}-{}.oci", crate::paths::TMP, std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed))
 }
 
 /// `push_image`: the image pushed, and the digest it is held under.
@@ -94,6 +94,7 @@ pub async fn push(parameters: Push) -> Result<Value, String> {
     if let Some(why) = parameters.refused() {
         return Err(why);
     }
+    tokio::fs::create_dir_all(crate::paths::TMP).await.map_err(|error| format!("the sandbox's temporary directory could not be made: {error}"))?;
     let directory = directory();
     let outcome = written(&parameters, &directory).await;
     // Rule 1.

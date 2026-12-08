@@ -14,6 +14,7 @@ mod buildah;
 mod cache;
 mod images;
 mod layout;
+mod paths;
 mod providers;
 mod push;
 mod scaffold;

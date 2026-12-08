@@ -43,18 +43,26 @@ RUN apk add --no-cache buildah
 # 2. The `vfs` storage driver: layers are plain directories, so nothing
 #    is mounted. It copies where an overlay would not, which costs disk
 #    and time; it asks nothing of the container it is in.
+#
+# 3. Its storage in the sandbox's own folder, `/.diverge/sandbox`: the
+#    file named here says where, and is copied in with `.diverge`
+#    below.
 ENV BUILDAH_ISOLATION=chroot
 ENV STORAGE_DRIVER=vfs
+ENV CONTAINERS_STORAGE_CONF=/.diverge/sandbox/buildah/storage.conf
 
 COPY --from=build /build/target/release/developer-sandbox /usr/local/bin/developer-sandbox
 
-# The scaffolds `deploy_scaffold` copies, each a whole project, by its
-# language and its type.
-COPY Scaffold-Tool-Rust /usr/share/developer-sandbox/scaffolds/rust/tool
-COPY Scaffold-Agent-Rust /usr/share/developer-sandbox/scaffolds/rust/agent
-
-# The image's arguments schema and its description, read by the proxy.
+# `/.diverge`: the image's arguments schema and its description, read
+# by the proxy, and with them the sandbox's own folder,
+# `/.diverge/sandbox`, which holds everything that is the sandbox's and
+# not the agent's: where buildah keeps its storage, and the scaffolds.
 COPY Developer-Sandbox/.diverge /.diverge
+
+# The scaffolds `deploy_scaffold` unpacks, each a whole project, by its
+# language and its type.
+COPY Scaffold-Tool-Rust /.diverge/sandbox/scaffolds/rust/tool
+COPY Scaffold-Agent-Rust /.diverge/sandbox/scaffolds/rust/agent
 
 # Developer-Sandbox's own server, on the loopback: 8080, or whatever `PORT`
 # names. Nothing is exposed: the proxy the host injects is the only

@@ -29,6 +29,10 @@ releases its image to the Diverge registry.
 The sandbox's image carries both, and `deploy_scaffold` unpacks one
 into the directory an agent names.
 
+Everything that is the sandbox's own is in one folder of its
+container, `/.diverge/sandbox`: the scaffolds, buildah's storage and
+cache, its temporary files, and the record of what was built.
+
 | folder | what it is |
 |---|---|
 | [`Scaffold-Tool-Rust`](Scaffold-Tool-Rust) | a tool in Rust: MCP tools, a frontend, an API, a database, and the daemon asked through the proxy |

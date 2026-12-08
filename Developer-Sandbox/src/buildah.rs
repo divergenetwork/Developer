@@ -3,6 +3,8 @@
 
 use std::process::Stdio;
 
+use crate::paths::BUILDAH_TMP;
+
 /// What one run of `buildah` came to.
 #[derive(Debug)]
 pub struct Said {
@@ -31,10 +33,15 @@ impl Said {
 /// Run `buildah` with `arguments` to its end, whatever its end is.
 ///
 /// An error is `buildah` not having been started at all. A call that
-/// is dropped kills its `buildah`.
+/// is dropped kills its `buildah`. It is run with the sandbox's own
+/// folder as its temporary directory: see [`paths`](crate::paths).
 pub async fn say<S: AsRef<str>>(arguments: &[S]) -> Result<Said, String> {
+    // Its temporary directory is the sandbox's own, and is there
+    // before it is named: `buildah` does not make it.
+    tokio::fs::create_dir_all(BUILDAH_TMP).await.map_err(|error| format!("buildah's temporary directory {BUILDAH_TMP} could not be made: {error}"))?;
     let output = tokio::process::Command::new("buildah")
         .args(arguments.iter().map(AsRef::as_ref))
+        .env("TMPDIR", BUILDAH_TMP)
         .stdin(Stdio::null())
         .kill_on_drop(true)
         .output()

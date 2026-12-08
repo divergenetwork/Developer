@@ -11,10 +11,6 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-/// Where the image keeps its scaffolds: `<language>/<type>` beneath
-/// it.
-const SCAFFOLDS: &str = "/usr/share/developer-sandbox/scaffolds";
-
 /// The environment variable that names another place, for a sandbox
 /// run outside its image.
 const SCAFFOLDS_VARIABLE: &str = "DEVELOPER_SANDBOX_SCAFFOLDS";
@@ -83,10 +79,10 @@ impl Deploy {
     }
 }
 
-/// Where the scaffolds are: [`SCAFFOLDS`], or what
+/// Where the scaffolds are: [`SCAFFOLDS`](crate::paths::SCAFFOLDS), or what
 /// [`SCAFFOLDS_VARIABLE`] names.
 fn scaffolds() -> PathBuf {
-    std::env::var_os(SCAFFOLDS_VARIABLE).filter(|named| !named.is_empty()).map_or_else(|| PathBuf::from(SCAFFOLDS), PathBuf::from)
+    std::env::var_os(SCAFFOLDS_VARIABLE).filter(|named| !named.is_empty()).map_or_else(|| PathBuf::from(crate::paths::SCAFFOLDS), PathBuf::from)
 }
 
 /// Unpack the scaffold at `from` into `to`, and answer the files put

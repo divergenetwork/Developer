@@ -208,6 +208,25 @@ empties both, the images built here included, so the next build runs
 every step again and `list_images` lists nothing. Neither touches the directories handed to a build as
 `mounts`.
 
+## Where the sandbox keeps its own
+
+Everything that is the sandbox's and not the agent's is in one folder,
+`/.diverge/sandbox`, and nowhere else:
+
+| in `/.diverge/sandbox` | what it is |
+|---|---|
+| `scaffolds/` | the scaffolds `deploy_scaffold` unpacks |
+| `buildah/` | buildah's storage: its images, the layers a build reuses, and what `RUN --mount=type=cache` steps keep |
+| `tmp/` | an image's id as it is built, and the copy of an image a push sends |
+| `builds.json` | the record of what was built here |
+
+Leave it alone: the tools read and write it. `image_cache_size` and
+`clear_image_cache` are how its size is read and emptied. The rest of
+the filesystem is the agent's to work in.
+
+A project has a `.diverge` folder of its own, inside the project,
+which holds its image's `DIVERGE.md`. That is another folder.
+
 ## What it needs
 
 Two permissions of the daemon, and nothing else: `push` over images,
