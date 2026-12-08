@@ -13,8 +13,10 @@ namespace, and serves them to it over its API:
 `add_github_account` has a person sign one in, by a request that
 gives the page and the code; `list_github_accounts` and
 `remove_github_account` are the rest. The sandbox has
-[buildah](https://buildah.io) and the scaffolds in its image:
-`deploy_scaffold` starts a project from a scaffold; `persist_path`
+[buildah](https://buildah.io), `git`, `gh` and the scaffolds in its image:
+`deploy_scaffold` starts a project from a scaffold; `git` and `gh`
+are there, signed in as the accounts of the Developer tool the sandbox
+was made with, and `use_github_account` chooses which; `persist_path`
 keeps a directory in the sandbox's database, so that it is put back at
 every start of its container, which is otherwise new each time;
 `build_image` builds an image from a Containerfile, with its layers

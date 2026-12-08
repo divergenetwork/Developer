@@ -2,12 +2,31 @@
 {
   "type": "tool",
   "name": "developer-sandbox",
-  "description": "A sandbox for developing Diverge tools and agents: it starts a project, keeps it, builds its image and pushes it.",
+  "description": "A sandbox for developing Diverge tools and agents: it starts a project, keeps it, builds its image and pushes it, with git and gh signed in.",
   "schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Arguments",
-    "description": "The arguments a Developer-Sandbox tool is made with.\n\nNone. `{}` is the one value; any member is refused, so a misspelled\nsetting is never silently ignored.",
+    "description": "The arguments a Developer-Sandbox tool is made with.\n\nBoth are optional, and `{}` is a sandbox with no GitHub accounts.\nAny other member is refused, so a misspelled setting is never\nsilently ignored.",
     "type": "object",
+    "properties": {
+      "developer_template": {
+        "description": "The template id of the Developer tool whose GitHub accounts\nthis sandbox works as: 64 lowercase hexadecimal characters. A\nDeveloper tool is made with a namespace, so its template's id\nnames the namespace too. The sandbox asks that tool for its\naccounts at every start, and signs `gh` and `git` in as them.\nAbsent, the sandbox has no GitHub accounts.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "developer_index": {
+        "description": "Which tool of that template: its number among the tools made\nfrom it, as the daemon lists it. Absent, `0`, the first. It is\ngiven only with `developer_template`.",
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0
+      }
+    },
     "additionalProperties": false
   },
   "memory": 1073741824,
@@ -24,6 +43,24 @@ project from a scaffold, build its image with
 Source:
 [github.com/divergenetwork/Developer](https://github.com/divergenetwork/Developer).
 
+## Arguments
+
+```json
+{ "developer_template": "<the Developer tool's template id>" }
+```
+
+- **`developer_template`:** the template id of the
+  [Developer](https://diverge.network/registry/diverge/developer) tool
+  whose GitHub accounts this sandbox works as: 64 lowercase
+  hexadecimal characters. A Developer tool is made with a namespace,
+  and a template's id is made from its arguments, so this one id names
+  the tool and the namespace both.
+- **`developer_index`:** which tool of that template, by its number
+  among the tools made from it. Absent, `0`, the first.
+
+Both are optional. A sandbox made with `{}` has no GitHub accounts, and
+everything else works as it does with them.
+
 ## Tools
 
 | tool | what it does |
@@ -32,6 +69,8 @@ Source:
 | `persist_path` | keeps a directory, so that it is put back at every start |
 | `list_persisted_paths` | the directories kept, and their sizes |
 | `delete_persisted_path` | deletes what is kept of one |
+| `list_github_accounts` | the GitHub accounts `gh` and `git` are signed in as |
+| `use_github_account` | chooses the account `gh` and `git` act as |
 | `build_image` | builds an image from a Containerfile, and answers its digest |
 | `list_images` | the images in the sandbox, and what each was built from |
 | `list_providers` | the providers an image can be pushed to |
@@ -166,6 +205,72 @@ and is gone at the next start. It cannot be undone.
   through its tools: a command run in its container from outside, or
   a file read there, the moment the container is up. Such a caller may
   find a persisted path not yet there.
+
+## GitHub: `git` and `gh`
+
+The sandbox has [`git`](https://git-scm.com) and the GitHub CLI,
+[`gh`](https://cli.github.com), which an agent runs itself, as
+commands in the sandbox. Both are **signed in already**, as the GitHub
+accounts the Developer tool keeps: no token is asked for, and none is
+to be typed.
+
+- **`gh` is signed in as every account**, and acts as the **active**
+  one: `gh repo create`, `gh repo clone`, `gh pr create`, `gh release`.
+- **`git` pushes and pulls as the active account**, over HTTPS:
+  `gh` hands it the token. Clone by `https://github.com/…`, or with
+  `gh repo clone`.
+- **A commit is made as the active account**: its login as the name,
+  and `<id>+<login>@users.noreply.github.com` as the address, which
+  GitHub attributes to the account.
+- **It is done at every start** of the sandbox, before any tool is
+  served, and again at each call of the two tools below.
+- **The accounts are the Developer tool's.** One is added, and
+  removed, there: `add_github_account` and `remove_github_account`.
+
+### `list_github_accounts`
+
+```json
+{ "accounts": [
+  { "login": "octocat", "id": 583231, "scopes": ["gist", "read:org", "repo", "workflow"], "active": true }
+], "more_before": false, "more_after": false }
+```
+
+Sorted by `login`. **`active`** is the one `gh` and `git` act as now.
+No token is ever answered. The Developer tool is asked anew at each
+call, so an account added or removed there is seen here.
+
+It takes `count`, 50 where absent, and `after` and `before`, each a
+`login`.
+
+### `use_github_account`
+
+```json
+{ "login": "octocat" }
+```
+
+It makes that account the active one, for `gh` and for `git` alike,
+and answers `login`, `id`, and the `name` and `email` commits are made
+with from now on.
+
+- **The choice is kept.** It is the active account at every later
+  start, until another is chosen, or it is removed from the Developer
+  tool.
+- **With none chosen**, the first account by login is active.
+- **Switch with this tool, not with `gh auth switch`**, which changes
+  `gh` alone: commits would still be made as the account before, and
+  the next start undoes it.
+
+### Where it does not reach
+
+- **A sandbox made with no `developer_template`** has no accounts.
+  `gh` is signed out, and the two tools say why.
+- **A Developer tool that cannot be asked** leaves `gh` and `git` as
+  they were, and the two tools say why. Nothing else in the sandbox
+  waits on it or fails for it.
+- **A command run in the container the moment it is up** may find
+  `gh` not yet signed in: only the sandbox's own tools wait.
+- **The tokens are in the sandbox's own folder**, which is never
+  persisted. Whoever may run a command in the sandbox may read them.
 
 ## Building: `build_image`
 
@@ -307,6 +412,8 @@ Everything that is the sandbox's and not the agent's is in one folder,
 | `buildah/` | buildah's storage: its images, the layers a build reuses, and what `RUN --mount=type=cache` steps keep |
 | `tmp/` | an image's id as it is built, and the copy of an image a push sends |
 | `builds.json` | the record of what was built here |
+| `gh/` | `gh`'s own files: the GitHub accounts it is signed in as, with their tokens |
+| `git/config` | git's global configuration: `gh` as what signs it in, and who a commit is made as |
 
 What is persisted is not in that folder, nor on the disk at all: it is
 in the sandbox's own database, which outlasts the container and is
@@ -321,8 +428,12 @@ which holds its image's `DIVERGE.md`. That is another folder.
 
 ## What it needs
 
-Two permissions of the daemon, and nothing else: `push` over images,
-to any provider, and `list` over providers.
+Of the daemon: `push` over images, to any provider; `list` over
+providers; and, where it was made with a `developer_template`, `api`
+over that one Developer tool and no other. Nothing else.
+
+The network: a build pulls its base images, and `git` and `gh` reach
+GitHub.
 
 1 GiB of memory and 8 GiB of disk, at least. A build's `RUN` steps
 run in the sandbox, and every layer is kept on its disk: an agent that
