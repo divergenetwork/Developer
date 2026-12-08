@@ -21,6 +21,8 @@ the cache.
 Two projects that work as they are, to start a tool or an agent from.
 Each is a project of its own, with its own `Cargo.lock`, and no member
 of this repository's workspace: it builds alone, wherever it is put.
+Each is also a GitHub repository as it is, with the workflow that
+releases its image to the Diverge registry.
 The sandbox's image carries both, and `deploy_scaffold` unpacks one
 into the directory an agent names.
 

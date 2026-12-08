@@ -45,8 +45,10 @@ build may say nothing for a long while.
 
 A scaffold is a whole project that works as it is: an agent or a tool
 written with the Diverge SDK, with its `Containerfile`, its
-`.diverge/DIVERGE.md`, its lockfile, and a README that says what each
-part is and how to make it the agent's own.
+`.diverge/DIVERGE.md`, its lockfile, a GitHub workflow that releases
+its image to the Diverge registry, and a README that says what each
+part is, how to make it the agent's own and how to release it. The
+folder is a GitHub repository as it is.
 
 ```json
 { "language": "rust", "type": "tool", "path": "/work/my-tool" }
@@ -66,8 +68,8 @@ All three are required. It answers `path`, `language`, `type` and
   of a repository among them. Where one of the project's own files is
   already there, the whole is refused, and nothing is unpacked.
 - **The project is named for its scaffold**, `scaffold-tool` or
-  `scaffold-agent`, until it is renamed. Its README says the four
-  places the name is in.
+  `scaffold-agent`, until it is renamed. Its README says every place
+  the name is in.
 
 | scaffold | what it has |
 |---|---|

@@ -189,7 +189,7 @@ mod tests {
             let to = fresh(folder);
             let files = unpack(&scaffold(folder), &to).expect("the scaffold is unpacked");
             // The whole project, in the path itself, and nothing a build left.
-            for file in [".diverge/DIVERGE.md", ".gitattributes", ".gitignore", "Cargo.lock", "Cargo.toml", "Containerfile", "README.md", "src/main.rs"] {
+            for file in [".diverge/DIVERGE.md", ".gitattributes", ".github/workflows/release.yml", ".github/actions/sign-in/action.yml", ".github/scripts/diverge_version.py", ".gitignore", "Cargo.lock", "Cargo.toml", "Containerfile", "README.md", "src/main.rs"] {
                 assert!(files.iter().any(|unpacked| unpacked == file), "{folder}: {file} is missing from {files:?}");
                 assert_eq!(std::fs::read(to.join(file)).expect("the file is there"), std::fs::read(scaffold(folder).join(file)).expect("the scaffold's file"), "{folder}: {file}");
             }
