@@ -91,7 +91,7 @@ pub fn all() -> Vec<Tool> {
         tool::<publish::Publish>(
             "publish_image",
             "Publish an image this sandbox pushed to registry.diverge.network, where anyone can pull it: `digest` is the image's digest as `push_image` answered it. Only an image this sandbox pushed is published, and from the provider it was pushed to. \
-             `account` is the account it is published as, by its username or as `<issuer>.<id>`: one the Developer tool this sandbox was made with has a credential for. It goes into that account's own namespace, which is its username, into `repository`, which is there already: the Developer tool's `create_repository` makes one. `tags` are the tags it is given, as `1.0.0` and `latest` are; with none, it is reached by its digest alone. \
+             `account` is the account it is published as, by its username or as `<issuer>.<id>`: one the Developer tool this sandbox was made with has a credential for. It goes into that account's own namespace, which is its username, into `repository`, which is there already: the Developer tool's `create_registry_repository` makes one. `tags` are the tags it is given, as `1.0.0` and `latest` are; with none, it is reached by its digest alone. \
              `provider` chooses among the providers it was pushed to, where there is more than one: absent, the last. Answers `image`, the name it is pulled by, and `published`, what the registry now has of it. A repository that is not there, or is another account's, is refused.",
         ),
         tool::<Nothing>(

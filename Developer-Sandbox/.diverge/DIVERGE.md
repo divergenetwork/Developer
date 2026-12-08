@@ -460,7 +460,7 @@ on from there to `registry.diverge.network`, where anyone can pull it.
   `<issuer>.<id>`. Required. It goes into that account's own
   namespace, which is its username.
 - **`repository`:** the repository it goes into, by its name, which is
-  there already. Required. The Developer tool's `create_repository`
+  there already. Required. The Developer tool's `create_registry_repository`
   makes one.
 - **`tags`:** the tags it is given. Absent, none: it is reached by its
   digest alone.

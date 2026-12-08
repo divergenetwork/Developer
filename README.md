@@ -10,8 +10,8 @@ optimized for developing Diverge agents and tools.
 
 Developer deploys a sandbox for the agent that asks, with
 `deploy_sandbox`, and deletes it again; it makes a repository at the
-registry, and names its trusted publisher, with `create_repository`
-and `add_publisher`; and it keeps the GitHub
+registry, and names its trusted publisher, with `create_registry_repository`
+and `add_registry_publisher`; and it keeps the GitHub
 accounts a sandbox works as, for one namespace, and serves them to it
 over its API:
 `add_github_account` has a person sign one in, by a request that

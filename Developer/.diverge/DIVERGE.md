@@ -84,8 +84,8 @@ it.
 | `deploy_sandbox` | makes a sandbox, and attaches it to the agent that asks |
 | `list_sandboxes` | the sandboxes the calling agent deployed |
 | `delete_sandbox` | detaches one, and deletes it |
-| `create_repository` | makes a repository at the registry, in an account's namespace |
-| `add_publisher` | names the GitHub repository whose workflow may publish to one |
+| `create_registry_repository` | makes a repository at the registry, in an account's namespace |
+| `add_registry_publisher` | names the GitHub repository whose workflow may publish to one |
 | `list_github_accounts` | the GitHub accounts the tool keeps |
 | `add_github_account` | has a person sign a GitHub account in, and keeps it |
 | `remove_github_account` | forgets a GitHub account |
@@ -190,7 +190,7 @@ is, or as the identity tool's `list_accounts` names it,
 `<issuer>.<id>`. It is an account the identity tool of this tool's
 namespace keeps, and no other.
 
-### `create_repository`
+### `create_registry_repository`
 
 ```json
 { "account": "ronald", "name": "my-tool", "private": false }
@@ -206,7 +206,7 @@ It answers `namespace`, `repository`, `private`, and `image`, the name
 the image is published and pulled by. A repository of that name that
 is there already is the registry's refusal, said as it said it.
 
-### `add_publisher`
+### `add_registry_publisher`
 
 ```json
 { "account": "ronald", "repository": "my-tool", "owner_id": 211886437, "repository_id": 1485319858 }

@@ -1,4 +1,4 @@
-//! `create_repository` and `add_publisher`: what a tool or an agent
+//! `create_registry_repository` and `add_registry_publisher`: what a tool or an agent
 //! needs at `registry.diverge.network` before it can be released.
 //!
 //! An image is released into a **repository**, in the **namespace** of
@@ -29,7 +29,7 @@ use crate::state::Shared;
 /// The registry's API.
 const REGISTRY: &str = "https://registry.diverge.network";
 
-/// `create_repository`'s parameters.
+/// `create_registry_repository`'s parameters.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateRepository {
@@ -48,7 +48,7 @@ pub struct CreateRepository {
     pub private: Option<bool>,
 }
 
-/// `add_publisher`'s parameters.
+/// `add_registry_publisher`'s parameters.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AddPublisher {
@@ -108,10 +108,10 @@ async fn credential(state: &Shared, account: &str) -> Result<Credential, String>
     identity::of(state, account.trim()).await.map_err(|(_, why)| why)
 }
 
-/// `create_repository`: a repository, made in the account's own
+/// `create_registry_repository`: a repository, made in the account's own
 /// namespace. It answers `namespace`, `repository`, `private`, and
 /// `image`, the name the image is published and pulled by.
-pub async fn create_repository(state: &Shared, parameters: CreateRepository) -> Result<Value, String> {
+pub async fn create_registry_repository(state: &Shared, parameters: CreateRepository) -> Result<Value, String> {
     if !named(&parameters.name) {
         return Err(format!("`name` is a repository's name, as `my-tool` is, and {:?} is not", parameters.name));
     }
@@ -123,10 +123,10 @@ pub async fn create_repository(state: &Shared, parameters: CreateRepository) -> 
     Ok(json!({ "namespace": namespace, "repository": parameters.name, "private": private, "image": format!("registry.diverge.network/{namespace}/{}", parameters.name) }))
 }
 
-/// `add_publisher`: a GitHub repository, named as the one whose
+/// `add_registry_publisher`: a GitHub repository, named as the one whose
 /// workflow may publish to a repository of the account's. It answers
 /// what the registry answered: the publisher, with its `id`.
-pub async fn add_publisher(state: &Shared, parameters: AddPublisher) -> Result<Value, String> {
+pub async fn add_registry_publisher(state: &Shared, parameters: AddPublisher) -> Result<Value, String> {
     if !named(&parameters.repository) {
         return Err(format!("`repository` is a repository's name, as `my-tool` is, and {:?} is not", parameters.repository));
     }

@@ -44,7 +44,7 @@ pub struct Remove {
 }
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 8] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "create_repository", "add_publisher", "list_github_accounts", "add_github_account", "remove_github_account"];
+pub const NAMES: [&str; 8] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "create_registry_repository", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -66,12 +66,12 @@ pub fn all() -> Vec<Tool> {
              Answers `detached` and `deleted`. Where it could not be deleted yet, which is so while somebody else has it attached to another agent, `deleted` is false and `retrying` says why: it is tried again every minute until it goes, and is listed as `deleting` until then. That is no error, and needs nothing more done.",
         ),
         tool::<registry::CreateRepository>(
-            "create_repository",
+            "create_registry_repository",
             "Make a repository at registry.diverge.network, which an image is released into: `registry.diverge.network/<username>/<name>`. `account` is the account that makes and owns it, by its username or as `<issuer>.<id>`: one the identity tool of this tool's namespace keeps. The repository is made in that account's own namespace, which is its username. `name` is the repository's name there. \
              `private` is whether only the account may read it: false where absent, so anyone may pull the image. Answers `namespace`, `repository`, `private`, and `image`, the name the image is published and pulled by. A repository of that name that is there already is the registry's refusal.",
         ),
         tool::<registry::AddPublisher>(
-            "add_publisher",
+            "add_registry_publisher",
             "Name a GitHub repository as a trusted publisher of a repository at registry.diverge.network: a workflow of that GitHub repository may then publish to it, as GitHub Actions signs its run, with no secret kept anywhere. `account` is the account that owns the registry repository, by its username or as `<issuer>.<id>`, and `repository` its name there. \
              `owner_id` and `repository_id` are GitHub's own ids of the GitHub repository's owner and of the repository, numbers that never change: `gh api repos/<owner>/<repo> --jq '.owner.id, .id'` answers both. `environment` is a GitHub Actions environment, where only a job of that environment is to be let in: absent, a job of any is. Answers the publisher, with its `id`.",
         ),
@@ -106,8 +106,8 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObje
             "deploy_sandbox" => deploy::deploy(state, caller::agent(meta)?, parameters(arguments)?).await?,
             "list_sandboxes" => deploy::list(state, caller::agent(meta)?, parameters(arguments)?).await?,
             "delete_sandbox" => deploy::delete(state, caller::agent(meta)?, parameters(arguments)?).await?,
-            "create_repository" => registry::create_repository(state, parameters(arguments)?).await?,
-            "add_publisher" => registry::add_publisher(state, parameters(arguments)?).await?,
+            "create_registry_repository" => registry::create_registry_repository(state, parameters(arguments)?).await?,
+            "add_registry_publisher" => registry::add_registry_publisher(state, parameters(arguments)?).await?,
             "list_github_accounts" => {
                 let asked: Accounts = parameters(arguments)?;
                 let asked = Asked { after: asked.after.as_deref(), before: asked.before.as_deref(), count: asked.count };

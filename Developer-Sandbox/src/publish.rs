@@ -61,7 +61,7 @@ pub struct Publish {
     pub account: String,
     /// The repository it goes into, in that namespace, by its name: one
     /// that is there already, as the Developer tool's
-    /// `create_repository` makes it.
+    /// `create_registry_repository` makes it.
     pub repository: String,
     /// The tags it is given there, as `1.0.0` and `latest` are. Absent,
     /// none: it is reached by its digest alone.
@@ -152,7 +152,7 @@ pub async fn publish(parameters: Publish) -> Result<Value, String> {
             Some(Ok(Answer::ProofFailed)) => "a source did not prove it holds what it sent".to_string(),
             Some(Ok(Answer::Malformed)) => "what was to be published is no image the registry takes, or a tag or the repository's name is none".to_string(),
             Some(Ok(Answer::Unauthorized)) => "the registry refused the account's credential".to_string(),
-            Some(Ok(Answer::Denied)) => format!("the registry does not let the account write to {image}: the repository is not there, or is another account's. The Developer tool's `create_repository` makes one"),
+            Some(Ok(Answer::Denied)) => format!("the registry does not let the account write to {image}: the repository is not there, or is another account's. The Developer tool's `create_registry_repository` makes one"),
             Some(Ok(Answer::Error(error))) => error.0.to_string(),
             Some(Err(error)) => error.to_string(),
             None => "the daemon ended the publish before saying how it ended".to_string(),
