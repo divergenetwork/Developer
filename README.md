@@ -8,7 +8,10 @@ optimized for developing Diverge agents and tools.
 | [`registry.diverge.network/diverge/developer`](https://diverge.network/registry/diverge/developer) | [`Developer`](Developer) | the tool an agent develops with |
 | [`registry.diverge.network/diverge/developer-sandbox`](https://diverge.network/registry/diverge/developer-sandbox) | [`Developer-Sandbox`](Developer-Sandbox) | the sandbox tools and agents are developed in, and their images built in |
 
-Developer is hello world for now: one tool, `hello`. The sandbox has
+Developer keeps the GitHub accounts a sandbox is to work as:
+`add_github_account` has a person sign one in, by a request that
+gives the page and the code; `list_github_accounts` and
+`remove_github_account` are the rest. The sandbox has
 [buildah](https://buildah.io) and the scaffolds in its image:
 `deploy_scaffold` starts a project from a scaffold; `build_image` builds an image from a Containerfile, with its layers
 cached, and answers the image's digest; `list_images` lists what was

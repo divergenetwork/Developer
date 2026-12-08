@@ -20,4 +20,13 @@ rmcp = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true }
+# The GitHub accounts, in the tool's database, through the proxy's
+# loopback pgwire: no TLS, since the proxy is beside the program.
+sqlx = { workspace = true }
+# HTTP out: GitHub, for an account's sign-in and who it is.
+reqwest = { workspace = true }
+# The answers to a request the tool puts, read as they come.
+futures-util = { workspace = true }
+# `sync`: the pool, made once. `time` and `macros`: a sign-in is waited
+# for beside its timeout.
+tokio = { workspace = true, features = ["sync", "time", "macros"] }
