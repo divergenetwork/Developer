@@ -463,7 +463,7 @@ dependencies = [
 
 [[package]]
 name = "developer"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "axum",
  "diverge-sdk",
@@ -476,7 +476,7 @@ dependencies = [
 
 [[package]]
 name = "developer-sandbox"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "axum",
  "bytes",
