@@ -2,7 +2,7 @@
 {
   "type": "tool",
   "name": "developer-sandbox",
-  "description": "A sandbox for developing Diverge tools and agents, with git and gh: it starts a project, keeps it, builds and pushes its image.",
+  "description": "A sandbox for developing Diverge tools and agents: bash, git and gh, a project started, kept, and its image built and pushed.",
   "schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Arguments",
@@ -37,8 +37,10 @@
 ---
 # Developer-Sandbox
 
-A sandbox for developing Diverge tools and agents. Its tools start a
-project from a scaffold, build its image with
+A sandbox for developing Diverge tools and agents. An agent works in
+it with `bash`, which runs any command: `git`, `gh`, whatever the
+image has. Its other tools start a project from a scaffold, keep a
+directory from one start to the next, build its image with
 [buildah](https://buildah.io), and push what was built into Diverge.
 Source:
 [github.com/divergenetwork/Developer](https://github.com/divergenetwork/Developer).
@@ -65,12 +67,11 @@ everything else works as it does with them.
 
 | tool | what it does |
 |---|---|
+| `bash` | runs a command in the sandbox, and answers its output |
 | `deploy_scaffold` | starts a project: an agent or a tool that works as it is |
 | `persist_path` | keeps a directory, so that it is put back at every start |
 | `list_persisted_paths` | the directories kept, and their sizes |
 | `delete_persisted_path` | deletes what is kept of one |
-| `list_github_accounts` | the GitHub accounts `gh` and `git` are signed in as |
-| `use_github_account` | chooses the account `gh` and `git` act as |
 | `build_image` | builds an image from a Containerfile, and answers its digest |
 | `list_images` | the images in the sandbox, and what each was built from |
 | `list_providers` | the providers an image can be pushed to |
@@ -82,6 +83,63 @@ everything else works as it does with them.
 
 A tool's call is never cut short for being quiet or for taking long: a
 build may say nothing for a long while.
+
+## Running a command: `bash`
+
+```json
+{ "command": "cd my-tool && cargo check", "timeout_seconds": 600 }
+```
+
+- **`command`:** the command, as bash reads it: pipes, `&&`,
+  redirections, several lines. Required.
+- **`timeout_seconds`:** how long it may run before it and everything
+  it started are killed. Absent, 120. At most 3600.
+
+It answers the command's output as text: both streams together, in the
+order written. Beneath it, in brackets, is only what the output does
+not say:
+
+```text
+error: could not find `Cargo.toml` in `/work`
+[exit code 101]
+[working directory: /work/my-tool]
+```
+
+- **A command that fails is not the tool's failure.** The answer is
+  its output and its exit code. The tool fails only where the command
+  could not be run at all.
+- **A long output has its middle cut.** Past 30000 characters, the
+  first 10000 and the last 20000 are answered, and the whole of it is
+  left in a file the answer names, to `grep` or `tail`.
+- **There is no terminal.** A command that asks a question gets no
+  answer: pass what it needs as arguments.
+
+### What is kept between commands
+
+| kept | not kept |
+|---|---|
+| the working directory: a `cd` holds | a shell function, an alias |
+| the exported environment: an `export` holds, and an `unset` | a variable that is not exported |
+| | a process left running with `&`: it ends with the container |
+
+- **They are kept in the sandbox's database**, so they hold across the
+  sandbox's restarts too, and they are **one state for the whole
+  sandbox**, whoever calls.
+- **They are kept however the command ends**: in success, in failure,
+  or by `exit`. Not where it timed out: they are then as they were
+  before it.
+- **The first command runs in `/work`.** A kept directory that is gone
+  at a later start, since it was not persisted, is `/work` again, and
+  the answer says so.
+- **The files are another matter**: what a command writes is gone at
+  the next start, unless it is in a directory kept with
+  [`persist_path`](#keeping-a-directory-persist_path).
+
+### One command at a time
+
+The state is one, so the commands are one after another. A call made
+while another runs waits its turn, and callers are served in the order
+they asked. A sandbox several agents use is one shell they share.
 
 ## Starting a project: `deploy_scaffold`
 
@@ -209,66 +267,41 @@ and is gone at the next start. It cannot be undone.
 ## GitHub: `git` and `gh`
 
 The sandbox has [`git`](https://git-scm.com) and the GitHub CLI,
-[`gh`](https://cli.github.com), which an agent runs itself, as
-commands in the sandbox. Both are **signed in already**, as the GitHub
-accounts the Developer tool keeps: no token is asked for, and none is
-to be typed.
+[`gh`](https://cli.github.com), which an agent runs itself, with
+`bash`. Both are **signed in already**, as the GitHub accounts the
+Developer tool keeps: no token is asked for, and none is to be typed.
+There is no tool for either: `gh` is the tool.
 
 - **`gh` is signed in as every account**, and acts as the **active**
   one: `gh repo create`, `gh repo clone`, `gh pr create`, `gh release`.
+  `gh auth status` lists the accounts, and says which is active.
+- **`gh auth switch --user <login>` changes the active account.** The
+  sandbox notices after the command, and **keeps the choice**: it is
+  the active account at every later start.
 - **`git` pushes and pulls as the active account**, over HTTPS:
   `gh` hands it the token. Clone by `https://github.com/…`, or with
   `gh repo clone`.
 - **A commit is made as the active account**: its login as the name,
   and `<id>+<login>@users.noreply.github.com` as the address, which
-  GitHub attributes to the account.
+  GitHub attributes to the account. After a switch, that holds **from
+  the next command on**: a `gh auth switch` and a `git commit` in one
+  command commit as the account before.
 - **It is done at every start** of the sandbox, before any tool is
-  served, and again at each call of the two tools below.
-- **The accounts are the Developer tool's.** One is added, and
-  removed, there: `add_github_account` and `remove_github_account`.
-
-### `list_github_accounts`
-
-```json
-{ "accounts": [
-  { "login": "octocat", "id": 583231, "scopes": ["gist", "read:org", "repo", "workflow"], "active": true }
-], "more_before": false, "more_after": false }
-```
-
-Sorted by `login`. **`active`** is the one `gh` and `git` act as now.
-No token is ever answered. The Developer tool is asked anew at each
-call, so an account added or removed there is seen here.
-
-It takes `count`, 50 where absent, and `after` and `before`, each a
-`login`.
-
-### `use_github_account`
-
-```json
-{ "login": "octocat" }
-```
-
-It makes that account the active one, for `gh` and for `git` alike,
-and answers `login`, `id`, and the `name` and `email` commits are made
-with from now on.
-
-- **The choice is kept.** It is the active account at every later
-  start, until another is chosen, or it is removed from the Developer
-  tool.
-- **With none chosen**, the first account by login is active.
-- **Switch with this tool, not with `gh auth switch`**, which changes
-  `gh` alone: commits would still be made as the account before, and
-  the next start undoes it.
+  served. The accounts are asked of the Developer tool then: one
+  added there, with `add_github_account`, is here at the next start.
 
 ### Where it does not reach
 
-- **A sandbox made with no `developer_template`** has no accounts.
-  `gh` is signed out, and the two tools say why.
-- **A Developer tool that cannot be asked** leaves `gh` and `git` as
-  they were, and the two tools say why. Nothing else in the sandbox
-  waits on it or fails for it.
-- **A command run in the container the moment it is up** may find
-  `gh` not yet signed in: only the sandbox's own tools wait.
+- **A sandbox made with no `developer_template`** has no accounts, and
+  `gh` is signed out.
+- **A Developer tool that cannot be asked** leaves `gh` signed out.
+  Nothing else in the sandbox waits on it or fails for it.
+- **The account kept as the choice, gone from the Developer tool** by
+  the next start, is forgotten: that start is as a first one, and the
+  first account by login is active.
+- **An account signed in by hand**, with `gh auth login`, is `gh`'s
+  until the next start, which signs in as the Developer tool's
+  accounts and no other.
 - **The tokens are in the sandbox's own folder**, which is never
   persisted. Whoever may run a command in the sandbox may read them.
 
@@ -412,12 +445,14 @@ Everything that is the sandbox's and not the agent's is in one folder,
 | `buildah/` | buildah's storage: its images, the layers a build reuses, and what `RUN --mount=type=cache` steps keep |
 | `tmp/` | an image's id as it is built, and the copy of an image a push sends |
 | `builds.json` | the record of what was built here |
+| `bash/` | a running command's own files, and the whole output of a command whose answer was cut |
 | `gh/` | `gh`'s own files: the GitHub accounts it is signed in as, with their tokens |
 | `git/config` | git's global configuration: `gh` as what signs it in, and who a commit is made as |
 
 What is persisted is not in that folder, nor on the disk at all: it is
 in the sandbox's own database, which outlasts the container and is
-deleted with the sandbox.
+deleted with the sandbox. So are the directory and the environment
+`bash` keeps, and the GitHub account kept as the active one.
 
 Leave it alone: the tools read and write it. `image_cache_size` and
 `clear_image_cache` are how its size is read and emptied. The rest of
