@@ -6,14 +6,27 @@
   "schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Arguments",
-    "description": "The arguments a tool of this image is made with.\n\nNone. `{}` is the one value. The GitHub accounts the tool keeps are\nsigned in through it, and are no argument.",
+    "description": "The arguments a tool of this image is made with.\n\nOne: the `namespace` whose GitHub accounts the tool keeps. The\naccounts themselves are signed in through the tool, and are no\nargument.",
     "type": "object",
-    "additionalProperties": false
+    "properties": {
+      "namespace": {
+        "description": "The namespace whose GitHub accounts this tool keeps: 1 to 64\nletters, digits, `-`, `_` and `.`. The tool lists, adds,\nremoves and serves the accounts of this namespace and of no\nother. Two tools made with the same namespace keep the same\naccounts; two made with different ones share none. A sandbox is\ngiven this tool's template id, and so works as the accounts of\nthis namespace.",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[A-Za-z0-9._-]+$"
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "namespace"
+    ]
   },
   "memory": 134217728,
   "disk": 268435456,
   "mode": "lazy",
-  "scope": "instance"
+  "scope": "instance",
+  "api": true
 }
 ---
 # Developer
@@ -21,14 +34,35 @@
 The tool an agent develops Diverge tools and agents with. Source:
 [github.com/divergenetwork/Developer](https://github.com/divergenetwork/Developer).
 
-What it does now is keep **GitHub accounts**: each signed in by a
-person the tool asks. They are what a sandbox is to clone, push and
-make repositories as. Starting a sandbox with them is to come.
+What it does now is keep **GitHub accounts**, for one **namespace**:
+each signed in by a person the tool asks. They are what a sandbox
+clones, pushes and makes repositories as: a
+[Developer-Sandbox](https://diverge.network/registry/diverge/developer-sandbox)
+made with this tool's template id has them from this tool's
+[API](#the-api), and runs `gh` and `git` as them.
+
+**To come:** a tool here that makes the sandbox. Until then the
+sandbox is made by hand, with this tool's template id.
 
 ## Arguments
 
-None: `{}`. It takes no credential. The accounts it keeps are signed
-in through it.
+```json
+{ "namespace": "my-team" }
+```
+
+- **`namespace`:** whose accounts this tool keeps. Required: 1 to 64
+  letters, digits, `-`, `_` and `.`.
+
+The tool lists, adds, removes and serves the accounts of its namespace
+and of no other. Two tools made with the same namespace keep the same
+accounts; two made with different ones share none.
+
+A template's id is made from its arguments, so **the id of this tool's
+template names the namespace**: a sandbox is given that id, and nothing
+else.
+
+It takes no credential. The accounts it keeps are signed in through
+it.
 
 ## Tools
 
@@ -118,12 +152,39 @@ is deleted here and revoked nowhere: at GitHub it is good until its
 owner revokes it there. It cannot be undone: the account is signed in
 again to have it back.
 
+## The API
+
+One path, for a sandbox:
+
+```text
+GET /api/github-accounts
+```
+
+```json
+{ "namespace": "my-team", "accounts": [
+  { "id": 583231, "login": "octocat", "token": "gho_…", "scopes": ["gist", "read:org", "repo", "workflow"] }
+] }
+```
+
+- **It answers the tool's own namespace**, every account of it, sorted
+  by `login`. The request names no namespace.
+- **`token` is the account.** Whoever holds it can do what the account
+  can, within its `scopes`.
+- **The daemon decides who may ask**: whoever it grants `api` over
+  this tool. A sandbox asks for exactly that, over the one tool it was
+  made with.
+- **The public is never answered**, nor a request that names no
+  caller: `403`. A failure to read the accounts is `502`. Each is
+  `{"error":…}`.
+
 ## What it keeps
 
-The accounts, in the **image's** database: every Developer tool of
-this image on the daemon keeps, and reaches, the same accounts. Each
-is kept with its token, which is the account. Whoever may call this
-tool may list and remove every account it keeps.
+The accounts, in the **image's** database, each under its namespace:
+every Developer tool of this image made with the same namespace keeps,
+and reaches, the same accounts. Each is kept with its token, which is
+the account. Whoever may call this tool may list and remove every
+account of its namespace, and whoever may use its API has their
+tokens.
 
 ## What it needs
 

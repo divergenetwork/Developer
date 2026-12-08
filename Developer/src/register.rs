@@ -12,8 +12,15 @@ use serde_json::{Value, json};
 
 use crate::arguments::Arguments;
 
-/// The one registration.
-static REGISTERED: OnceLock<Request> = OnceLock::new();
+/// The one registration, and its arguments as they were read.
+static REGISTERED: OnceLock<(Request, Arguments)> = OnceLock::new();
+
+/// The namespace the tool was made with: whose GitHub accounts it
+/// keeps. The proxy lets nothing reach the program before it is
+/// registered, so one that is not is a caller that is not the proxy.
+pub fn namespace() -> Result<&'static str, String> {
+    REGISTERED.get().map(|(_, arguments)| arguments.namespace.as_str()).ok_or_else(|| "the tool is not registered yet, so it has no namespace".to_string())
+}
 
 /// What the tool asks of the daemon: to put a request to anyone, and
 /// nothing else.
@@ -45,9 +52,9 @@ fn permissions() -> Vec<Grant> {
 /// daemon are reached on first use.
 pub async fn register(Json(request): Json<Request>) -> Result<(StatusCode, Json<Response>), (StatusCode, Json<Value>)> {
     // Rule 1.
-    serde_json::from_value::<Arguments>(request.arguments.clone()).map_err(|error| (StatusCode::BAD_REQUEST, Json(json!({ "kind": "arguments", "error": error.to_string() }))))?;
+    let arguments = serde_json::from_value::<Arguments>(request.arguments.clone()).map_err(|error| error.to_string()).and_then(|arguments| arguments.refused().map_or(Ok(arguments), Err)).map_err(|error| (StatusCode::BAD_REQUEST, Json(json!({ "kind": "arguments", "error": error }))))?;
     // Rule 2.
-    if REGISTERED.set(request).is_err() {
+    if REGISTERED.set((request, arguments)).is_err() {
         return Err((StatusCode::CONFLICT, Json(json!({ "kind": "registered", "error": "already registered, and it never changes" }))));
     }
     // Rule 3.

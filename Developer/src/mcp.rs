@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::page::{self, Asked};
 use crate::state::Shared;
-use crate::{NAME, sign_in};
+use crate::{NAME, register, sign_in};
 
 /// `list_github_accounts`' parameters.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -51,9 +51,9 @@ pub fn all() -> Vec<Tool> {
     vec![
         tool::<Accounts>(
             "list_github_accounts",
-            "The GitHub accounts this tool keeps, as `accounts`, sorted by `login`: each with `login`, which names it; `id`, its id at GitHub, which never changes; `scopes`, what its token may do; and `added`, when it was signed in here. No token is ever answered. \
+            "The GitHub accounts this tool keeps for its namespace, as `accounts`, sorted by `login`: each with `login`, which names it; `id`, its id at GitHub, which never changes; `scopes`, what its token may do; and `added`, when it was signed in here. No token is ever answered. \
              `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `login` answered. `before` asks for the page that ends just before one. \
-             Every Developer tool of this image on the daemon keeps the same accounts.",
+             They are the accounts of this tool's namespace: every Developer tool made with the same namespace keeps the same ones, and one made with another keeps none of them.",
         ),
         tool::<sign_in::Add>(
             "add_github_account",
@@ -78,7 +78,7 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject) -> CallToolResu
             "list_github_accounts" => {
                 let asked: Accounts = parameters(arguments)?;
                 let asked = Asked { after: asked.after.as_deref(), before: asked.before.as_deref(), count: asked.count };
-                let (accounts, more_before, more_after) = state.store.list(&state.client, asked).await?;
+                let (accounts, more_before, more_after) = state.store.list(&state.client, register::namespace()?, asked).await?;
                 page::answered("accounts", accounts.iter().map(|account| json!(account)).collect(), more_before, more_after)
             }
             "add_github_account" => sign_in::add(state, parameters(arguments)?).await?,
@@ -87,7 +87,7 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject) -> CallToolResu
                 if remove.login.trim().is_empty() {
                     return Err("`login` is an account's login at GitHub, and is not empty".to_string());
                 }
-                json!({ "removed": state.store.remove(&state.client, remove.login.trim()).await? })
+                json!({ "removed": state.store.remove(&state.client, register::namespace()?, remove.login.trim()).await? })
             }
             _ => return Err(format!("there is no tool named {name}")),
         })

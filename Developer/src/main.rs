@@ -1,9 +1,10 @@
 //! Developer, as a tool container: the tool an agent develops Diverge
 //! tools and agents with.
 //!
-//! What it does now is keep GitHub accounts: each signed in by a
-//! person the tool asks, listed and forgotten. They are what a
-//! sandbox is to clone, push and make repositories as.
+//! What it does now is keep GitHub accounts, for one namespace: each
+//! signed in by a person the tool asks, listed and forgotten. They
+//! are what a sandbox clones, pushes and makes repositories as: it
+//! has them from this tool's API.
 //!
 //! The program is an HTTP server on the container's loopback, at the
 //! port [`diverge_sdk::container_proxy::inside::port()`] names, and
@@ -13,6 +14,7 @@
 //! |---|---|---|
 //! | `POST /register` | the registration, once | [`register`] |
 //! | `/mcp` | the MCP server: the tools an agent calls | [`mcp`] |
+//! | `/api/…` | the API: the accounts, for a sandbox | [`api`] |
 //!
 //! `--schema`, the program's one argument, prints the JSON Schema of
 //! the arguments it takes, which is the `schema` of the image's
@@ -24,6 +26,7 @@
 //! touches it at registration: the database and the daemon are reached
 //! on first use.
 
+mod api;
 mod arguments;
 mod daemon;
 mod github;
@@ -85,8 +88,9 @@ async fn serve() {
     let mut sessions = LocalSessionManager::default();
     sessions.session_config.keep_alive = None;
     sessions.session_config.init_timeout = None;
+    let api = api::routes(state.clone());
     let mcp = StreamableHttpService::new(move || Ok(mcp::Server(state.clone())), Arc::new(sessions), StreamableHttpServerConfig::default());
-    let app = axum::Router::new().route("/register", axum::routing::post(register::register)).nest_service("/mcp", mcp);
+    let app = axum::Router::new().route("/register", axum::routing::post(register::register)).nest_service("/mcp", mcp).merge(api);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", diverge_sdk::container_proxy::inside::port())).await.expect("the port could not be bound");
     axum::serve(listener, app).await.expect("the server stopped unexpectedly");
 }
@@ -107,6 +111,8 @@ mod tests {
         let document = serde_json::to_value(&document).expect("the document is JSON");
         assert_eq!(document["type"], "tool");
         assert_eq!(document["name"], NAME);
+        // The API is served only where the document says there is one.
+        assert_eq!(document["api"], true);
         assert_eq!(document["schema"], serde_json::to_value(schemars::schema_for!(Arguments)).expect("the schema is JSON"));
     }
 }

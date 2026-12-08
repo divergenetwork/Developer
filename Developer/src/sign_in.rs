@@ -125,7 +125,7 @@ pub async fn add(state: &Shared, parameters: Add) -> Result<Value, String> {
     // Rule 6.
     let user = github::user(&state.http, &granted.token).await?.ok_or("GitHub answered a token, and then would not say whose it is")?;
     // Rule 7.
-    state.store.add(&state.client, &user, &granted).await?;
+    state.store.add(&state.client, crate::register::namespace()?, &user, &granted).await?;
     Ok(json!({ "login": user.login, "id": user.id, "scopes": granted.scopes.split_whitespace().collect::<Vec<_>>() }))
 }
 

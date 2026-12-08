@@ -5,12 +5,17 @@
 //! holds it can do what the account can, within the token's scopes.
 //!
 //! The proxy beside the program serves it Postgres in three scopes.
-//! The accounts are in `Image`: every Developer tool of this image on
-//! the daemon keeps, and reaches, the same accounts.
+//! The accounts are in `Image`, which every Developer tool of this
+//! image on the daemon reaches, and each is kept under a
+//! **namespace**, the one its tool was made with. So two tools of one
+//! namespace keep the same accounts, and two of different namespaces
+//! share none.
 //!
 //! The rules:
 //!
-//! 1. **An account is its GitHub id**, a number that never changes.
+//! 1. **An account is its GitHub id, in a namespace.** The id is a
+//!    number that never changes. One GitHub user signed in under two
+//!    namespaces is two accounts, each with its own token.
 //!    A caller names one by its `login`, the name GitHub knows it by,
 //!    which a user may change: the login kept is the one it had when
 //!    it last signed in here.
@@ -18,7 +23,9 @@
 //!    token, the scopes it has, and the login the user has now.
 //! 3. **A token does not expire.** GitHub's, of this kind, is good
 //!    until it is revoked, so nothing here renews one.
-//! 4. **No token leaves by a list.** [`Account`] has none.
+//! 4. **No token leaves by a list.** [`Account`] has none. The one
+//!    way out is [`Store::held`], which the API answers: see
+//!    [`api`](crate::api).
 
 use diverge_sdk::container_proxy::inside::{Client, Scope};
 use serde::Serialize;
@@ -32,11 +39,13 @@ use crate::page::{self, Asked};
 /// Every statement that makes the table, in order; each `if not
 /// exists`, so ensuring it again changes nothing.
 const STATEMENTS: [&str; 1] = ["create table if not exists github_accounts (
-        id bigint primary key,
+        namespace text not null,
+        id bigint not null,
         login text not null,
         token text not null,
         scopes text not null,
-        added timestamptz not null default now()
+        added timestamptz not null default now(),
+        primary key (namespace, id)
     )"];
 
 /// How many connections the pool has at most.
@@ -60,6 +69,20 @@ pub struct Account {
     pub scopes: Vec<String>,
     /// When it was first signed in here, in seconds since 1970.
     pub added: i64,
+}
+
+/// One account, as the API answers it: with its token, which is the
+/// account.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct Held {
+    /// Its id at GitHub, which never changes.
+    pub id: i64,
+    /// Its login at GitHub, as it was when it last signed in here.
+    pub login: String,
+    /// Its token.
+    pub token: String,
+    /// What its token may do: GitHub's scopes, each once.
+    pub scopes: Vec<String>,
 }
 
 /// A failure of the database, said.
@@ -100,11 +123,11 @@ impl Store {
             .map_err(failed)
     }
 
-    /// The page of the accounts kept that is `asked` for, sorted by
-    /// login without regard to case, and whether there are accounts
-    /// before the page and after it.
-    pub async fn list(&self, client: &Client, asked: Asked<'_>) -> Result<(Vec<Account>, bool, bool), String> {
-        let rows = sqlx::query("select id, login, scopes, extract(epoch from added)::bigint as added from github_accounts").fetch_all(self.pool(client).await?).await.map_err(failed)?;
+    /// The page of the accounts kept under `namespace` that is `asked`
+    /// for, sorted by login without regard to case, and whether there
+    /// are accounts before the page and after it.
+    pub async fn list(&self, client: &Client, namespace: &str, asked: Asked<'_>) -> Result<(Vec<Account>, bool, bool), String> {
+        let rows = sqlx::query("select id, login, scopes, extract(epoch from added)::bigint as added from github_accounts where namespace = $1").bind(namespace).fetch_all(self.pool(client).await?).await.map_err(failed)?;
         let mut accounts: Vec<(String, Account)> = rows
             .iter()
             .map(|row| {
@@ -122,12 +145,30 @@ impl Store {
         Ok((page.into_iter().map(|(_, account)| account).collect(), more_before, more_after))
     }
 
-    /// Keep the account `user`, with the token `granted`: rule 2.
-    pub async fn add(&self, client: &Client, user: &User, granted: &Granted) -> Result<(), String> {
+    /// Every account kept under `namespace`, each with its token,
+    /// sorted by login without regard to case: rule 4.
+    pub async fn held(&self, client: &Client, namespace: &str) -> Result<Vec<Held>, String> {
+        let rows = sqlx::query("select id, login, token, scopes from github_accounts where namespace = $1").bind(namespace).fetch_all(self.pool(client).await?).await.map_err(failed)?;
+        let mut held: Vec<Held> = rows
+            .iter()
+            .map(|row| {
+                let scopes: String = row.try_get("scopes")?;
+                Ok(Held { id: row.try_get("id")?, login: row.try_get("login")?, token: row.try_get("token")?, scopes: scopes.split_whitespace().map(str::to_string).collect() })
+            })
+            .collect::<Result<_, sqlx::Error>>()
+            .map_err(failed)?;
+        held.sort_by(|a, b| a.login.to_lowercase().cmp(&b.login.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
+        Ok(held)
+    }
+
+    /// Keep the account `user` under `namespace`, with the token
+    /// `granted`: rule 2.
+    pub async fn add(&self, client: &Client, namespace: &str, user: &User, granted: &Granted) -> Result<(), String> {
         sqlx::query(
-            "insert into github_accounts (id, login, token, scopes) values ($1, $2, $3, $4)
-             on conflict (id) do update set login = excluded.login, token = excluded.token, scopes = excluded.scopes",
+            "insert into github_accounts (namespace, id, login, token, scopes) values ($1, $2, $3, $4, $5)
+             on conflict (namespace, id) do update set login = excluded.login, token = excluded.token, scopes = excluded.scopes",
         )
+        .bind(namespace)
         .bind(user.id)
         .bind(&user.login)
         .bind(&granted.token)
@@ -138,12 +179,12 @@ impl Store {
         Ok(())
     }
 
-    /// Forget the account whose login is `login`, without regard to
-    /// case: whether there was one. Its token is deleted here and
-    /// revoked nowhere: at GitHub it is good until it is revoked
-    /// there.
-    pub async fn remove(&self, client: &Client, login: &str) -> Result<bool, String> {
-        let removed = sqlx::query("delete from github_accounts where lower(login) = lower($1)").bind(login).execute(self.pool(client).await?).await.map_err(failed)?;
+    /// Forget the account under `namespace` whose login is `login`,
+    /// without regard to case: whether there was one. Its token is
+    /// deleted here and revoked nowhere: at GitHub it is good until it
+    /// is revoked there.
+    pub async fn remove(&self, client: &Client, namespace: &str, login: &str) -> Result<bool, String> {
+        let removed = sqlx::query("delete from github_accounts where namespace = $1 and lower(login) = lower($2)").bind(namespace).bind(login).execute(self.pool(client).await?).await.map_err(failed)?;
         Ok(removed.rows_affected() > 0)
     }
 }
@@ -151,6 +192,17 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_account_is_kept_by_its_namespace_and_its_id() {
+        assert!(STATEMENTS[0].contains("primary key (namespace, id)"));
+    }
+
+    #[test]
+    fn an_account_is_held_with_its_token() {
+        let held = Held { id: 583231, login: "octocat".to_string(), token: "a-token".to_string(), scopes: vec!["repo".to_string()] };
+        assert_eq!(serde_json::to_value(&held).expect("JSON"), serde_json::json!({ "id": 583231, "login": "octocat", "token": "a-token", "scopes": ["repo"] }));
+    }
 
     #[test]
     fn an_account_is_listed_with_no_token() {
