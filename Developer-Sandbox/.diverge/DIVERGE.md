@@ -2,7 +2,7 @@
 {
   "type": "tool",
   "name": "developer-sandbox",
-  "description": "A sandbox for developing Diverge tools and agents: it starts a project, keeps it, builds its image and pushes it, with git and gh signed in.",
+  "description": "A sandbox for developing Diverge tools and agents, with git and gh: it starts a project, keeps it, builds and pushes its image.",
   "schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Arguments",
