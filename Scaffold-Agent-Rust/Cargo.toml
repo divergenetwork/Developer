@@ -1,0 +1,39 @@
+[package]
+name = "scaffold-agent"
+publish = false
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "scaffold-agent"
+path = "src/main.rs"
+
+[dependencies]
+# The Diverge SDK, from crates.io: the container's contract with the
+# proxy beside it (registration, a run's requests, the tools the agent
+# is served, the daemon, Postgres) and the chunks a run is made of. One
+# exact version: it is the version of Diverge the image is built for.
+diverge-sdk = { version = "1.0.3" }
+# The program's door: `/register`, `/run` as server-sent events, and
+# `/enqueue`.
+axum = { version = "0.8.9" }
+# A run's chunks, as the stream `/run` answers with.
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+# The MCP types a tool call and its answer are made of. The session
+# with the proxy is the SDK's.
+rmcp = { version = "3.11.0", default-features = false, features = ["client"] }
+# `--schema` states the arguments'.
+schemars = { version = "1.2.3" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+# A structured decision's answers: probabilities, by question.
+indexmap = { version = "2.14.2", features = ["serde"] }
+rust_decimal = { version = "1.43.0" }
+# The agent's databases, through the proxy's loopback pgwire: no TLS,
+# since the proxy is beside the program.
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres"] }
+tokio = { version = "1.54.1", default-features = false, features = ["net", "rt-multi-thread", "sync"] }
+
+# The project is its own workspace: it builds alone, wherever it is
+# put, with its own `Cargo.lock`.
+[workspace]
