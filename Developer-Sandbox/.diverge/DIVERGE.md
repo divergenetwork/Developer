@@ -2,7 +2,7 @@
 {
   "type": "tool",
   "name": "developer-sandbox",
-  "description": "A sandbox for developing Diverge tools and agents: it builds their images and pushes them to Diverge.",
+  "description": "A sandbox for developing Diverge tools and agents: it starts a project, builds its image and pushes it to Diverge.",
   "schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Arguments",
@@ -18,15 +18,17 @@
 ---
 # Developer-Sandbox
 
-A sandbox for developing Diverge tools and agents. It has
-[buildah](https://buildah.io) in it, to build their images, and its
-tools run it and push what it built into Diverge. Source:
+A sandbox for developing Diverge tools and agents. Its tools start a
+project from a scaffold, build its image with
+[buildah](https://buildah.io), and push what was built into Diverge.
+Source:
 [github.com/divergenetwork/Developer](https://github.com/divergenetwork/Developer).
 
 ## Tools
 
 | tool | what it does |
 |---|---|
+| `deploy_scaffold` | starts a project: an agent or a tool that works as it is |
 | `build_image` | builds an image from a Containerfile, and answers its digest |
 | `list_images` | the images in the sandbox, and what each was built from |
 | `list_providers` | the providers an image can be pushed to |
@@ -38,6 +40,37 @@ tools run it and push what it built into Diverge. Source:
 
 A tool's call is never cut short for being quiet or for taking long: a
 build may say nothing for a long while.
+
+## Starting a project: `deploy_scaffold`
+
+A scaffold is a whole project that works as it is: an agent or a tool
+written with the Diverge SDK, with its `Containerfile`, its
+`.diverge/DIVERGE.md`, its lockfile, and a README that says what each
+part is and how to make it the agent's own.
+
+```json
+{ "language": "rust", "type": "tool", "path": "/work/my-tool", "name": "my-tool" }
+```
+
+- **`language`:** `rust`.
+- **`type`:** `agent` or `tool`.
+- **`path`:** where the project goes, as an absolute path. A directory
+  that is not there is made; one that is there must be empty. Nothing
+  is ever written over.
+- **`name`:** the project's name: its package's, its binary's and its
+  image's. Lowercase letters and digits in runs joined by one `-`,
+  beginning with a letter, at most 64 characters.
+
+All four are required. It answers `path`, `name`, `language`, `type`
+and `files`, every file of the project.
+
+| scaffold | what it has |
+|---|---|
+| a tool | MCP tools, a frontend, an API, its own database, and the daemon asked through the proxy |
+| an agent | chat, messages taken mid-run, structured decisions, a run of its own, tool calls, two databases, and no model |
+
+The project builds as it is: `build_image` with `context` the same
+`path`.
 
 ## Building: `build_image`
 
