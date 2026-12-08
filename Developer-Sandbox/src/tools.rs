@@ -1,5 +1,6 @@
-//! The tools: a project started from a scaffold, its image built with
-//! `buildah`, listed, and pushed to the daemon.
+//! The tools: a project started from a scaffold, directories kept
+//! from one start to the next, an image built with `buildah`, listed,
+//! and pushed to the daemon.
 
 use std::sync::Arc;
 
@@ -9,7 +10,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::{build, buildah, cache, images, providers, push, scaffold};
+use crate::{build, buildah, cache, images, persist, providers, push, restore, scaffold};
 
 /// The parameters of a tool that takes none.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -17,7 +18,7 @@ use crate::{build, buildah, cache, images, providers, push, scaffold};
 pub struct Nothing {}
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 9] = ["deploy_scaffold", "build_image", "list_images", "list_providers", "push_image", "image_cache_size", "clear_image_cache", "buildah_version", "buildah_info"];
+pub const NAMES: [&str; 12] = ["deploy_scaffold", "persist_path", "list_persisted_paths", "delete_persisted_path", "build_image", "list_images", "list_providers", "push_image", "image_cache_size", "clear_image_cache", "buildah_version", "buildah_info"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -29,6 +30,23 @@ pub fn all() -> Vec<Tool> {
              A tool has MCP tools, a frontend, an API and a database. An agent has chat, structured decisions, tool calls and two databases, and no model. \
              The files go into `path` itself, with no folder made for them: `<path>/Cargo.toml`. `path` may hold other files, and nothing is written over: where one of the project's files is already there, nothing is unpacked. \
              Answers `files`, every file of the project. `build_image` builds it with `context` the same `path`.",
+        ),
+        tool::<persist::Persist>(
+            "persist_path",
+            "Persist a directory: keep its contents in the sandbox's database, so that it is put back at every start of the sandbox. Without this, everything written in the sandbox is gone when its container stops, which it does with no warning once nothing uses it. \
+             What is kept is the directory as it is NOW. Later changes are kept by calling this again with `overwrite`, which replaces what is kept of that exact path and is refused for a path that is not persisted. Without `overwrite`, a path already persisted is refused. \
+             A path inside a persisted path, or with one inside it, is always refused; two beside each other are both kept. The harness's folder `/.diverge`, and anything mounted, are never persisted. \
+             Everything persisted is unpacked at every start, so persist source and small caches, and not build output. Answers `path`, `files`, `bytes`, `stored_bytes`, `skipped` and `seconds`.",
+        ),
+        tool::<persist::List>(
+            "list_persisted_paths",
+            "The persisted paths, as `paths`, sorted by `path`: each with `files`; `bytes`, what its files held; `stored_bytes`, what it takes in the database; `saved`, when it was kept; and `restored`, whether it is on the disk as it was kept, with `error`, why not, where it could not be put back at this start. \
+             `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `path` answered. `before` asks for the page that ends just before one.",
+        ),
+        tool::<persist::Delete>(
+            "delete_persisted_path",
+            "Delete what is kept of a persisted path, by its `path` as `list_persisted_paths` gives it. Answers `deleted`, false where it was not persisted. \
+             The directory on the disk is left as it is, and is gone at the next start, as everything not persisted is. It cannot be undone: the directory is persisted again to keep it.",
         ),
         tool::<build::Build>(
             "build_image",
@@ -80,10 +98,22 @@ pub fn all() -> Vec<Tool> {
 
 /// Call the tool `name` with `arguments`. A tool's own failure is its
 /// error result, for the agent to read.
+///
+/// Before any tool runs, what was persisted has been put back: see
+/// [`restore`]. The two tools that list and delete persisted paths run
+/// even where one of them could not be, since they are how that is
+/// seen and ended.
 pub async fn call(name: &str, arguments: JsonObject) -> CallToolResult {
+    let strict = !matches!(name, "list_persisted_paths" | "delete_persisted_path");
+    if let Err(why) = restore::ready(strict).await {
+        return CallToolResult::error(vec![ContentBlock::text(why)]);
+    }
     let outcome = async {
         Ok(match name {
             "deploy_scaffold" => scaffold::deploy(parameters(arguments)?).await?,
+            "persist_path" => persist::persist(parameters(arguments)?).await?,
+            "list_persisted_paths" => persist::list(parameters(arguments)?).await?,
+            "delete_persisted_path" => persist::delete(parameters(arguments)?).await?,
             "build_image" => build::build(parameters(arguments)?).await?,
             "list_images" => {
                 parameters::<Nothing>(arguments)?;

@@ -17,8 +17,10 @@ mod images;
 mod layout;
 mod page;
 mod paths;
+mod persist;
 mod providers;
 mod push;
+mod restore;
 mod scaffold;
 mod tools;
 
@@ -111,6 +113,10 @@ async fn register(Json(request): Json<Request>) -> Result<(StatusCode, Json<Resp
     if REGISTERED.set(request).is_err() {
         return Err((StatusCode::CONFLICT, Json(json!({ "kind": "registered", "error": "already registered, and it never changes" }))));
     }
+    // What was persisted is put back from here on, and every tool
+    // call waits for it. Not before: the database cannot be reached
+    // until this is answered.
+    restore::begin();
     Ok((StatusCode::OK, Json(Response { dependencies: Vec::new(), permissions: permissions() })))
 }
 
