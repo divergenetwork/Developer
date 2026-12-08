@@ -48,10 +48,12 @@ const HARNESS: &str = "/.diverge";
 
 /// Every statement that makes the tables, in order; each safe to run
 /// again. The third keeps Postgres from compressing what is compressed
-/// already. The last is no part of what is persisted: the one GitHub
-/// account chosen as the active one, which [`github`](crate::github)
-/// keeps here, since this is the sandbox's one database.
-const STATEMENTS: [&str; 4] = [
+/// already. The last two are no part of what is persisted, and are
+/// here since this is the sandbox's one database: the one GitHub
+/// account kept as the active one, which is [`github`](crate::github)'s,
+/// and the directory and the environment the last command left, which
+/// are [`bash`](crate::bash)'s.
+const STATEMENTS: [&str; 5] = [
     "create table if not exists persisted (
         path text primary key,
         files bigint not null,
@@ -70,6 +72,11 @@ const STATEMENTS: [&str; 4] = [
     "create table if not exists github_active (
         one boolean primary key default true check (one),
         id bigint not null
+    )",
+    "create table if not exists bash_state (
+        one boolean primary key default true check (one),
+        cwd text not null,
+        env text not null
     )",
 ];
 

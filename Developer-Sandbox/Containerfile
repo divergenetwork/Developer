@@ -33,9 +33,11 @@ RUN cargo build --release --locked -p developer-sandbox
 # alpine:latest, by digest.
 FROM docker.io/library/alpine@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
 
-# buildah, which the sandbox's tools run to build images; and git and
-# the GitHub CLI, which an agent runs itself, signed in by the sandbox.
-RUN apk add --no-cache buildah git github-cli
+# buildah, which the sandbox's tools run to build images; bash, which
+# the `bash` tool runs an agent's commands in; and git and the GitHub
+# CLI, which an agent runs by it, signed in by the sandbox. All are on
+# the image's own PATH.
+RUN apk add --no-cache bash buildah git github-cli
 
 # buildah inside a container, which may make no container of its own:
 #
@@ -76,5 +78,9 @@ COPY Scaffold-Agent-Rust /.diverge/sandbox/scaffolds/rust/agent
 # Developer-Sandbox's own server, on the loopback: 8080, or whatever `PORT`
 # names. Nothing is exposed: the proxy the host injects is the only
 # thing that dials it, and it is beside it.
+
+# Where an agent works, and where its first command runs: a directory
+# of its own, apart from the sandbox's folder.
+WORKDIR /work
 
 ENTRYPOINT ["/usr/local/bin/developer-sandbox"]

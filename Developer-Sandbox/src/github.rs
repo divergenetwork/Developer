@@ -5,45 +5,51 @@
 //! the sandbox's own folder: see [`paths`](crate::paths). Neither is
 //! signed in by the image. The accounts are the Developer tool's, of
 //! the namespace it was made with, asked of its API: see
-//! [`developer`](crate::developer).
+//! [`developer`](crate::developer). An agent then uses `gh` and `git`
+//! itself, by the `bash` tool: there is no tool here for either.
 //!
 //! The rules:
 //!
 //! 1. **`gh` is signed in as every account**, and one of them is
 //!    **active**: the one `gh` acts as, the one `git` pushes and
 //!    pulls as over HTTPS, and the one a commit is made as.
-//! 2. **The active account is the one chosen**, where it is still
-//!    among the accounts, and otherwise the first by login. The
-//!    choice is kept in the sandbox's database, by the account's id,
-//!    since the container is new at every start.
-//! 3. **A commit is made as the active account**: its login as the
+//! 2. **An agent chooses the active account with `gh` itself**, by
+//!    `gh auth switch`. After every `bash` command the sandbox looks
+//!    at which account `gh` acts as, and where it is another, keeps
+//!    that as the choice, by the account's id, in its database: see
+//!    [`noticed`].
+//! 3. **At a start, the active account is the one kept**, where it is
+//!    still among the accounts. Where it is not, what was kept is
+//!    deleted, and the start is as one with nothing kept: the first
+//!    account by login is active.
+//! 4. **A commit is made as the active account**: its login as the
 //!    name, and GitHub's own address for it,
 //!    `<id>+<login>@users.noreply.github.com`, which GitHub attributes
 //!    to the account without the account's own address being known.
-//! 4. **It is done at every start**, begun when the sandbox is
+//!    Both are set when the sandbox signs in, and again when it
+//!    notices another account is active: so after the command that
+//!    switched, and not within it.
+//! 5. **It is done at every start**, begun when the sandbox is
 //!    registered, and every tool call waits for the first attempt.
-//!    It is done again by each of the two tools here, so an account
-//!    added to the Developer tool, or removed there, is seen without
-//!    a new start.
-//! 5. **A failure is not the sandbox's**: a sandbox with no Developer
-//!    tool, or one that cannot be asked, still builds and persists.
-//!    The two tools here say why.
-//! 6. **No token is answered** by a tool. They are written to `gh`'s
+//!    The accounts are asked of the Developer tool then, and not
+//!    again until the next start.
+//! 6. **A failure is not the sandbox's**: a sandbox with no Developer
+//!    tool, or one that cannot be asked, has `gh` signed out, and
+//!    everything else works.
+//! 7. **No token is answered** by a tool. They are written to `gh`'s
 //!    own file, which only the container's user reads, and nowhere
 //!    else: not in the database, and not in a persisted path, since
 //!    the sandbox's folder is never persisted.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::PoisonError;
 use std::time::Duration;
 
-use serde::Deserialize;
-use serde_json::{Value, json};
 use sqlx::Row as _;
 use tokio::sync::{Mutex, OnceCell};
 
 use crate::developer::{self, Account};
-use crate::page::{self, Asked};
 use crate::{paths, persist};
 
 /// How long after the registration is answered the first attempt is
@@ -58,11 +64,32 @@ const HOSTS: &str = "hosts.yml";
 /// One change to `gh`'s and `git`'s files at a time.
 static CHANGING: Mutex<()> = Mutex::const_new(());
 
-/// The first attempt, made once: rule 4.
+/// The first attempt, made once: rule 5.
 static FIRST: OnceCell<()> = OnceCell::const_new();
 
-/// Why a sandbox made with no Developer tool has no accounts.
-const NONE: &str = "this sandbox was made with no `developer_template`, so it has no GitHub accounts: a sandbox is made with the template id of the Developer tool whose accounts it works as";
+/// What the sandbox signed in as, at this start.
+#[derive(Clone)]
+struct Signed {
+    /// Every account, in the order they are listed.
+    accounts: Vec<Account>,
+    /// The id of the active one, where there is any account.
+    active: Option<i64>,
+    /// `gh`'s accounts file, as it was when the sandbox last looked.
+    seen: String,
+}
+
+/// What the sandbox signed in as. None until it has.
+static SIGNED: std::sync::Mutex<Option<Signed>> = std::sync::Mutex::new(None);
+
+/// What the sandbox signed in as, read or changed.
+fn signed<T>(with: impl FnOnce(&mut Option<Signed>) -> T) -> T {
+    with(&mut SIGNED.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// Where `gh` keeps the accounts it is signed in as.
+fn hosts_file() -> PathBuf {
+    Path::new(paths::GH).join(HOSTS)
+}
 
 /// The accounts in the order they are listed: by login, without
 /// regard to case, and then by id.
@@ -71,14 +98,20 @@ fn sorted(mut accounts: Vec<Account>) -> Vec<Account> {
     accounts
 }
 
-/// The active account among `sorted`: rule 2. `chosen` is the id that
-/// was chosen, where one was.
-fn active(sorted: &[Account], chosen: Option<i64>) -> Option<&Account> {
-    chosen.and_then(|chosen| sorted.iter().find(|account| account.id == chosen)).or_else(|| sorted.first())
+/// Whether the account kept as the choice is gone from `sorted`: rule
+/// 3. None kept is none gone.
+fn stale(sorted: &[Account], kept: Option<i64>) -> bool {
+    kept.is_some_and(|kept| !sorted.iter().any(|account| account.id == kept))
+}
+
+/// The active account among `sorted`: rule 3. `kept` is the id kept
+/// as the choice, where one is.
+fn active(sorted: &[Account], kept: Option<i64>) -> Option<&Account> {
+    kept.and_then(|kept| sorted.iter().find(|account| account.id == kept)).or_else(|| sorted.first())
 }
 
 /// The name and the address a commit is made with as `account`: rule
-/// 3.
+/// 4.
 fn identity(account: &Account) -> (String, String) {
     (account.login.clone(), format!("{}+{}@users.noreply.github.com", account.id, account.login))
 }
@@ -147,49 +180,53 @@ async fn configure(key: &str, value: Option<&str>) -> Result<(), String> {
     }
 }
 
-/// The id of the account that was chosen, where one was: rule 2.
-async fn chosen() -> Result<Option<i64>, String> {
+/// Have commits made as `account`, or as nobody where there is none:
+/// rule 4.
+async fn commit_as(account: Option<&Account>) -> Result<(), String> {
+    let identity = account.map(identity);
+    configure("user.name", identity.as_ref().map(|(name, _)| name.as_str())).await?;
+    configure("user.email", identity.as_ref().map(|(_, email)| email.as_str())).await
+}
+
+/// The id of the account kept as the choice, where one is.
+async fn kept() -> Result<Option<i64>, String> {
     let row = sqlx::query("select id from github_active").fetch_optional(persist::pool().await?).await.map_err(persist::failed)?;
     row.map(|row| row.try_get("id")).transpose().map_err(persist::failed)
 }
 
-/// What the sandbox is signed in as.
-struct Signed {
-    /// Every account, in the order they are listed.
-    accounts: Vec<Account>,
-    /// The id of the active one, where there is any account.
-    active: Option<i64>,
+/// Keep the account of `id` as the choice.
+async fn keep(id: i64) -> Result<(), String> {
+    sqlx::query("insert into github_active (one, id) values (true, $1) on conflict (one) do update set id = excluded.id").bind(id).execute(persist::pool().await?).await.map_err(persist::failed)?;
+    Ok(())
 }
 
 /// Sign `gh` and `git` in as the Developer tool's accounts: rules 1,
-/// 2 and 3. With `choose`, the account of that login is chosen first,
-/// and kept as the choice.
-async fn sign_in(choose: Option<String>) -> Result<Signed, String> {
-    let (template, index) = crate::developer().ok_or(NONE)?;
+/// 3 and 4.
+async fn sign_in() -> Result<(), String> {
+    let Some((template, index)) = crate::developer() else {
+        return Ok(());
+    };
     let _changing = CHANGING.lock().await;
     let accounts = sorted(developer::accounts(&template, index).await?);
-    // Rule 2.
-    let chosen = match choose {
-        Some(login) => {
-            let account = accounts.iter().find(|account| account.login.eq_ignore_ascii_case(&login)).ok_or_else(|| format!("the Developer tool keeps no GitHub account with the login {login}: `list_github_accounts` lists the ones it keeps"))?;
-            sqlx::query("insert into github_active (one, id) values (true, $1) on conflict (one) do update set id = excluded.id").bind(account.id).execute(persist::pool().await?).await.map_err(persist::failed)?;
-            Some(account.id)
-        }
-        None => chosen().await?,
-    };
+    // Rule 3.
+    let mut chosen = kept().await?;
+    if stale(&accounts, chosen) {
+        sqlx::query("delete from github_active").execute(persist::pool().await?).await.map_err(persist::failed)?;
+        chosen = None;
+    }
     let active = active(&accounts, chosen);
     // Rule 1.
-    let (text, path) = (hosts(&accounts, active), Path::new(paths::GH).join(HOSTS));
-    tokio::task::spawn_blocking(move || write(&path, &text)).await.map_err(|error| error.to_string()).and_then(|written| written.map_err(|error| error.to_string())).map_err(|error| format!("gh's accounts could not be written to {}/{HOSTS}: {error}", paths::GH))?;
-    // Rule 3.
-    let identity = active.map(identity);
-    configure("user.name", identity.as_ref().map(|(name, _)| name.as_str())).await?;
-    configure("user.email", identity.as_ref().map(|(_, email)| email.as_str())).await?;
+    let (text, path) = (hosts(&accounts, active), hosts_file());
+    let written = text.clone();
+    tokio::task::spawn_blocking(move || write(&path, &written)).await.map_err(|error| error.to_string()).and_then(|written| written.map_err(|error| error.to_string())).map_err(|error| format!("gh's accounts could not be written to {}/{HOSTS}: {error}", paths::GH))?;
+    // Rule 4.
+    commit_as(active).await?;
     let active = active.map(|account| account.id);
-    Ok(Signed { accounts, active })
+    signed(|signed| *signed = Some(Signed { accounts, active, seen: text }));
+    Ok(())
 }
 
-/// Begin signing in: rule 4. Called when the registration is
+/// Begin signing in: rule 5. Called when the registration is
 /// answered.
 pub fn begin() {
     tokio::spawn(async {
@@ -199,7 +236,7 @@ pub fn begin() {
 }
 
 /// Wait until the first attempt to sign in has ended, however it
-/// ended: rules 4 and 5. A sandbox made with no Developer tool has
+/// ended: rules 5 and 6. A sandbox made with no Developer tool has
 /// nothing to wait for.
 pub async fn ready() {
     if crate::developer().is_none() {
@@ -209,72 +246,68 @@ pub async fn ready() {
         .get_or_init(|| async {
             // A task of its own, which ends when the attempt has: a
             // call that goes away leaves no file half written.
-            let _ = tokio::spawn(sign_in(None)).await;
+            let _ = tokio::spawn(sign_in()).await;
         })
         .await;
 }
 
-/// `list_github_accounts`' parameters.
-#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct List {
-    /// List only the accounts after this one, by `login`. The last
-    /// `login` of one answer, to have the next page.
-    #[serde(default)]
-    pub after: Option<String>,
-    /// List only the accounts before this one, by `login`. Alone, it
-    /// asks for the page that ends just before it.
-    #[serde(default)]
-    pub before: Option<String>,
-    /// How many to answer at most. Absent, 50.
-    #[serde(default)]
-    pub count: Option<u64>,
+/// The token `gh` acts with now, as `gh` itself says it, read from the
+/// sandbox's own folder whatever the environment says.
+async fn acting_with() -> Option<String> {
+    let output = tokio::process::Command::new("gh").args(["auth", "token", "--hostname", "github.com"]).env("GH_CONFIG_DIR", paths::GH).env_remove("GH_TOKEN").env_remove("GITHUB_TOKEN").stdin(Stdio::null()).kill_on_drop(true).output().await.ok()?;
+    let token = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && !token.is_empty()).then_some(token)
 }
 
-/// `use_github_account`'s parameters.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Use {
-    /// The account's login at GitHub, as `list_github_accounts` gives
-    /// it.
-    pub login: String,
-}
-
-/// The page of `signed` that `asked` names, as `list_github_accounts`
-/// answers it: rule 6.
-fn listed(signed: Signed, asked: Asked<'_>) -> Result<Value, String> {
-    let keyed: Vec<(String, Account)> = signed.accounts.into_iter().map(|account| (account.login.to_lowercase(), account)).collect();
-    // A cursor is a login, and is placed as the list is sorted.
-    let (after, before) = (asked.after.map(str::to_lowercase), asked.before.map(str::to_lowercase));
-    let asked = Asked { after: after.as_deref(), before: before.as_deref(), count: asked.count };
-    let (page, more_before, more_after) = page::cut(keyed, asked, |sorted, cursor| page::by_key(sorted, cursor, |(folded, _)| folded))?;
-    let accounts = page.iter().map(|(_, account)| json!({ "login": account.login, "id": account.id, "scopes": account.scopes, "active": signed.active == Some(account.id) })).collect();
-    Ok(page::answered("accounts", accounts, more_before, more_after))
-}
-
-/// `list_github_accounts`: the accounts `gh` and `git` are signed in
-/// as, asked of the Developer tool anew and signed in again first, as
-/// `accounts`, sorted by `login`, with `more_before` and `more_after`.
-/// Each has `login`; `id`, its id at GitHub; `scopes`, what its token
-/// may do; and `active`, whether it is the one `gh` and `git` act as.
-pub async fn list(parameters: List) -> Result<Value, String> {
-    // A task of its own: see `ready`.
-    let signed = tokio::spawn(sign_in(None)).await.map_err(|error| format!("the GitHub accounts could not be signed in: {error}"))??;
-    listed(signed, Asked { after: parameters.after.as_deref(), before: parameters.before.as_deref(), count: parameters.count })
-}
-
-/// `use_github_account`: the account of `login`, made the active one,
-/// and kept as the choice. It answers `login` and `id`, and `name` and
-/// `email`, which a commit is made with from now on.
-pub async fn choose(parameters: Use) -> Result<Value, String> {
-    let login = parameters.login.trim().to_string();
-    if login.is_empty() {
-        return Err("`login` is an account's login at GitHub, and is not empty".to_string());
+/// Look at which account `gh` acts as, after a command an agent ran:
+/// rule 2. Where it is another than before, and one of the Developer
+/// tool's, it is kept as the choice, commits are made as it from here
+/// on, and what is answered says so, for the agent to read. Otherwise
+/// nothing is answered.
+///
+/// The rules:
+///
+/// 1. `gh` is asked only where its accounts file has changed since
+///    the sandbox last looked: a command that left `gh` alone costs
+///    one read of a small file.
+/// 2. An account `gh` was signed in as by hand, which is none of the
+///    Developer tool's, is not kept: the next start has no token for
+///    it.
+/// 3. A sandbox that never signed in has nothing to notice.
+pub async fn noticed() -> Option<String> {
+    crate::developer()?;
+    let _changing = CHANGING.lock().await;
+    // Rule 3.
+    let before = signed(|signed| signed.clone())?;
+    // Rule 1.
+    let now = tokio::fs::read_to_string(hosts_file()).await.unwrap_or_default();
+    if now == before.seen {
+        return None;
     }
-    let signed = tokio::spawn(sign_in(Some(login))).await.map_err(|error| format!("the GitHub account could not be chosen: {error}"))??;
-    let account = signed.accounts.iter().find(|account| signed.active == Some(account.id)).ok_or("the account chosen is not among the accounts")?;
+    signed(|signed| {
+        if let Some(signed) = signed {
+            signed.seen = now;
+        }
+    });
+    // Rule 2.
+    let token = acting_with().await?;
+    let account = before.accounts.iter().find(|account| account.token == token)?;
+    if before.active == Some(account.id) {
+        return None;
+    }
+    if let Err(why) = keep(account.id).await {
+        return Some(format!("[gh now acts as {}, which could not be kept for the next start: {why}]", account.login));
+    }
+    if let Err(why) = commit_as(Some(account)).await {
+        return Some(format!("[gh now acts as {}, and commits could not be set to be made as it: {why}]", account.login));
+    }
+    signed(|signed| {
+        if let Some(signed) = signed {
+            signed.active = Some(account.id);
+        }
+    });
     let (name, email) = identity(account);
-    Ok(json!({ "login": account.login, "id": account.id, "name": name, "email": email }))
+    Some(format!("[gh now acts as {}: from the next command on, commits are made as {name} <{email}>, and the sandbox starts as this account]", account.login))
 }
 
 #[cfg(test)]
@@ -286,17 +319,22 @@ mod tests {
     }
 
     #[test]
-    fn the_active_account_is_the_one_chosen_or_the_first() {
+    fn the_active_account_is_the_one_kept_or_the_first() {
         let accounts = sorted(vec![account(3, "zoe"), account(1, "Bob"), account(2, "alice")]);
         assert_eq!(accounts.iter().map(|account| account.login.as_str()).collect::<Vec<_>>(), ["alice", "Bob", "zoe"]);
-        // None chosen: the first by login.
+        // None kept: the first by login, and nothing is gone.
         assert!(active(&accounts, None).is_some_and(|account| account.login == "alice"));
-        // The one chosen, by its id.
+        assert!(!stale(&accounts, None));
+        // The one kept, by its id.
         assert!(active(&accounts, Some(3)).is_some_and(|account| account.login == "zoe"));
-        // One chosen that is gone: the first again.
-        assert!(active(&accounts, Some(99)).is_some_and(|account| account.login == "alice"));
-        // No account, none active.
-        assert!(active(&[], Some(3)).is_none());
+        assert!(!stale(&accounts, Some(3)));
+        // One kept that is gone: it is gone, and the start is as one
+        // with nothing kept.
+        assert!(stale(&accounts, Some(99)));
+        assert!(active(&accounts, None).is_some_and(|account| account.login == "alice"));
+        // No account: none active, and whatever was kept is gone.
+        assert!(active(&[], None).is_none());
+        assert!(stale(&[], Some(3)));
     }
 
     #[test]
@@ -320,25 +358,6 @@ mod tests {
     }
 
     #[test]
-    fn a_page_of_the_accounts_has_no_token() {
-        let accounts = sorted(vec![account(2, "bob"), account(1, "alice"), account(3, "carol")]);
-        let signed = || Signed { accounts: accounts.clone(), active: Some(2) };
-        let all = listed(signed(), Asked::default()).expect("the list");
-        assert_eq!(
-            all,
-            json!({ "accounts": [
-                { "login": "alice", "id": 1, "scopes": ["repo"], "active": false },
-                { "login": "bob", "id": 2, "scopes": ["repo"], "active": true },
-                { "login": "carol", "id": 3, "scopes": ["repo"], "active": false },
-            ], "more_before": false, "more_after": false })
-        );
-        assert!(!all.to_string().contains("token"));
-        let page = listed(signed(), Asked { after: Some("ALICE"), before: None, count: Some(1) }).expect("a page");
-        assert_eq!(page["accounts"][0]["login"], "bob");
-        assert_eq!((page["more_before"].clone(), page["more_after"].clone()), (json!(true), json!(true)));
-    }
-
-    #[test]
     fn a_file_is_written_whole() {
         let folder = std::env::temp_dir().join(format!("developer-sandbox-github-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
@@ -349,13 +368,5 @@ mod tests {
         // Nothing is left beside it.
         assert_eq!(std::fs::read_dir(folder.join("gh")).expect("the folder").count(), 1);
         std::fs::remove_dir_all(&folder).expect("removed");
-    }
-
-    #[test]
-    fn the_parameters_are_read() {
-        assert!(serde_json::from_value::<List>(json!({})).is_ok());
-        assert!(serde_json::from_value::<Use>(json!({ "login": "octocat" })).is_ok());
-        assert!(serde_json::from_value::<Use>(json!({})).is_err());
-        assert!(serde_json::from_value::<Use>(json!({ "login": "octocat", "token": "x" })).is_err());
     }
 }

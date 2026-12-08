@@ -6,12 +6,14 @@
 //! /register` once, and the MCP server at `/mcp`. `--schema`, its one
 //! argument, prints the JSON Schema of its arguments.
 //!
-//! Its tools run `buildah`, and push what it built to the daemon: see
-//! [`tools`]. Its image has `git` and `gh` too, which an agent runs
-//! itself, signed in as the GitHub accounts of the Developer tool the
-//! sandbox was made with: see [`github`].
+//! Its tools run any command in it, `buildah`, and push what it built
+//! to the daemon: see [`tools`]. Its image has `git` and `gh` too,
+//! which an agent runs by the `bash` tool, signed in as the GitHub
+//! accounts of the Developer tool the sandbox was made with: see
+//! [`github`].
 
 mod archive;
+mod bash;
 mod build;
 mod buildah;
 mod cache;

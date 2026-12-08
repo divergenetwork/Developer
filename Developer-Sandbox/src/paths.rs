@@ -20,6 +20,8 @@
 //!   tmp/                          an image's id as it is built, and
 //!                                 the copy of an image a push sends
 //!   builds.json                   the record of what was built here
+//!   bash/                         the files of a command that is running, and the
+//!                                 whole output of one whose answer was cut
 //!   gh/                           gh's own files: the GitHub accounts it is signed in as
 //!   git/config                    git's global configuration
 //! ```
@@ -46,6 +48,15 @@ pub const TMP: &str = "/.diverge/sandbox/tmp";
 
 /// The record of builds.
 pub const RECORD: &str = "/.diverge/sandbox/builds.json";
+
+/// The `bash` tool's files: what a running command records as it
+/// ends, and the whole output of a command whose answer was cut.
+pub const BASH: &str = "/.diverge/sandbox/bash";
+
+/// The directory a command runs in where none is kept: the image's
+/// working directory, which is the agent's to work in, and no part of
+/// the sandbox's own folder.
+pub const WORK: &str = "/work";
 
 /// `gh`'s own folder: what the image names as `GH_CONFIG_DIR`, so
 /// that a command an agent runs finds the same accounts. The accounts
@@ -76,6 +87,9 @@ mod tests {
         let containerfile = include_str!("../Containerfile").replace('\r', "");
         assert!(containerfile.contains(&format!("ENV GH_CONFIG_DIR={GH}\n")), "{containerfile}");
         assert!(containerfile.contains(&format!("ENV GIT_CONFIG_GLOBAL={GIT_CONFIG}\n")), "{containerfile}");
+        // And the directory a command runs in is the image's own.
+        assert!(containerfile.contains(&format!("WORKDIR {WORK}\n")), "{containerfile}");
+        assert!(!WORK.starts_with("/.diverge"));
         let config = include_str!("../.diverge/sandbox/git/config");
         for host in ["https://github.com", "https://gist.github.com"] {
             assert!(config.contains(&format!("[credential \"{host}\"]")), "{config}");
@@ -85,7 +99,7 @@ mod tests {
 
     #[test]
     fn everything_is_beneath_the_one_folder() {
-        for path in [SCAFFOLDS, STORAGE, BUILDAH_TMP, TMP, RECORD, GH, GIT_CONFIG] {
+        for path in [SCAFFOLDS, STORAGE, BUILDAH_TMP, TMP, RECORD, BASH, GH, GIT_CONFIG] {
             assert!(path.starts_with("/.diverge/sandbox/"), "{path}");
         }
     }

@@ -536,6 +536,7 @@ dependencies = [
  "bytes",
  "diverge-sdk",
  "futures-util",
+ "libc",
  "rmcp",
  "schemars",
  "serde",

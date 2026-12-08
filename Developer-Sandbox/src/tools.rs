@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::{build, buildah, cache, github, images, persist, providers, push, restore, scaffold};
+use crate::{bash, build, buildah, cache, github, images, persist, providers, push, restore, scaffold};
 
 /// The parameters of a tool that takes none.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -18,11 +18,19 @@ use crate::{build, buildah, cache, github, images, persist, providers, push, res
 pub struct Nothing {}
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 14] = ["deploy_scaffold", "persist_path", "list_persisted_paths", "delete_persisted_path", "list_github_accounts", "use_github_account", "build_image", "list_images", "list_providers", "push_image", "image_cache_size", "clear_image_cache", "buildah_version", "buildah_info"];
+pub const NAMES: [&str; 13] = ["bash", "deploy_scaffold", "persist_path", "list_persisted_paths", "delete_persisted_path", "build_image", "list_images", "list_providers", "push_image", "image_cache_size", "clear_image_cache", "buildah_version", "buildah_info"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
     vec![
+        tool::<bash::Bash>(
+            "bash",
+            "Run a command in the sandbox with bash, and answer its output: both streams together, in the order written. It is how everything in the sandbox is done that no other tool does: reading and writing files, `git`, `gh`, any program in the image. \
+             The working directory and the exported environment are kept from one call to the next, and across the sandbox's restarts: a `cd` or an `export` holds for the next command. Nothing else is: a shell function, an alias, an unexported variable and a process left running end with the command or with the container. The first command runs in `/work`. \
+             The answer is the output, and beneath it, in brackets, only what the output does not say: a non-zero exit code, a timeout, a new working directory. A command that fails is not an error of this tool. An output past 30000 characters has its middle cut, and the whole of it is left in a file the answer names. \
+             `timeout_seconds` is how long the command may run before it and everything it started are killed: 120 where absent, 3600 at most. There is no terminal: a command that asks a question gets no answer, so pass what it needs as arguments. One command runs at a time, for the whole sandbox: a call made while another runs waits its turn, in the order asked. \
+             `gh` and `git` are signed in already, as the GitHub accounts of the Developer tool this sandbox was made with: `gh auth status` lists them, and `gh auth switch --user <login>` changes which one `gh` and `git` act as, which the sandbox then keeps for its later starts. Commits are made as the new account from the command after the switch, not within the same one. Files outside a directory kept with `persist_path` are gone at the sandbox's next start.",
+        ),
         tool::<scaffold::Deploy>(
             "deploy_scaffold",
             "Start a project from a scaffold: a Diverge agent or tool that works as it is, unpacked into `path`. \
@@ -47,18 +55,6 @@ pub fn all() -> Vec<Tool> {
             "delete_persisted_path",
             "Delete what is kept of a persisted path, by its `path` as `list_persisted_paths` gives it. Answers `deleted`, false where it was not persisted. \
              The directory on the disk is left as it is, and is gone at the next start, as everything not persisted is. It cannot be undone: the directory is persisted again to keep it.",
-        ),
-        tool::<github::List>(
-            "list_github_accounts",
-            "The GitHub accounts `gh` and `git` are signed in as in this sandbox, as `accounts`, sorted by `login`: each with `login`; `id`, its id at GitHub; `scopes`, what its token may do; and `active`, whether it is the one `gh` and `git` act as now. No token is ever answered. \
-             They are the accounts of the Developer tool this sandbox was made with, asked of it anew at each call, so one added or removed there is seen here. A sandbox made with no Developer tool has none, and this says so. \
-             `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `login` answered. `before` asks for the page that ends just before one.",
-        ),
-        tool::<github::Use>(
-            "use_github_account",
-            "Make a GitHub account the active one, by its `login` as `list_github_accounts` gives it: the one `gh` acts as, the one `git` pushes and pulls as, and the one a commit is made as. Answers `login`, `id`, and the `name` and `email` commits are made with from now on. \
-             The choice is kept: it is the active account at every later start of the sandbox, until another is chosen or it is removed from the Developer tool. With none chosen, the first account by login is active. \
-             Switch with this tool, not with `gh auth switch`, which changes `gh` alone: commits would still be made as the account before, and the next start undoes it.",
         ),
         tool::<build::Build>(
             "build_image",
@@ -121,16 +117,15 @@ pub async fn call(name: &str, arguments: JsonObject) -> CallToolResult {
         return CallToolResult::error(vec![ContentBlock::text(why)]);
     }
     // And `gh` and `git` have been signed in, or could not be, which
-    // is no tool's failure but the two that list and choose accounts.
+    // is no tool's failure: a command then finds `gh` signed out.
     github::ready().await;
     let outcome = async {
         Ok(match name {
+            "bash" => bash::bash(parameters(arguments)?).await?,
             "deploy_scaffold" => scaffold::deploy(parameters(arguments)?).await?,
             "persist_path" => persist::persist(parameters(arguments)?).await?,
             "list_persisted_paths" => persist::list(parameters(arguments)?).await?,
             "delete_persisted_path" => persist::delete(parameters(arguments)?).await?,
-            "list_github_accounts" => github::list(parameters(arguments)?).await?,
-            "use_github_account" => github::choose(parameters(arguments)?).await?,
             "build_image" => build::build(parameters(arguments)?).await?,
             "list_images" => {
                 parameters::<Nothing>(arguments)?;

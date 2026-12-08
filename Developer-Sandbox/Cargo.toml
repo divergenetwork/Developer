@@ -33,7 +33,12 @@ sqlx = { workspace = true }
 # neither its legacy formats nor its dictionary builder.
 tar = { version = "0.4.46", default-features = false }
 zstd = { version = "0.14", default-features = false }
-# `process`: `buildah` is run as a command. `fs` and `io-util`: an
+# `process`: `buildah` and `bash` are run as commands. `fs` and `io-util`: an
 # image written out is read from its files. `sync`: one writer of the
 # record of builds at a time. `macros`: the tests.
 tokio = { workspace = true, features = ["process", "fs", "io-util", "sync", "time", "macros"] }
+
+# The `bash` tool kills the whole group of processes a command started,
+# which the standard library has no call for.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
