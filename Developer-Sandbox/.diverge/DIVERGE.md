@@ -76,6 +76,7 @@ everything else works as it does with them.
 | `list_images` | the images in the sandbox, and what each was built from |
 | `list_providers` | the providers an image can be pushed to |
 | `push_image` | pushes an image built here into the daemon's Store on a provider |
+| `publish_image` | publishes an image this sandbox pushed to the registry |
 | `image_cache_size` | how many bytes buildah's cache takes on the disk |
 | `clear_image_cache` | empties buildah's cache |
 | `buildah_version` | the version of buildah in the sandbox |
@@ -444,6 +445,41 @@ A push that fails says why: the daemon has no record of the provider,
 the provider keeps no Store or has no room, or the daemon does not let
 the sandbox push there.
 
+## Publishing: `publish_image`
+
+A push puts an image where the daemon can run it. A publish sends it
+on from there to `registry.diverge.network`, where anyone can pull it.
+
+```json
+{ "digest": "sha256:…", "account": "ronald", "repository": "my-tool", "tags": ["1.0.0", "latest"] }
+```
+
+- **`digest`:** the image, by its digest as `push_image` answered it.
+  Required.
+- **`account`:** the account it is published as: its username, or
+  `<issuer>.<id>`. Required. It goes into that account's own
+  namespace, which is its username.
+- **`repository`:** the repository it goes into, by its name, which is
+  there already. Required. The Developer tool's `create_repository`
+  makes one.
+- **`tags`:** the tags it is given. Absent, none: it is reached by its
+  digest alone.
+- **`provider`:** which provider it is published from, where it was
+  pushed to more than one. Absent, the last.
+
+It answers `image`, the name it is pulled by, and `published`, what
+the registry now has of it.
+
+- **The sandbox publishes only what it pushed.** It keeps every push
+  it made, and a digest it did not push is refused: an image somebody
+  else put in the Store is not this sandbox's to publish.
+- **The credential is the Developer tool's to give.** The sandbox asks
+  the Developer tool it was made with, which has it of the identity
+  tool of its namespace. The sandbox asks no other tool, and keeps the
+  credential nowhere.
+- **A sandbox made with no `developer_template`** has no account to
+  publish as, and this says so.
+
 ## The cache
 
 What buildah keeps between builds is its storage (every image, and
@@ -482,8 +518,8 @@ which holds its image's `DIVERGE.md`. That is another folder.
 
 ## What it needs
 
-Of the daemon: `push` over images, to any provider; `list` over
-providers; and, where it was made with a `developer_template`, `api`
+Of the daemon: `push` and `publish` over images, on any provider;
+`list` over providers; and, where it was made with a `developer_template`, `api`
 over that one Developer tool and no other. Nothing else.
 
 The network: a build pulls its base images, and `git` and `gh` reach

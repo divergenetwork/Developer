@@ -9,7 +9,9 @@ optimized for developing Diverge agents and tools.
 | [`registry.diverge.network/diverge/developer-sandbox`](https://diverge.network/registry/diverge/developer-sandbox) | [`Developer-Sandbox`](Developer-Sandbox) | the sandbox tools and agents are developed in, and their images built in |
 
 Developer deploys a sandbox for the agent that asks, with
-`deploy_sandbox`, and deletes it again; and it keeps the GitHub
+`deploy_sandbox`, and deletes it again; it makes a repository at the
+registry, and names its trusted publisher, with `create_repository`
+and `add_publisher`; and it keeps the GitHub
 accounts a sandbox works as, for one namespace, and serves them to it
 over its API:
 `add_github_account` has a person sign one in, by a request that
@@ -26,7 +28,8 @@ keeps a directory in the sandbox's database, so that it is put back at
 every start of its container, which is otherwise new each time;
 `build_image` builds an image from a Containerfile, with its layers
 cached, and answers the image's digest; `list_images` lists what was
-built; `list_providers` lists the providers one can be pushed to; `push_image`
+built; `list_providers` lists the providers one can be pushed to;
+`publish_image` publishes one it pushed to the registry; `push_image`
 pushes an image built there into the daemon's Store on one of them; `image_cache_size` and `clear_image_cache` measure and empty
 the cache.
 

@@ -46,6 +46,13 @@ It does two things:
   makes repositories as: a sandbox this tool deploys has them from
   this tool's [API](#the-api), and runs `gh` and `git` as them.
 
+- **It sets up a release.** It makes a repository at
+  `registry.diverge.network`, and names the GitHub repository whose
+  workflow may publish to it, as an account the
+  [identity tool](#the-identity-tool-it-asks) of its namespace keeps.
+  A sandbox publishes an image it built with that account's
+  credential, which it has from this tool.
+
 **Not yet:** the sandbox's image has not been released, and this tool
 names it by its digest. Until a release of this tool that does,
 `deploy_sandbox` answers that it has no image to deploy.
@@ -77,6 +84,8 @@ it.
 | `deploy_sandbox` | makes a sandbox, and attaches it to the agent that asks |
 | `list_sandboxes` | the sandboxes the calling agent deployed |
 | `delete_sandbox` | detaches one, and deletes it |
+| `create_repository` | makes a repository at the registry, in an account's namespace |
+| `add_publisher` | names the GitHub repository whose workflow may publish to one |
 | `list_github_accounts` | the GitHub accounts the tool keeps |
 | `add_github_account` | has a person sign a GitHub account in, and keeps it |
 | `remove_github_account` | forgets a GitHub account |
@@ -167,6 +176,93 @@ cannot be undone. It answers:
   container is kept from stopping as idle. Stopped anyway, as when the
   daemon restarts, it tries again when the tool is next used.
 
+## The registry
+
+An image is released into a **repository** at
+`registry.diverge.network`, in the **namespace** of the account that
+owns it, which is that account's username:
+`registry.diverge.network/<username>/<name>`. These two tools are what
+a release needs before its first run. Publishing itself is the
+sandbox's, with `publish_image`, or a GitHub workflow's.
+
+Each names the **account** it acts as: by its username, as `ronald`
+is, or as the identity tool's `list_accounts` names it,
+`<issuer>.<id>`. It is an account the identity tool of this tool's
+namespace keeps, and no other.
+
+### `create_repository`
+
+```json
+{ "account": "ronald", "name": "my-tool", "private": false }
+```
+
+- **`account`:** who makes the repository, and owns it. Required.
+- **`name`:** the repository's name, in that account's own namespace.
+  Required.
+- **`private`:** whether only the account may read it. Absent,
+  `false`: anyone may pull the image.
+
+It answers `namespace`, `repository`, `private`, and `image`, the name
+the image is published and pulled by. A repository of that name that
+is there already is the registry's refusal, said as it said it.
+
+### `add_publisher`
+
+```json
+{ "account": "ronald", "repository": "my-tool", "owner_id": 211886437, "repository_id": 1485319858 }
+```
+
+A **trusted publisher** is a GitHub repository whose workflow may
+publish to the registry repository: GitHub Actions signs its run, the
+registry reads who signed, and no secret is kept anywhere.
+
+- **`account`** and **`repository`:** the registry repository, in that
+  account's namespace. Both required.
+- **`owner_id`** and **`repository_id`:** GitHub's own ids of the
+  GitHub repository's owner, a user or an organization, and of the
+  repository. Numbers, which never change where a name may. Both
+  required. In a sandbox:
+
+  ```text
+  gh api repos/<owner>/<repo> --jq '.owner.id, .id'
+  ```
+
+- **`environment`:** a GitHub Actions environment. With one, only a
+  job of that environment is let in. Absent, a job of any is.
+
+It answers the publisher, with its `id`.
+
+### The identity tool it asks
+
+This tool keeps no account of the registry's. It asks
+[Identity-Diverge-Network](https://diverge.network/registry/diverge/identity-diverge-network)
+1.0.1, **the one made with this tool's own namespace**, and no other:
+an identity tool keeps the accounts of one namespace, and this tool
+has no name for another's. It is deployed as a dependency tool: an
+agent that uses these tools declares it among its dependencies,
+**exactly so**, with this tool's namespace:
+
+```json
+{
+  "image": {
+    "digest": "sha256:0aab7a592838319cf0137439b4aa45bfda7f3d7e166a20d85c03a3f4a2bd3ae5",
+    "references": [{ "registry": "registry.diverge.network", "name": "diverge/identity-diverge-network" }]
+  },
+  "extra_memory": 0,
+  "extra_disk": 0,
+  "arguments": { "namespace": "my-team" }
+}
+```
+
+The daemon names a dependency tool by the hash of its template. A
+template that differs in anything but its `references`, in an extra
+byte of memory, in a mount, or in its namespace, is another tool to
+the daemon, and this tool does not find it.
+
+The accounts are signed in there, with the identity tool's own
+`add_account`, and given a username with `set_account_username`: an
+account with no username owns no namespace at the registry.
+
 ## GitHub accounts
 
 ### `list_github_accounts`
@@ -251,11 +347,15 @@ again to have it back.
 
 ## The API
 
-One path, for a sandbox:
+For a sandbox, which asks this tool and no other: what the identity
+tool keeps reaches a sandbox through here.
 
 ```text
 GET /api/github-accounts
+GET /api/registry-credentials/{account}
 ```
+
+### `GET /api/github-accounts`
 
 ```json
 { "namespace": "my-team", "accounts": [
@@ -274,6 +374,25 @@ GET /api/github-accounts
   caller: `403`. A failure to read the accounts is `502`. Each is
   `{"error":…}`.
 
+### `GET /api/registry-credentials/{account}`
+
+```json
+{ "account": "github.12345", "issuer": "github", "username": "ronald", "token": "gho_…", "expires": null }
+```
+
+The credential an image is published with as `account`, a username or
+`<issuer>.<id>`: what the [identity tool](#the-identity-tool-it-asks)
+of this tool's namespace answers for it, asked now.
+
+- **`token`** is presented to the registry with **`issuer`**.
+  `expires` is when it stops being good, in seconds since 1970, or
+  null.
+- **`username`** is the namespace the account owns at the registry, or
+  null where it has set none.
+- An account the identity tool does not keep is `404`; one signed out
+  at its issuer is `409`; an identity tool that cannot be asked is
+  `502`. The public, and a request that names no caller, are `403`.
+
 ## What it keeps
 
 The accounts, in the **image's** database, each under its namespace:
@@ -286,7 +405,7 @@ tokens.
 ## What it needs
 
 128 MiB of memory and 256 MiB of disk, and the network: it reaches
-GitHub.
+GitHub and the registry.
 
 Of the daemon:
 
@@ -302,3 +421,5 @@ Of the daemon:
     and `delete`.
 - **To change the agents it is attached to**, `edit`, which is what
   attaching a tool to an agent is.
+- **To use the API of the identity tool of its own namespace:** `api`
+  over that one dependency tool, and no other.

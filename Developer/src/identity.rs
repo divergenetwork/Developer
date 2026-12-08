@@ -47,7 +47,7 @@ use crate::state::Shared;
 /// The identity tool's image: Identity-Diverge-Network 1.0.1, by its
 /// digest. A release of the identity tool this tool is to ask is a
 /// new digest here, and a release of this tool.
-pub const DIGEST: &str = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+pub const DIGEST: &str = "sha256:0aab7a592838319cf0137439b4aa45bfda7f3d7e166a20d85c03a3f4a2bd3ae5";
 
 /// The registry the identity tool's image is fetched from.
 pub const REGISTRY: &str = "registry.diverge.network";
