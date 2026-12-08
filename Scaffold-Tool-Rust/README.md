@@ -1,0 +1,81 @@
+# Scaffold: a Diverge tool, in Rust
+
+A tool for [Diverge](https://github.com/divergenetwork/Diverge) that
+works as it is, to start your own from. It greets, and keeps its
+greetings: small enough to read in one sitting, and it uses every part
+a tool has.
+
+| part | what the scaffold does with it | where |
+|---|---|---|
+| Arguments | one setting, `greeting`, checked at registration | `src/arguments.rs` |
+| Registration | `POST /register`, once; the permissions it asks for | `src/register.rs` |
+| MCP tools | `hello`, `greetings`, `daemon_version` | `src/mcp.rs` |
+| The caller | who the daemon says is calling, on a tool call and on a request | `src/caller.rs` |
+| Database | the greetings, in the tool's own Postgres | `src/store.rs` |
+| The daemon | its version, asked through the proxy | `src/daemon.rs` |
+| Frontend | a page that lists the greetings and adds one | `src/frontend.rs`, `src/page.html` |
+| API | `GET` and `POST /api/greetings` | `src/api.rs` |
+| The image | what it says of itself, and how it is built | `.diverge/DIVERGE.md`, `Containerfile` |
+
+## Make it yours
+
+1. **Name it.** The name is in four places, and they agree: `name` and
+   the binary's `name` in `Cargo.toml`, `NAME` in `src/main.rs`, `name`
+   in `.diverge/DIVERGE.md`, and the binary's two paths in the
+   `Containerfile`.
+2. **Say what it takes.** Change `Arguments` in `src/arguments.rs`,
+   then put what `cargo run -- --schema` prints into `schema` in
+   `.diverge/DIVERGE.md`. The two must agree: the program checks the
+   arguments against the type, and everyone else reads the schema. A
+   test fails while they differ.
+3. **Write its tools.** In `src/mcp.rs`: a parameters type, an entry
+   in `NAMES` and in `all`, and an arm in `call`.
+4. **Describe it.** `description` in `.diverge/DIVERGE.md` is one line,
+   and the body beneath it is what a person or an agent reads before
+   making one. `memory` and `disk` are what a container of it needs, in
+   bytes.
+5. **Drop what you do not use.** No page: remove `src/frontend.rs`,
+   `src/page.html`, its route in `src/main.rs`, and `"frontend"` from
+   `DIVERGE.md`. No API: the same for `src/api.rs` and `"api"`.
+
+## Try it without Diverge
+
+The program is an HTTP server. Run it, and be the proxy yourself:
+
+```bash
+cargo build
+PORT=18080 ./target/debug/scaffold-tool &
+
+Z=0000000000000000000000000000000000000000000000000000000000000000
+curl -sS -i -X POST http://127.0.0.1:18080/register -H 'Content-Type: application/json' \
+  -d "{\"arguments\":{},\"template\":\"$Z\",\"index\":0,\"image\":{\"digest\":\"sha256:$Z\"},\"kind\":\"standalone_tool\"}"
+```
+
+`/register` answers `200`, and a second time `409`. Arguments the
+schema refuses are `400`, with why. The tools list over `/mcp`.
+
+What needs the proxy is not there on your machine: the database and
+the daemon. A call of `daemon_version` fails saying so at once, and a
+call of `hello` once the database's connection has timed out. Those
+are tested in Diverge.
+
+`cargo test` checks, among the rest, that `.diverge/DIVERGE.md` is a
+document Diverge accepts and that its `schema` is the one the program
+prints.
+
+## Conventions it keeps
+
+- **The program listens on `127.0.0.1`, at `PORT` or `8080`.** The
+  proxy is its only caller. The proxy is never in the image.
+- **Arguments are checked at `/register`, and nowhere else.** What a
+  refusal says is what a person reads as the start error.
+- **Nothing of the proxy's is touched before it is needed.** The
+  database and the daemon are reached on first use.
+- **No MCP session ends for being idle.** Both of the MCP library's
+  session timeouts are off: see `serve` in `src/main.rs`.
+- **The caller is the one the daemon attests**, never one a request
+  claims.
+- **The SDK is one exact version.** It is the version of Diverge the
+  image is built for.
+- **Base images are pinned by digest**, and the lockfile is committed:
+  the build is `--locked`.

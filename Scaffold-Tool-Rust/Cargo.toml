@@ -1,0 +1,33 @@
+[package]
+name = "scaffold-tool"
+publish = false
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "scaffold-tool"
+path = "src/main.rs"
+
+[dependencies]
+# The Diverge SDK, from crates.io: the container's contract with the
+# proxy beside it (registration, the daemon, Postgres) and the caller
+# the daemon attests on every request. One exact version: it is the
+# version of Diverge the image is built for.
+diverge-sdk = { version = "1.0.3" }
+# The program's door: `/register`, the MCP server at `/mcp`, the
+# frontend beneath `/frontend` and the API beneath `/api`.
+axum = { version = "0.8.9" }
+rmcp = { version = "3.11.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+# Each tool's parameters state their own JSON Schema; `--schema`
+# states the arguments'.
+schemars = { version = "1.2.3" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+# The tool's own database, through the proxy's loopback pgwire: no
+# TLS, since the proxy is beside the program.
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres"] }
+tokio = { version = "1.54.1", default-features = false, features = ["net", "rt-multi-thread", "sync"] }
+
+# The project is its own workspace: it builds alone, wherever it is
+# put, with its own `Cargo.lock`.
+[workspace]

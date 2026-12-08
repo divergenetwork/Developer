@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scaffold tool</title>
+<style>
+  /* Fallback: /diverge/theme.css, linked below, sets every one of these, but only the
+     Diverge viewer serves it. Anywhere else that link misses, and the page keeps these.
+     The five the theme is made of, then the roles this page names, each as theme.css has it. */
+  :root {
+    color-scheme: dark;
+    --ground: #11000e;
+    --raised: #22091d;
+    --accent: #ffb2ff;
+    --ink: #fbeacd;
+    --here: #eba52a;
+
+    --font-ui: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --text-sm: 13px;
+    --text-md: 14px;
+    --text-lg: 16px;
+    --leading: 1.6;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --radius-md: 0;
+    --control: 32px;
+
+    --rule: color-mix(in srgb, var(--raised) 91%, var(--ink));
+    --bg: var(--ground);
+    --surface: var(--raised);
+    --line: var(--rule);
+    --line-strong: color-mix(in srgb, var(--rule) 60%, var(--ink));
+    --text: var(--ink);
+    --text-3: color-mix(in srgb, var(--ink) 80%, var(--ground));
+    --on-accent: var(--ground);
+    --bad: #ff9a8f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: var(--space-4);
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-ui);
+    font-size: var(--text-md);
+    line-height: var(--leading);
+  }
+  h1 { margin: 0 0 var(--space-3); font-size: var(--text-lg); font-weight: 600; }
+  form { display: flex; gap: var(--space-2); margin-bottom: var(--space-4); }
+  input, button { font: inherit; color: inherit; height: var(--control); border-radius: var(--radius-md); }
+  input {
+    flex: 1;
+    min-width: 0;
+    padding: 0 var(--space-3);
+    background: var(--surface);
+    border: 1px solid var(--line);
+  }
+  input:focus-visible { outline: none; border-color: var(--line-strong); }
+  button {
+    padding: 0 var(--space-4);
+    background: var(--accent);
+    color: var(--on-accent);
+    border: 0;
+    cursor: pointer;
+  }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { padding: var(--space-2) var(--space-3); background: var(--surface); border: 1px solid var(--line); margin-bottom: var(--space-2); }
+  li small { display: block; color: var(--text-3); font-size: var(--text-sm); }
+  #error { color: var(--bad); font-size: var(--text-sm); min-height: 1lh; }
+</style>
+<!-- After the page's own styles, so the person's theme wins where the viewer serves it. -->
+<link rel="stylesheet" href="/diverge/theme.css">
+<script src="/diverge/theme.js"></script>
+</head>
+<body>
+<h1>Greetings</h1>
+<form id="greet">
+  <input id="name" placeholder="Who to greet" autocomplete="off">
+  <button type="submit">Greet</button>
+</form>
+<p id="error"></p>
+<ul id="greetings"></ul>
+<script>
+  // Everything the page asks is beneath its own path: `api/greetings` here is
+  // `/frontend/api/greetings`. A page reaches nothing outside `/frontend`.
+  const list = document.getElementById("greetings");
+  const error = document.getElementById("error");
+
+  function shown(greeting) {
+    const item = document.createElement("li");
+    item.textContent = greeting.said;
+    const by = document.createElement("small");
+    by.textContent = "asked by " + greeting.greeter;
+    item.append(by);
+    return item;
+  }
+
+  async function asked(response) {
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error || response.statusText);
+    return body;
+  }
+
+  async function load() {
+    try {
+      const body = await asked(await fetch("api/greetings"));
+      list.replaceChildren(...body.greetings.map(shown));
+      error.textContent = "";
+    } catch (failure) {
+      error.textContent = failure.message;
+    }
+  }
+
+  document.getElementById("greet").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const name = document.getElementById("name");
+    try {
+      const greeting = await asked(await fetch("api/greetings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(name.value.trim() ? { name: name.value } : {}),
+      }));
+      list.prepend(shown(greeting));
+      name.value = "";
+      error.textContent = "";
+    } catch (failure) {
+      error.textContent = failure.message;
+    }
+  });
+
+  load();
+</script>
+</body>
+</html>
