@@ -1,10 +1,10 @@
-//! `deploy_scaffold`: a project that works as it is, put where the
-//! agent says, under the name the agent gives it.
+//! `deploy_scaffold`: a project that works as it is, unpacked where
+//! the agent says.
 //!
 //! The sandbox's image carries one scaffold for each language and
 //! type, each a whole project: its source, its `Containerfile`, its
-//! `.diverge/DIVERGE.md`, its lockfile. A deployment is a copy of one,
-//! renamed.
+//! `.diverge/DIVERGE.md`, its lockfile. A deployment is the contents
+//! of one, put into a directory: no folder is made for them.
 
 use std::path::{Path, PathBuf};
 
@@ -54,15 +54,6 @@ impl Type {
             Type::Tool => "tool",
         }
     }
-
-    /// The name a scaffold of the type has before it is deployed: its
-    /// package's, its binary's and its image's.
-    fn scaffold(self) -> &'static str {
-        match self {
-            Type::Agent => "scaffold-agent",
-            Type::Tool => "scaffold-tool",
-        }
-    }
 }
 
 /// `deploy_scaffold`'s parameters.
@@ -74,25 +65,12 @@ pub struct Deploy {
     /// What the project is: an agent or a tool.
     #[serde(rename = "type")]
     pub r#type: Type,
-    /// Where the project goes: an absolute path in the sandbox. A
-    /// directory that is not there is made. One that is there must be
-    /// empty: nothing is ever written over.
+    /// The directory the project's files go into, as an absolute path
+    /// in the sandbox: the project's `Cargo.toml` is then at
+    /// `<path>/Cargo.toml`. A directory that is not there is made. One
+    /// that is there may hold other files, and none of the project's:
+    /// nothing is ever written over.
     pub path: String,
-    /// The project's name: its package's, its binary's and its
-    /// image's. Lowercase letters and digits in runs joined by one
-    /// `-`, beginning with a letter, at most 64 characters:
-    /// `my-tool`.
-    pub name: String,
-}
-
-/// Whether `name` may be a project's. The rules are the strictest of
-/// the three things it names: a Cargo package, a Diverge image, and a
-/// registry repository.
-fn named(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name.starts_with(|first: char| first.is_ascii_lowercase())
-        && name.split('-').all(|run| !run.is_empty() && run.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()))
 }
 
 impl Deploy {
@@ -100,9 +78,6 @@ impl Deploy {
     fn refused(&self) -> Option<String> {
         if !self.path.starts_with('/') || self.path.contains('\0') {
             return Some(format!("`path` is an absolute path, and {:?} is not", self.path));
-        }
-        if !named(&self.name) {
-            return Some(format!("`name` is lowercase letters and digits in runs joined by one `-`, beginning with a letter, at most 64 characters, and {:?} is not", self.name));
         }
         None
     }
@@ -114,67 +89,58 @@ fn scaffolds() -> PathBuf {
     std::env::var_os(SCAFFOLDS_VARIABLE).filter(|named| !named.is_empty()).map_or_else(|| PathBuf::from(SCAFFOLDS), PathBuf::from)
 }
 
-/// Copy the scaffold at `from` to `to`, every `old` in its text
-/// written as `new`, and answer the files copied, each by its path
-/// beneath `to`, in order. The rules:
+/// Unpack the scaffold at `from` into `to`, and answer the files put
+/// there, each by its path beneath `to`, in order. The rules:
 ///
-/// 1. `to` is not there, or is an empty directory. Anything else is
-///    refused, and nothing is written.
-/// 2. Every file and every directory of the scaffold is copied, but a
-///    `target` at its top, which is what a build leaves and no part of
-///    a project. A link is not followed, and is not copied.
-/// 3. A file that is text has every `old` in it replaced with `new`.
-///    A file that is not is copied as it is.
-fn copy(from: &Path, to: &Path, old: &str, new: &str) -> Result<Vec<String>, String> {
+/// 1. Every file and every directory of the scaffold is unpacked, but
+///    a `target` at its top, which is what a build leaves and no part
+///    of a project. A link is not followed, and is not unpacked.
+/// 2. They go into `to` itself: no folder is made for them. `to` is
+///    made where it is not there.
+/// 3. Nothing is written over. Where anything is already at the path
+///    of one of the scaffold's files, the whole is refused, naming
+///    them, and nothing is written. What else `to` holds is left as
+///    it is.
+fn unpack(from: &Path, to: &Path) -> Result<Vec<String>, String> {
     let failed = |what: &str, path: &Path, error: std::io::Error| format!("{what} {} failed: {error}", path.display());
-    // Rule 1.
-    match std::fs::read_dir(to) {
-        Ok(mut entries) => {
-            if entries.next().is_some() {
-                return Err(format!("{} is a directory that is not empty, and nothing is written over", to.display()));
-            }
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(format!("{} is there, and is no directory that can be read: {error}", to.display())),
-    }
-    std::fs::create_dir_all(to).map_err(|error| failed("making", to, error))?;
-    let mut files = Vec::new();
-    // Directories still to copy, each by its path beneath the scaffold.
+    // Rule 1: the scaffold's files, each by its path beneath it.
+    let mut files: Vec<PathBuf> = Vec::new();
     let mut pending = vec![PathBuf::new()];
     while let Some(beneath) = pending.pop() {
-        let mut entries: Vec<_> = std::fs::read_dir(from.join(&beneath)).map_err(|error| failed("reading", &from.join(&beneath), error))?.flatten().collect();
-        entries.sort_by_key(std::fs::DirEntry::file_name);
-        for entry in entries {
-            let (source, relative) = (entry.path(), beneath.join(entry.file_name()));
-            let destination = to.join(&relative);
-            let kind = entry.file_type().map_err(|error| failed("reading", &source, error))?;
+        for entry in std::fs::read_dir(from.join(&beneath)).map_err(|error| failed("reading", &from.join(&beneath), error))?.flatten() {
+            let relative = beneath.join(entry.file_name());
+            let kind = entry.file_type().map_err(|error| failed("reading", &entry.path(), error))?;
             if kind.is_dir() {
-                // Rule 2.
-                if beneath.as_os_str().is_empty() && entry.file_name() == "target" {
-                    continue;
+                if !(beneath.as_os_str().is_empty() && entry.file_name() == "target") {
+                    pending.push(relative);
                 }
-                std::fs::create_dir_all(&destination).map_err(|error| failed("making", &destination, error))?;
-                pending.push(relative);
             } else if kind.is_file() {
-                std::fs::copy(&source, &destination).map_err(|error| failed("copying", &source, error))?;
-                // Rule 3.
-                if let Ok(text) = std::fs::read_to_string(&source)
-                    && text.contains(old)
-                {
-                    std::fs::write(&destination, text.replace(old, new)).map_err(|error| failed("writing", &destination, error))?;
-                }
-                files.push(relative.to_string_lossy().replace('\\', "/"));
+                files.push(relative);
             }
         }
     }
     files.sort();
-    Ok(files)
+    let named = |file: &Path| file.to_string_lossy().replace('\\', "/");
+    // Rule 3, before anything is written.
+    let there: Vec<String> = files.iter().filter(|file| std::fs::symlink_metadata(to.join(file)).is_ok()).map(|file| named(file)).collect();
+    if !there.is_empty() {
+        return Err(format!("{} already holds {}, and nothing is written over", to.display(), there.join(", ")));
+    }
+    // Rule 2.
+    for file in &files {
+        let destination = to.join(file);
+        if let Some(directory) = destination.parent() {
+            std::fs::create_dir_all(directory).map_err(|error| failed("making", directory, error))?;
+        }
+        std::fs::copy(from.join(file), &destination).map_err(|error| failed("copying", &from.join(file), error))?;
+    }
+    Ok(files.iter().map(|file| named(file)).collect())
 }
 
-/// `deploy_scaffold`: the project, at `path`, as `name`.
+/// `deploy_scaffold`: the project's files, in `path`.
 ///
-/// It answers `path`, `name`, `language`, `type` and `files`: every
-/// file of the project, by its path beneath `path`.
+/// It answers `path`, `language`, `type` and `files`: every file of
+/// the project, by its path beneath `path`.
 pub async fn deploy(parameters: Deploy) -> Result<Value, String> {
     if let Some(why) = parameters.refused() {
         return Err(why);
@@ -184,9 +150,9 @@ pub async fn deploy(parameters: Deploy) -> Result<Value, String> {
     if !from.is_dir() {
         return Err(format!("the sandbox has no scaffold of {type} in {language}", r#type = r#type));
     }
-    let (to, old, new) = (PathBuf::from(&parameters.path), parameters.r#type.scaffold(), parameters.name.clone());
-    let files = tokio::task::spawn_blocking(move || copy(&from, &to, old, &new)).await.map_err(|error| format!("the scaffold could not be deployed: {error}"))??;
-    Ok(json!({ "path": parameters.path, "name": parameters.name, "language": language, "type": r#type, "files": files }))
+    let to = PathBuf::from(&parameters.path);
+    let files = tokio::task::spawn_blocking(move || unpack(&from, &to)).await.map_err(|error| format!("the scaffold could not be deployed: {error}"))??;
+    Ok(json!({ "path": parameters.path, "language": language, "type": r#type, "files": files }))
 }
 
 #[cfg(test)]
@@ -206,60 +172,54 @@ mod tests {
     }
 
     #[test]
-    fn what_a_name_may_be() {
-        for name in ["my-tool", "a", "tool2", "a-b-c9"] {
-            assert!(named(name), "{name}");
-        }
-        for name in ["", "My-Tool", "my_tool", "-tool", "tool-", "my--tool", "2tool", "my tool", &"a".repeat(65)] {
-            assert!(!named(name), "{name}");
-        }
-    }
-
-    #[test]
     fn the_parameters_are_read() {
-        let deploy: Deploy = serde_json::from_value(json!({ "language": "rust", "type": "tool", "path": "/work/my-tool", "name": "my-tool" })).expect("the parameters decode");
+        let deploy: Deploy = serde_json::from_value(json!({ "language": "rust", "type": "tool", "path": "/work/my-tool" })).expect("the parameters decode");
         assert_eq!((deploy.language, deploy.r#type), (Language::Rust, Type::Tool));
         assert_eq!(deploy.refused(), None);
-        assert!(serde_json::from_value::<Deploy>(json!({ "language": "go", "type": "tool", "path": "/work", "name": "x" })).is_err());
-        assert!(serde_json::from_value::<Deploy>(json!({ "language": "rust", "type": "standalone_tool", "path": "/work", "name": "x" })).is_err());
-        let relative: Deploy = serde_json::from_value(json!({ "language": "rust", "type": "agent", "path": "work", "name": "x" })).expect("the parameters decode");
+        assert!(serde_json::from_value::<Deploy>(json!({ "language": "go", "type": "tool", "path": "/work" })).is_err());
+        assert!(serde_json::from_value::<Deploy>(json!({ "language": "rust", "type": "standalone_tool", "path": "/work" })).is_err());
+        assert!(serde_json::from_value::<Deploy>(json!({ "language": "rust", "type": "tool", "path": "/work", "name": "my-tool" })).is_err());
+        let relative: Deploy = serde_json::from_value(json!({ "language": "rust", "type": "agent", "path": "work" })).expect("the parameters decode");
         assert!(relative.refused().is_some());
     }
 
     #[test]
-    fn each_scaffold_is_copied_whole_and_renamed() {
-        for (folder, r#type) in [("Scaffold-Tool-Rust", Type::Tool), ("Scaffold-Agent-Rust", Type::Agent)] {
+    fn each_scaffold_is_unpacked_whole_into_the_path() {
+        for folder in ["Scaffold-Tool-Rust", "Scaffold-Agent-Rust"] {
             let to = fresh(folder);
-            let files = copy(&scaffold(folder), &to, r#type.scaffold(), "my-project").expect("the scaffold is copied");
-            // The whole project, and nothing a build left.
+            let files = unpack(&scaffold(folder), &to).expect("the scaffold is unpacked");
+            // The whole project, in the path itself, and nothing a build left.
             for file in [".diverge/DIVERGE.md", ".gitattributes", ".gitignore", "Cargo.lock", "Cargo.toml", "Containerfile", "README.md", "src/main.rs"] {
-                assert!(files.iter().any(|copied| copied == file), "{folder}: {file} is missing from {files:?}");
+                assert!(files.iter().any(|unpacked| unpacked == file), "{folder}: {file} is missing from {files:?}");
+                assert_eq!(std::fs::read(to.join(file)).expect("the file is there"), std::fs::read(scaffold(folder).join(file)).expect("the scaffold's file"), "{folder}: {file}");
             }
             assert!(!files.iter().any(|file| file.starts_with("target/")), "{folder}");
-            // The name, everywhere the scaffold's was.
-            for file in &files {
-                if let Ok(text) = std::fs::read_to_string(to.join(file)) {
-                    assert!(!text.contains(r#type.scaffold()), "{folder}: {file} still says {}", r#type.scaffold());
-                }
-            }
-            let read = |file: &str| std::fs::read_to_string(to.join(file)).expect("the file is text");
-            assert!(read("Cargo.toml").contains("name = \"my-project\""));
-            assert!(read("Cargo.lock").contains("name = \"my-project\""));
-            assert!(read("src/main.rs").contains("const NAME: &str = \"my-project\";"));
-            assert!(read(".diverge/DIVERGE.md").contains("\"name\": \"my-project\""));
-            assert!(read("Containerfile").contains("ENTRYPOINT [\"/usr/local/bin/my-project\"]"));
-            // Nothing is written over.
-            assert!(copy(&scaffold(folder), &to, r#type.scaffold(), "another").is_err());
-            assert!(read("Cargo.toml").contains("name = \"my-project\""));
             std::fs::remove_dir_all(&to).expect("the directory is removed");
         }
     }
 
     #[test]
-    fn an_empty_directory_is_deployed_into() {
-        let to = fresh("empty");
+    fn a_directory_with_other_files_is_unpacked_into() {
+        let to = fresh("other-files");
+        std::fs::create_dir_all(to.join(".git")).expect("the directory is made");
+        std::fs::write(to.join(".git").join("HEAD"), "ref: refs/heads/main\n").expect("a file is written");
+        std::fs::write(to.join("NOTES.md"), "mine").expect("a file is written");
+        assert!(unpack(&scaffold("Scaffold-Tool-Rust"), &to).is_ok());
+        assert_eq!(std::fs::read_to_string(to.join("NOTES.md")).expect("the file is kept"), "mine");
+        assert!(to.join("Cargo.toml").is_file());
+        std::fs::remove_dir_all(&to).expect("the directory is removed");
+    }
+
+    #[test]
+    fn nothing_is_written_over() {
+        let to = fresh("written-over");
         std::fs::create_dir_all(&to).expect("the directory is made");
-        assert!(copy(&scaffold("Scaffold-Tool-Rust"), &to, "scaffold-tool", "my-tool").is_ok());
+        std::fs::write(to.join("README.md"), "mine").expect("a file is written");
+        let refused = unpack(&scaffold("Scaffold-Tool-Rust"), &to).expect_err("a file of the scaffold's is there");
+        assert!(refused.contains("README.md"), "{refused}");
+        // Nothing was written: not the file that was there, and no other.
+        assert_eq!(std::fs::read_to_string(to.join("README.md")).expect("the file is kept"), "mine");
+        assert!(!to.join("Cargo.toml").exists());
         std::fs::remove_dir_all(&to).expect("the directory is removed");
     }
 }

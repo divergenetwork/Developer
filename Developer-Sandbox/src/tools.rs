@@ -24,11 +24,11 @@ pub fn all() -> Vec<Tool> {
     vec![
         tool::<scaffold::Deploy>(
             "deploy_scaffold",
-            "Start a project from a scaffold: a Diverge agent or tool that works as it is, copied to `path` and named `name`. \
-             It is a whole project: its source, which uses the Diverge SDK, its `Containerfile`, its `.diverge/DIVERGE.md`, its lockfile and a README that says what each part is and how to make it yours. Read the README first. \
+            "Start a project from a scaffold: a Diverge agent or tool that works as it is, unpacked into `path`. \
+             It is a whole project: its source, which uses the Diverge SDK, its `Containerfile`, its `.diverge/DIVERGE.md`, its lockfile and a README that says what each part is and how to make it yours, its name first. Read the README first. \
              A tool has MCP tools, a frontend, an API and a database. An agent has chat, structured decisions, tool calls and two databases, and no model. \
-             `path` is not there yet, or is an empty directory: nothing is written over. Answers `files`, every file of the project. \
-             `build_image` builds it with `context` the same `path`.",
+             The files go into `path` itself, with no folder made for them: `<path>/Cargo.toml`. `path` may hold other files, and nothing is written over: where one of the project's files is already there, nothing is unpacked. \
+             Answers `files`, every file of the project. `build_image` builds it with `context` the same `path`.",
         ),
         tool::<build::Build>(
             "build_image",

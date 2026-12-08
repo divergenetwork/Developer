@@ -21,8 +21,8 @@ the cache.
 Two projects that work as they are, to start a tool or an agent from.
 Each is a project of its own, with its own `Cargo.lock`, and no member
 of this repository's workspace: it builds alone, wherever it is put.
-The sandbox's image carries both, and `deploy_scaffold` copies one to
-where an agent says, under the name it gives.
+The sandbox's image carries both, and `deploy_scaffold` unpacks one
+into the directory an agent names.
 
 | folder | what it is |
 |---|---|

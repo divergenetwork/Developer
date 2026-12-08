@@ -49,20 +49,25 @@ written with the Diverge SDK, with its `Containerfile`, its
 part is and how to make it the agent's own.
 
 ```json
-{ "language": "rust", "type": "tool", "path": "/work/my-tool", "name": "my-tool" }
+{ "language": "rust", "type": "tool", "path": "/work/my-tool" }
 ```
 
 - **`language`:** `rust`.
 - **`type`:** `agent` or `tool`.
-- **`path`:** where the project goes, as an absolute path. A directory
-  that is not there is made; one that is there must be empty. Nothing
-  is ever written over.
-- **`name`:** the project's name: its package's, its binary's and its
-  image's. Lowercase letters and digits in runs joined by one `-`,
-  beginning with a letter, at most 64 characters.
+- **`path`:** the directory the project's files go into, as an
+  absolute path. They go into it itself, with no folder made for them:
+  the project's `Cargo.toml` is then `<path>/Cargo.toml`. A directory
+  that is not there is made.
 
-All four are required. It answers `path`, `name`, `language`, `type`
-and `files`, every file of the project.
+All three are required. It answers `path`, `language`, `type` and
+`files`, every file of the project.
+
+- **Nothing is written over.** `path` may hold other files, a clone
+  of a repository among them. Where one of the project's own files is
+  already there, the whole is refused, and nothing is unpacked.
+- **The project is named for its scaffold**, `scaffold-tool` or
+  `scaffold-agent`, until it is renamed. Its README says the four
+  places the name is in.
 
 | scaffold | what it has |
 |---|---|
