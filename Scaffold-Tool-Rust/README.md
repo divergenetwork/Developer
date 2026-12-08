@@ -16,13 +16,17 @@ a tool has.
 | Frontend | a page that lists the greetings and adds one | `src/frontend.rs`, `src/page.html` |
 | API | `GET` and `POST /api/greetings` | `src/api.rs` |
 | The image | what it says of itself, and how it is built | `.diverge/DIVERGE.md`, `Containerfile` |
+| Releases | the image published to the Diverge registry, by hand, from GitHub | `.github/` |
 
 ## Make it yours
 
-1. **Name it.** The name is in four places, and they agree: `name` and
+1. **Name it.** The name is in five places, and they agree: `name` and
    the binary's `name` in `Cargo.toml`, `NAME` in `src/main.rs`, `name`
-   in `.diverge/DIVERGE.md`, and the binary's two paths in the
-   `Containerfile`.
+   in `.diverge/DIVERGE.md`, the binary's two paths in the
+   `Containerfile`, and `IMAGE` in `.github/workflows/release.yml`.
+   Lowercase letters and digits joined by `-`: it is also the image's
+   name at the registry. Run `cargo check` afterwards, so `Cargo.lock`
+   follows.
 2. **Say what it takes.** Change `Arguments` in `src/arguments.rs`,
    then put what `cargo run -- --schema` prints into `schema` in
    `.diverge/DIVERGE.md`. The two must agree: the program checks the
@@ -37,6 +41,58 @@ a tool has.
 5. **Drop what you do not use.** No page: remove `src/frontend.rs`,
    `src/page.html`, its route in `src/main.rs`, and `"frontend"` from
    `DIVERGE.md`. No API: the same for `src/api.rs` and `"api"`.
+
+## Release it
+
+The folder is a GitHub repository as it is: push it, and its release
+workflow publishes the image to `registry.diverge.network`, built for
+`linux/amd64` and `linux/arm64`, with no secret stored anywhere.
+
+Once, before the first release:
+
+1. **Push it to GitHub.**
+   ```bash
+   git init && git add . && git commit -m "The project"
+   gh repo create my-account/scaffold-tool --source . --push --public
+   ```
+2. **Make the registry repository.** Its namespace is your Diverge
+   username, and its name is the project's. The token comes from the
+   `diverge` CLI; keep it inside `$(…)` and never print it.
+   ```bash
+   diverge identity.diverge.network accounts list            # your account's issuer and id
+   diverge identity.diverge.network accounts username get github 12345
+   curl -sS -X POST https://registry.diverge.network/namespaces/my-username/repositories \
+     -H "Authorization: Bearer github:$(diverge identity.diverge.network accounts token github 12345)" \
+     -H 'Content-Type: application/json' -d '{"name":"scaffold-tool","is_private":false}'
+   ```
+3. **Name this GitHub repository as its trusted publisher**, by
+   GitHub's own ids.
+   ```bash
+   gh api repos/my-account/scaffold-tool --jq '{owner_id: .owner.id, repository_id: .id}'
+   curl -sS -X POST https://registry.diverge.network/namespaces/my-username/repositories/scaffold-tool/publishers \
+     -H "Authorization: Bearer github:$(diverge identity.diverge.network accounts token github 12345)" \
+     -H 'Content-Type: application/json' -d '{"kind":"github","owner_id":…,"repository_id":…}'
+   ```
+4. **Set `NAMESPACE`** in `.github/workflows/release.yml` to your
+   Diverge username, and commit. `IMAGE` beside it is the project's
+   name.
+
+Then, for every release:
+
+1. Raise `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock`
+   follows, and commit both.
+2. Run the workflow, by hand: `gh workflow run release.yml`, then
+   `gh run watch`.
+
+A release tags the image `<version>` and `latest`, and its summary
+gives the digest a template names. It also states, at the registry,
+the version of Diverge the image is built for: the version of
+`diverge-sdk` in `Cargo.toml`. To support a newer Diverge, raise that
+dependency and release again.
+
+The whole account, with what each failure means, is the
+`diverge-development` skill of the
+[Diverge skills](https://github.com/divergenetwork/Diverge/tree/main/diverge-skills).
 
 ## Try it without Diverge
 

@@ -17,6 +17,7 @@ with fixed words, and does once each thing an agent can do.
 | Databases | a count of its own, and one shared by its image | `src/store.rs` |
 | The daemon | its version, asked through the proxy | `src/daemon.rs` |
 | The image | what it says of itself, and how it is built | `.diverge/DIVERGE.md`, `Containerfile` |
+| Releases | the image published to the Diverge registry, by hand, from GitHub | `.github/` |
 
 ## What it answers
 
@@ -34,10 +35,13 @@ and the same probability for every option and every level.
 
 ## Make it yours
 
-1. **Name it.** The name is in four places, and they agree: `name` and
+1. **Name it.** The name is in five places, and they agree: `name` and
    the binary's `name` in `Cargo.toml`, `NAME` in `src/main.rs`, `name`
-   in `.diverge/DIVERGE.md`, and the binary's two paths in the
-   `Containerfile`.
+   in `.diverge/DIVERGE.md`, the binary's two paths in the
+   `Containerfile`, and `IMAGE` in `.github/workflows/release.yml`.
+   Lowercase letters and digits joined by `-`: it is also the image's
+   name at the registry. Run `cargo check` afterwards, so `Cargo.lock`
+   follows.
 2. **Say what it takes.** Change `Arguments` in `src/arguments.rs`,
    then put what `cargo run -- --schema` prints into `schema` in
    `.diverge/DIVERGE.md`: a test fails while the two differ. A model's
@@ -57,6 +61,58 @@ and the same probability for every option and every level.
 6. **Choose its mode.** `"mode": "lazy"` runs the container while
    something holds it. `"eager"` keeps it running for as long as the
    agent exists.
+
+## Release it
+
+The folder is a GitHub repository as it is: push it, and its release
+workflow publishes the image to `registry.diverge.network`, built for
+`linux/amd64` and `linux/arm64`, with no secret stored anywhere.
+
+Once, before the first release:
+
+1. **Push it to GitHub.**
+   ```bash
+   git init && git add . && git commit -m "The project"
+   gh repo create my-account/scaffold-agent --source . --push --public
+   ```
+2. **Make the registry repository.** Its namespace is your Diverge
+   username, and its name is the project's. The token comes from the
+   `diverge` CLI; keep it inside `$(…)` and never print it.
+   ```bash
+   diverge identity.diverge.network accounts list            # your account's issuer and id
+   diverge identity.diverge.network accounts username get github 12345
+   curl -sS -X POST https://registry.diverge.network/namespaces/my-username/repositories \
+     -H "Authorization: Bearer github:$(diverge identity.diverge.network accounts token github 12345)" \
+     -H 'Content-Type: application/json' -d '{"name":"scaffold-agent","is_private":false}'
+   ```
+3. **Name this GitHub repository as its trusted publisher**, by
+   GitHub's own ids.
+   ```bash
+   gh api repos/my-account/scaffold-agent --jq '{owner_id: .owner.id, repository_id: .id}'
+   curl -sS -X POST https://registry.diverge.network/namespaces/my-username/repositories/scaffold-agent/publishers \
+     -H "Authorization: Bearer github:$(diverge identity.diverge.network accounts token github 12345)" \
+     -H 'Content-Type: application/json' -d '{"kind":"github","owner_id":…,"repository_id":…}'
+   ```
+4. **Set `NAMESPACE`** in `.github/workflows/release.yml` to your
+   Diverge username, and commit. `IMAGE` beside it is the project's
+   name.
+
+Then, for every release:
+
+1. Raise `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock`
+   follows, and commit both.
+2. Run the workflow, by hand: `gh workflow run release.yml`, then
+   `gh run watch`.
+
+A release tags the image `<version>` and `latest`, and its summary
+gives the digest a template names. It also states, at the registry,
+the version of Diverge the image is built for: the version of
+`diverge-sdk` in `Cargo.toml`. To support a newer Diverge, raise that
+dependency and release again.
+
+The whole account, with what each failure means, is the
+`diverge-development` skill of the
+[Diverge skills](https://github.com/divergenetwork/Diverge/tree/main/diverge-skills).
 
 ## Try it without Diverge
 
