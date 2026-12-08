@@ -16,6 +16,17 @@ built; `list_providers` lists the providers one can be pushed to; `push_image`
 pushes an image built there into the daemon's Store on one of them; `image_cache_size` and `clear_image_cache` measure and empty
 the cache.
 
+## Scaffolds
+
+Two projects that work as they are, to start a tool or an agent from.
+Each is a project of its own, with its own `Cargo.lock`, and no member
+of this repository's workspace: it builds alone, wherever it is put.
+
+| folder | what it is |
+|---|---|
+| [`Scaffold-Tool-Rust`](Scaffold-Tool-Rust) | a tool in Rust: MCP tools, a frontend, an API, a database, and the daemon asked through the proxy |
+| [`Scaffold-Agent-Rust`](Scaffold-Agent-Rust) | an agent in Rust, with no model: chat, messages mid-run, structured decisions, a run of its own, tool calls, and two databases |
+
 ## Releasing
 
 Each image is released by hand, from Actions: **release developer** or
