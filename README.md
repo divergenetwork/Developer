@@ -8,8 +8,10 @@ optimized for developing Diverge agents and tools.
 | [`registry.diverge.network/diverge/developer`](https://diverge.network/registry/diverge/developer) | [`Developer`](Developer) | the tool an agent develops with |
 | [`registry.diverge.network/diverge/developer-sandbox`](https://diverge.network/registry/diverge/developer-sandbox) | [`Developer-Sandbox`](Developer-Sandbox) | the sandbox tools and agents are developed in, and their images built in |
 
-Developer keeps the GitHub accounts a sandbox works as, for one
-namespace, and serves them to it over its API:
+Developer deploys a sandbox for the agent that asks, with
+`deploy_sandbox`, and deletes it again; and it keeps the GitHub
+accounts a sandbox works as, for one namespace, and serves them to it
+over its API:
 `add_github_account` has a person sign one in, by a request that
 gives the page and the code; `list_github_accounts` and
 `remove_github_account` are the rest. The sandbox has

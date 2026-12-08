@@ -2,7 +2,7 @@
 {
   "type": "tool",
   "name": "developer",
-  "description": "A tool for developing Diverge tools and agents. It keeps the GitHub accounts a sandbox works as.",
+  "description": "A tool for developing Diverge tools and agents: it deploys sandboxes for an agent, and keeps the GitHub accounts they work as.",
   "schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Arguments",
@@ -34,15 +34,21 @@
 The tool an agent develops Diverge tools and agents with. Source:
 [github.com/divergenetwork/Developer](https://github.com/divergenetwork/Developer).
 
-What it does now is keep **GitHub accounts**, for one **namespace**:
-each signed in by a person the tool asks. They are what a sandbox
-clones, pushes and makes repositories as: a
-[Developer-Sandbox](https://diverge.network/registry/diverge/developer-sandbox)
-made with this tool's template id has them from this tool's
-[API](#the-api), and runs `gh` and `git` as them.
+It does two things:
 
-**To come:** a tool here that makes the sandbox. Until then the
-sandbox is made by hand, with this tool's template id.
+- **It deploys sandboxes.** A
+  [Developer-Sandbox](https://diverge.network/registry/diverge/developer-sandbox)
+  is a container to develop in, with bash, git, gh and buildah. An
+  agent asks this tool for one, and has it attached at once; it asks
+  again to have it deleted.
+- **It keeps GitHub accounts**, for one **namespace**: each signed in
+  by a person the tool asks. They are what a sandbox clones, pushes and
+  makes repositories as: a sandbox this tool deploys has them from
+  this tool's [API](#the-api), and runs `gh` and `git` as them.
+
+**Not yet:** the sandbox's image has not been released, and this tool
+names it by its digest. Until a release of this tool that does,
+`deploy_sandbox` answers that it has no image to deploy.
 
 ## Arguments
 
@@ -68,9 +74,100 @@ it.
 
 | tool | what it does |
 |---|---|
+| `deploy_sandbox` | makes a sandbox, and attaches it to the agent that asks |
+| `list_sandboxes` | the sandboxes the calling agent deployed |
+| `delete_sandbox` | detaches one, and deletes it |
 | `list_github_accounts` | the GitHub accounts the tool keeps |
 | `add_github_account` | has a person sign a GitHub account in, and keeps it |
 | `remove_github_account` | forgets a GitHub account |
+
+## Sandboxes
+
+A sandbox is **the agent's that deployed it**. The daemon says who
+calls, and no agent can say it is another: an agent lists and deletes
+its own sandboxes, and neither sees nor reaches any other agent's.
+Only an agent calls these three tools: a sandbox is attached to its
+agent, and a person or a tool that calls is none to attach to.
+
+### `deploy_sandbox`
+
+```json
+{ "name": "main", "extra_memory": 4294967296, "extra_disk": 21474836480 }
+```
+
+- **`name`:** the agent's own name for the sandbox: 1 to 64 letters,
+  digits, `-`, `_` and `.`. Required. Two agents may each have one of
+  the same name.
+- **`extra_memory`:** memory beyond the sandbox's own, in bytes.
+  Absent, 0.
+- **`extra_disk`:** disk beyond the sandbox's own, in bytes. Absent,
+  0.
+
+**A sandbox has 128 MiB of memory and 1 GiB of disk** with nothing
+more asked for. That runs a shell and git, and little more. Compiling,
+and building an image, need gigabytes of each: ask for what the work
+needs. Neither is changed afterwards: a sandbox that is too small is
+deleted, and deployed again.
+
+It answers `name`; `template` and `index`, which name the sandbox on
+the daemon; and `memory` and `disk`, what it has in all, in bytes.
+
+- **It is attached to the agent that asked**, which has its tools at
+  once.
+- **It works as this tool's GitHub accounts**: it is made with this
+  tool's own template id.
+- **It has no volume, no mount and no exposure.** What is written in
+  it is kept only where its own `persist_path` keeps it.
+- **A deployment that fails** is this tool's error, and whatever was
+  made of the sandbox is deleted.
+
+### `list_sandboxes`
+
+```json
+{ "sandboxes": [
+  { "name": "main", "template": "9f2c…", "index": 0, "memory": 4429185024, "disk": 22548578304, "created": 1796240000, "status": "attached" }
+], "more_before": false, "more_after": false }
+```
+
+Sorted by `name`, a page at a time: `count`, 50 where absent, and
+`after` and `before`, each a `name`.
+
+- **`status`** is `attached`, or `deleting`: one that has been detached
+  and is not deleted yet. It has `waiting_on`, why not, and is listed
+  until it is gone.
+
+### `delete_sandbox`
+
+```json
+{ "name": "main" }
+```
+
+It detaches the sandbox from the agent at once, and deletes it from
+the daemon, with everything in it and everything it persisted. It
+cannot be undone. It answers:
+
+```json
+{ "detached": true, "deleted": true }
+```
+
+- **The daemon deletes no tool that is attached anywhere.** This tool
+  detaches a sandbox from the agent it attached it to. Where somebody
+  else attached it to another agent too, it is not this tool's to
+  detach, and the delete waits:
+
+  ```json
+  { "detached": true, "deleted": false, "retrying": "it is still attached to another agent or agent template, … It is tried again every 60 seconds until it is deleted, and is listed as `deleting` until then" }
+  ```
+
+- **That is no error**, and needs nothing more done. It is tried again
+  every minute, and at once when the daemon says the sandbox changed.
+- **Its name is taken until it is gone.**
+- **What is owed is kept in the database**, so it is not forgotten
+  where this tool's container stops. While something is owed, the
+  container is kept from stopping as idle. Stopped anyway, as when the
+  daemon restarts, it tries again when the tool is next used.
+
+## GitHub accounts
 
 ### `list_github_accounts`
 
@@ -191,6 +288,17 @@ tokens.
 128 MiB of memory and 256 MiB of disk, and the network: it reaches
 GitHub.
 
-Of the daemon, one thing: to put a request to anyone. That is the
-`request` action over accounts, over agents, over standalone tools
-and over dependency tools.
+Of the daemon:
+
+- **To put a request to anyone:** the `request` action over accounts,
+  over agents, over standalone tools and over dependency tools.
+- **To make and delete sandboxes.** Everything it makes it tags
+  `developer-sandbox`, and it asks for leave over what carries that
+  tag and nothing else:
+  - to make a standalone tool template and a standalone tool;
+  - to put that one tag on one of either;
+  - over the templates that carry it: `get` and `delete`;
+  - over the tools that carry it: `get`, `list`, `attach`, `detach`
+    and `delete`.
+- **To change the agents it is attached to**, `edit`, which is what
+  attaching a tool to an agent is.

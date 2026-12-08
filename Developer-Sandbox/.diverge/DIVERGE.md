@@ -29,8 +29,8 @@
     },
     "additionalProperties": false
   },
-  "memory": 1073741824,
-  "disk": 8589934592,
+  "memory": 134217728,
+  "disk": 1073741824,
   "mode": "lazy",
   "scope": "instance"
 }
@@ -489,6 +489,8 @@ over that one Developer tool and no other. Nothing else.
 The network: a build pulls its base images, and `git` and `gh` reach
 GitHub.
 
-1 GiB of memory and 8 GiB of disk, at least. A build's `RUN` steps
-run in the sandbox, and every layer is kept on its disk: an agent that
-compiles in a build, or builds large images, declares more.
+128 MiB of memory and 1 GiB of disk, at least, which runs a shell and
+git and little more. A build's `RUN` steps run in the sandbox, and
+every layer is kept on its disk: whoever makes a sandbox to compile
+in, or to build an image in, asks for gigabytes more of each, as
+`extra_memory` and `extra_disk`.
