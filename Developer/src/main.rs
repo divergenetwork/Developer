@@ -1,10 +1,11 @@
 //! Developer, as a tool container: the tool an agent develops Diverge
 //! tools and agents with.
 //!
-//! What it does now is keep GitHub accounts, for one namespace: each
-//! signed in by a person the tool asks, listed and forgotten. They
-//! are what a sandbox clones, pushes and makes repositories as: it
-//! has them from this tool's API.
+//! It deploys sandboxes: a Developer-Sandbox made and attached to the
+//! agent that asks, and deleted again. And it keeps GitHub accounts,
+//! for one namespace: each signed in by a person the tool asks,
+//! listed and forgotten. They are what a sandbox clones, pushes and
+//! makes repositories as: it has them from this tool's API.
 //!
 //! The program is an HTTP server on the container's loopback, at the
 //! port [`diverge_sdk::container_proxy::inside::port()`] names, and
@@ -28,11 +29,16 @@
 
 mod api;
 mod arguments;
+mod caller;
 mod daemon;
+mod deploy;
 mod github;
 mod mcp;
 mod page;
+mod reaper;
 mod register;
+mod sandbox;
+mod sandboxes;
 mod sign_in;
 mod state;
 mod store;
@@ -89,6 +95,18 @@ async fn serve() {
     sessions.session_config.keep_alive = None;
     sessions.session_config.init_timeout = None;
     let api = api::routes(state.clone());
+    // The sandboxes still owed a deletion when the container last
+    // stopped are tried again from its start: once it is registered,
+    // and a moment after, since neither the database nor the daemon is
+    // reached before the registration is answered.
+    let owed = state.clone();
+    tokio::spawn(async move {
+        while register::namespace().is_err() {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        reaper::wake(&owed);
+    });
     let mcp = StreamableHttpService::new(move || Ok(mcp::Server(state.clone())), Arc::new(sessions), StreamableHttpServerConfig::default());
     let app = axum::Router::new().route("/register", axum::routing::post(register::register)).nest_service("/mcp", mcp).merge(api);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", diverge_sdk::container_proxy::inside::port())).await.expect("the port could not be bound");

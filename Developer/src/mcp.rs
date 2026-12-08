@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool};
+use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, JsonObject, ListToolsResult, MetaObject, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool};
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 use schemars::JsonSchema;
@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::page::{self, Asked};
 use crate::state::Shared;
-use crate::{NAME, register, sign_in};
+use crate::{NAME, caller, deploy, register, sign_in};
 
 /// `list_github_accounts`' parameters.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -44,11 +44,27 @@ pub struct Remove {
 }
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 3] = ["list_github_accounts", "add_github_account", "remove_github_account"];
+pub const NAMES: [&str; 6] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_github_accounts", "add_github_account", "remove_github_account"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
     vec![
+        tool::<deploy::Deploy>(
+            "deploy_sandbox",
+            "Deploy a sandbox for the agent that calls this, and attach it to that agent: a container to develop a Diverge tool or agent in, with bash, git, gh and buildah, whose tools the agent has at once. It is signed in to GitHub as the accounts this tool keeps. \
+             `name` is the agent's own name for it, 1 to 64 letters, digits, `-`, `_` and `.`, which names it to `delete_sandbox`. A sandbox has 128 MiB of memory and 1 GiB of disk unless more is asked for: `extra_memory` and `extra_disk` are bytes beyond those, 0 where absent. That baseline runs a shell and git, and little more: compiling, or building an image, needs gigabytes of each, so ask for what the work needs. Neither can be changed afterwards: a sandbox that is too small is deleted and deployed again. \
+             Answers `name`; `template` and `index`, which name the sandbox on the daemon; and `memory` and `disk`, what it has in all, in bytes. A sandbox has no volume: what is written in it is kept only where its own `persist_path` keeps it.",
+        ),
+        tool::<deploy::List>(
+            "list_sandboxes",
+            "The sandboxes the calling agent deployed, and no other agent's, as `sandboxes`, sorted by `name`: each with `name`; `template` and `index`, which name it on the daemon; `memory` and `disk`, in bytes; `created`; and `status`, `attached` or `deleting`. One that is `deleting` has been detached and is not deleted yet, with `waiting_on`, why not: it is listed until it is gone. \
+             `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `name` answered. `before` asks for the page that ends just before one.",
+        ),
+        tool::<deploy::Delete>(
+            "delete_sandbox",
+            "Delete a sandbox the calling agent deployed, by its `name` as `list_sandboxes` gives it: it is detached from the agent at once, and deleted from the daemon, with everything in it and everything it persisted. It cannot be undone. \
+             Answers `detached` and `deleted`. Where it could not be deleted yet, which is so while somebody else has it attached to another agent, `deleted` is false and `retrying` says why: it is tried again every minute until it goes, and is listed as `deleting` until then. That is no error, and needs nothing more done.",
+        ),
         tool::<Accounts>(
             "list_github_accounts",
             "The GitHub accounts this tool keeps for its namespace, as `accounts`, sorted by `login`: each with `login`, which names it; `id`, its id at GitHub, which never changes; `scopes`, what its token may do; and `added`, when it was signed in here. No token is ever answered. \
@@ -70,11 +86,16 @@ pub fn all() -> Vec<Tool> {
     ]
 }
 
-/// Call the tool `name` with `arguments`. A tool's own failure is its
-/// error result, for the agent to read.
-async fn call(state: &Shared, name: &str, arguments: JsonObject) -> CallToolResult {
+/// Call the tool `name` with `arguments`. `meta` is what the daemon
+/// stamped the call with, which says who is calling: a sandbox is the
+/// calling agent's. A tool's own failure is its error result, for the
+/// agent to read.
+async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObject) -> CallToolResult {
     let outcome: Result<Value, String> = async {
         Ok(match name {
+            "deploy_sandbox" => deploy::deploy(state, caller::agent(meta)?, parameters(arguments)?).await?,
+            "list_sandboxes" => deploy::list(state, caller::agent(meta)?, parameters(arguments)?).await?,
+            "delete_sandbox" => deploy::delete(state, caller::agent(meta)?, parameters(arguments)?).await?,
             "list_github_accounts" => {
                 let asked: Accounts = parameters(arguments)?;
                 let asked = Asked { after: asked.after.as_deref(), before: asked.before.as_deref(), count: asked.count };
@@ -125,11 +146,12 @@ impl ServerHandler for Server {
         Ok(ListToolsResult::with_all_items(all()))
     }
 
-    async fn call_tool(&self, request: CallToolRequestParams, _context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
+    async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
         if !NAMES.contains(&request.name.as_ref()) {
             return Err(ErrorData::invalid_params(format!("there is no tool named {}", request.name), None));
         }
-        Ok(CallToolResponse::from(call(&self.0, &request.name, request.arguments.unwrap_or_default()).await))
+        let meta = caller::meta(&request, &context).clone();
+        Ok(CallToolResponse::from(call(&self.0, &request.name, request.arguments.unwrap_or_default(), &meta).await))
     }
 }
 

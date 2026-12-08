@@ -38,7 +38,8 @@ use crate::page::{self, Asked};
 
 /// Every statement that makes the table, in order; each `if not
 /// exists`, so ensuring it again changes nothing.
-const STATEMENTS: [&str; 1] = ["create table if not exists github_accounts (
+const STATEMENTS: [&str; 2] = [
+    "create table if not exists github_accounts (
         namespace text not null,
         id bigint not null,
         login text not null,
@@ -46,7 +47,10 @@ const STATEMENTS: [&str; 1] = ["create table if not exists github_accounts (
         scopes text not null,
         added timestamptz not null default now(),
         primary key (namespace, id)
-    )"];
+    )",
+    // The sandboxes this tool deployed: see `sandboxes`.
+    crate::sandboxes::STATEMENT,
+];
 
 /// How many connections the pool has at most.
 const CONNECTIONS: u32 = 8;
@@ -86,8 +90,8 @@ pub struct Held {
 }
 
 /// A failure of the database, said.
-fn failed(error: sqlx::Error) -> String {
-    format!("the GitHub accounts could not be reached: {error}")
+pub fn failed(error: sqlx::Error) -> String {
+    format!("the tool's database could not be reached: {error}")
 }
 
 /// The pool, made and the table ensured on first use. A failure
@@ -99,7 +103,7 @@ pub struct Store {
 
 impl Store {
     /// The pool, through the proxy's loopback pgwire.
-    async fn pool(&self, client: &Client) -> Result<&PgPool, String> {
+    pub(crate) async fn pool(&self, client: &Client) -> Result<&PgPool, String> {
         self.pool
             .get_or_try_init(|| async {
                 let pool = PgPoolOptions::new().max_connections(CONNECTIONS).connect(&client.postgres_url(Scope::Image)).await?;

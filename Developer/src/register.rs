@@ -7,10 +7,12 @@ use axum::Json;
 use axum::http::StatusCode;
 use diverge_sdk::container_proxy::inside::register::request::Request;
 use diverge_sdk::container_proxy::inside::register::response::Response;
-use diverge_sdk::shared::permission::{Grant, Reach, accounts, agents, dependency_tools, standalone_tools};
+use diverge_sdk::shared::containers::request::Which;
+use diverge_sdk::shared::permission::{self, Grant, Reach, Tagging, Tags, accounts, agents, dependency_tools, standalone_tools, standalone_tools_templates as templates};
 use serde_json::{Value, json};
 
 use crate::arguments::Arguments;
+use crate::sandbox::TAG;
 
 /// The one registration, and its arguments as they were read.
 static REGISTERED: OnceLock<(Request, Arguments)> = OnceLock::new();
@@ -22,16 +24,54 @@ pub fn namespace() -> Result<&'static str, String> {
     REGISTERED.get().map(|(_, arguments)| arguments.namespace.as_str()).ok_or_else(|| "the tool is not registered yet, so it has no namespace".to_string())
 }
 
-/// What the tool asks of the daemon: to put a request to anyone, and
-/// nothing else.
+/// This tool's own template, by id, and its own number among the
+/// tools of that template: what a sandbox it deploys is made with, so
+/// that the sandbox has its GitHub accounts from this very tool.
+pub fn own() -> Result<(&'static str, u64), String> {
+    match REGISTERED.get() {
+        Some((request, _)) => match request.which {
+            Which::Index(index) => Ok((request.template.as_str(), index)),
+            Which::Owner(_) => Err("this tool was made as a dependency tool, and a sandbox is deployed by one made as a standalone tool".to_string()),
+        },
+        None => Err("the tool is not registered yet".to_string()),
+    }
+}
+
+/// What the tool asks of the daemon, and nothing else.
+///
+/// **To put a request to anyone.**
 ///
 /// A GitHub account is signed in by a person, at GitHub's own page.
 /// The tool asks for that by a request, which gives the page and the
 /// code, to whoever the caller names: an account, an agent, a
 /// standalone tool or a dependency tool, or all of them. Each of the
 /// four kinds has its own grant.
+///
+/// **To deploy sandboxes, and to delete the ones it deployed.** A
+/// container has no leave over what it made by having made it, so
+/// everything this tool makes it tags, and it asks for leave over what
+/// carries its tag and nothing else:
+///
+/// 1. To make a standalone tool template, and a standalone tool.
+/// 2. To put its own tag, and no other, on one of either. That is
+///    over any of them, since one just made has no tag to be reached
+///    by: the program tags only what it made.
+/// 3. Over the templates that carry its tag: to read and delete them.
+/// 4. Over the tools that carry its tag: to read, list, attach,
+///    detach and delete them.
+/// 5. To change the agents it is attached to, which is what attaching
+///    a tool to an agent is: the agent that asks for a sandbox is one
+///    of them.
 fn permissions() -> Vec<Grant> {
+    let (tagged, tag) = (Tags { all_tags: vec![TAG.to_string()], any_tags: Vec::new() }, vec![TAG.to_string()]);
     vec![
+        Grant::StandaloneToolsTemplates(templates::Permission::Make(vec![templates::Make::Create])),
+        Grant::StandaloneToolsTemplates(templates::Permission::Tags { actions: vec![Tagging::Tag], within: templates::Within::Any, tags: permission::Within::Only(tag.clone()) }),
+        Grant::StandaloneToolsTemplates(templates::Permission::Over { actions: vec![templates::Over::Get, templates::Over::Delete], within: templates::Within::Only(tagged.clone()) }),
+        Grant::StandaloneTools(standalone_tools::Permission::Make(vec![standalone_tools::Make::Create])),
+        Grant::StandaloneTools(standalone_tools::Permission::Tags { actions: vec![Tagging::Tag], within: standalone_tools::Within::Any, tags: permission::Within::Only(tag) }),
+        Grant::StandaloneTools(standalone_tools::Permission::Over { actions: vec![standalone_tools::Over::Get, standalone_tools::Over::List, standalone_tools::Over::Attach, standalone_tools::Over::Detach, standalone_tools::Over::Delete], within: standalone_tools::Within::Only(tagged) }),
+        Grant::Agents(agents::Permission::Over { actions: vec![agents::Over::Edit], within: agents::Within::Attached }),
         Grant::Accounts(accounts::Permission::Over { actions: vec![accounts::Over::Request], within: Reach::Any }),
         Grant::Agents(agents::Permission::Over { actions: vec![agents::Over::Request], within: agents::Within::Any }),
         Grant::StandaloneTools(standalone_tools::Permission::Over { actions: vec![standalone_tools::Over::Request], within: standalone_tools::Within::Any }),
@@ -59,4 +99,28 @@ pub async fn register(Json(request): Json<Request>) -> Result<(StatusCode, Json<
     }
     // Rule 3.
     Ok((StatusCode::OK, Json(Response { dependencies: Vec::new(), permissions: permissions() })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tool_asks_for_what_carries_its_tag_and_no_other_tool() {
+        let asked = serde_json::to_value(permissions()).expect("JSON");
+        let tagged = json!({ "all_tags": [TAG] });
+        for grant in [
+            json!({ "standalone_tools_templates": ["create"] }),
+            json!({ "standalone_tools_templates": { "actions": ["tag"], "within": "any", "tags": [TAG] } }),
+            json!({ "standalone_tools_templates": { "actions": ["get", "delete"], "within": tagged } }),
+            json!({ "standalone_tools": ["create"] }),
+            json!({ "standalone_tools": { "actions": ["tag"], "within": "any", "tags": [TAG] } }),
+            json!({ "standalone_tools": { "actions": ["get", "list", "attach", "detach", "delete"], "within": tagged } }),
+            json!({ "agents": { "actions": ["edit"], "within": "attached" } }),
+        ] {
+            assert!(asked.as_array().is_some_and(|asked| asked.contains(&grant)), "{grant} is not among {asked}");
+        }
+        // Nothing reaches a tool for anything but a request, a tag, or by the tag.
+        assert_eq!(asked.as_array().map(Vec::len), Some(11));
+    }
 }
