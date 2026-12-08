@@ -1,5 +1,5 @@
-//! The tools: images built with `buildah` for the calling agent,
-//! listed, and pushed to the daemon.
+//! The tools: a project started from a scaffold, its image built with
+//! `buildah`, listed, and pushed to the daemon.
 
 use std::sync::Arc;
 
@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::{build, buildah, cache, images, providers, push};
+use crate::{build, buildah, cache, images, providers, push, scaffold};
 
 /// The parameters of a tool that takes none.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -17,11 +17,19 @@ use crate::{build, buildah, cache, images, providers, push};
 pub struct Nothing {}
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 8] = ["build_image", "list_images", "list_providers", "push_image", "image_cache_size", "clear_image_cache", "buildah_version", "buildah_info"];
+pub const NAMES: [&str; 9] = ["deploy_scaffold", "build_image", "list_images", "list_providers", "push_image", "image_cache_size", "clear_image_cache", "buildah_version", "buildah_info"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
     vec![
+        tool::<scaffold::Deploy>(
+            "deploy_scaffold",
+            "Start a project from a scaffold: a Diverge agent or tool that works as it is, copied to `path` and named `name`. \
+             It is a whole project: its source, which uses the Diverge SDK, its `Containerfile`, its `.diverge/DIVERGE.md`, its lockfile and a README that says what each part is and how to make it yours. Read the README first. \
+             A tool has MCP tools, a frontend, an API and a database. An agent has chat, structured decisions, tool calls and two databases, and no model. \
+             `path` is not there yet, or is an empty directory: nothing is written over. Answers `files`, every file of the project. \
+             `build_image` builds it with `context` the same `path`.",
+        ),
         tool::<build::Build>(
             "build_image",
             "Build an image from a Containerfile in the sandbox, with `buildah`. Layers are cached: a step whose inputs have not changed is not run again. \
@@ -75,6 +83,7 @@ pub fn all() -> Vec<Tool> {
 pub async fn call(name: &str, arguments: JsonObject) -> CallToolResult {
     let outcome = async {
         Ok(match name {
+            "deploy_scaffold" => scaffold::deploy(parameters(arguments)?).await?,
             "build_image" => build::build(parameters(arguments)?).await?,
             "list_images" => {
                 parameters::<Nothing>(arguments)?;

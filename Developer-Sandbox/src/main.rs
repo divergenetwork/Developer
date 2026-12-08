@@ -16,6 +16,7 @@ mod images;
 mod layout;
 mod providers;
 mod push;
+mod scaffold;
 mod tools;
 
 use std::io::Write as _;

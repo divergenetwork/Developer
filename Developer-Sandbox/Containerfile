@@ -48,6 +48,11 @@ ENV STORAGE_DRIVER=vfs
 
 COPY --from=build /build/target/release/developer-sandbox /usr/local/bin/developer-sandbox
 
+# The scaffolds `deploy_scaffold` copies, each a whole project, by its
+# language and its type.
+COPY Scaffold-Tool-Rust /usr/share/developer-sandbox/scaffolds/rust/tool
+COPY Scaffold-Agent-Rust /usr/share/developer-sandbox/scaffolds/rust/agent
+
 # The image's arguments schema and its description, read by the proxy.
 COPY Developer-Sandbox/.diverge /.diverge
 
