@@ -87,13 +87,17 @@ build may say nothing for a long while.
 ## Running a command: `bash`
 
 ```json
-{ "command": "cd my-tool && cargo check", "timeout_seconds": 600 }
+{ "command": "cd my-tool && cargo check", "channel": 0, "timeout_seconds": 600 }
 ```
 
 - **`command`:** the command, as bash reads it: pipes, `&&`,
   redirections, several lines. Required.
+- **`channel`:** which shell it runs on, a number from 0 to 65535.
+  Required: see [Channels](#channels).
 - **`timeout_seconds`:** how long it may run before it and everything
   it started are killed. Absent, 120. At most 3600.
+- **`lock_timeout_seconds`:** how long to wait for the channel, where
+  another command is running on it. Absent, 120. At most 3600.
 
 It answers the command's output as text: both streams together, in the
 order written. Beneath it, in brackets, is only what the output does
@@ -122,24 +126,39 @@ error: could not find `Cargo.toml` in `/work`
 | the exported environment: an `export` holds, and an `unset` | a variable that is not exported |
 | | a process left running with `&`: it ends with the container |
 
-- **They are kept in the sandbox's database**, so they hold across the
-  sandbox's restarts too, and they are **one state for the whole
-  sandbox**, whoever calls.
+- **They are kept for each channel apart**, in the sandbox's database,
+  so they hold across the sandbox's restarts too.
 - **They are kept however the command ends**: in success, in failure,
   or by `exit`. Not where it timed out: they are then as they were
   before it.
-- **The first command runs in `/work`.** A kept directory that is gone
+- **A channel's first command runs in `/work`.** A kept directory that is gone
   at a later start, since it was not persisted, is `/work` again, and
   the answer says so.
 - **The files are another matter**: what a command writes is gone at
   the next start, unless it is in a directory kept with
   [`persist_path`](#keeping-a-directory-persist_path).
 
-### One command at a time
+### Channels
 
-The state is one, so the commands are one after another. A call made
-while another runs waits its turn, and callers are served in the order
-they asked. A sandbox several agents use is one shell they share.
+A channel is a shell of its own, named by a number from 0 to 65535.
+Any number may be named at any time: a channel is there when it is
+first used.
+
+- **Each channel keeps its own working directory and exported
+  environment.** A `cd` on channel 0 is not a `cd` on channel 1.
+- **A channel runs one command at a time.** A call on a channel that
+  is running another command waits its turn, and callers of one
+  channel are served in the order they asked.
+- **Channels run beside each other.** A build on one channel does not
+  hold up a `git status` on another.
+- **A call waits `lock_timeout_seconds` for its channel**, and is then
+  refused: the tool fails, and the command was not run. Wait longer,
+  or use another channel.
+- **A channel belongs to whoever names it.** Two agents that use one
+  sandbox and name one channel share that shell; two that name
+  different channels never wait for each other.
+- **The files are every channel's alike**, and so is the account `gh`
+  acts as: channels are shells in one container.
 
 ## Starting a project: `deploy_scaffold`
 

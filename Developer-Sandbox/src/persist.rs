@@ -51,8 +51,8 @@ const HARNESS: &str = "/.diverge";
 /// already. The last two are no part of what is persisted, and are
 /// here since this is the sandbox's one database: the one GitHub
 /// account kept as the active one, which is [`github`](crate::github)'s,
-/// and the directory and the environment the last command left, which
-/// are [`bash`](crate::bash)'s.
+/// and the directory and the environment the last command of each
+/// channel left, which are [`bash`](crate::bash)'s.
 const STATEMENTS: [&str; 5] = [
     "create table if not exists persisted (
         path text primary key,
@@ -74,7 +74,7 @@ const STATEMENTS: [&str; 5] = [
         id bigint not null
     )",
     "create table if not exists bash_state (
-        one boolean primary key default true check (one),
+        channel integer primary key,
         cwd text not null,
         env text not null
     )",

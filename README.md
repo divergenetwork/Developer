@@ -14,8 +14,9 @@ namespace, and serves them to it over its API:
 gives the page and the code; `list_github_accounts` and
 `remove_github_account` are the rest. The sandbox has
 bash, [buildah](https://buildah.io), `git`, `gh` and the scaffolds in its image:
-`bash` runs any command in it, and keeps the working directory and the
-exported environment from one command to the next; `git` and `gh` are
+`bash` runs any command in it, on a numbered channel that is a shell of
+its own, and keeps each channel's working directory and exported
+environment from one command to the next; `git` and `gh` are
 there, signed in as the accounts of the Developer tool the sandbox was
 made with, for an agent to use by it; `deploy_scaffold` starts a
 project from a scaffold; `persist_path`

@@ -20,14 +20,29 @@
 //!
 //! Both are kept **in the sandbox's database**, and nowhere else: they
 //! are read from it before each command and written to it after. So
-//! they outlast the container, which is new at every start, and they
-//! are one state for the whole sandbox, whoever calls.
+//! they outlast the container, which is new at every start.
 //!
-//! # One command at a time
+//! # Channels
 //!
-//! Since the state is one, the commands are one after another: a call
-//! made while another runs waits for it, and callers are served in the
-//! order they came.
+//! Every command names a **channel**, a number from 0 to 65535, and a
+//! channel is a shell of its own:
+//!
+//! 1. **Each channel has its own directory and environment kept**,
+//!    apart from every other's. A `cd` in one is not a `cd` in
+//!    another.
+//! 2. **A channel runs one command at a time.** A call made on a
+//!    channel while a command runs on it waits, and callers of one
+//!    channel are served in the order they came.
+//! 3. **Channels run beside each other.** A command on one never
+//!    waits for a command on another.
+//! 4. **A caller waits only so long** for its channel, as it says,
+//!    and is then refused: the command was not run.
+//! 5. **A channel is whoever names it's.** Nothing ties one to a
+//!    caller: two callers that name one channel share that shell, and
+//!    two that name different ones never meet.
+//!
+//! The files are not a channel's: every channel works in the one
+//! container. Nor is the account `gh` acts as.
 //!
 //! # However a command ends
 //!
@@ -44,6 +59,7 @@ use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -57,8 +73,13 @@ use crate::{github, paths, persist};
 /// seconds.
 const TIMEOUT: u64 = 120;
 
-/// How long a command may run at most, in seconds: an hour.
+/// How long a command may run at most, in seconds: an hour. And how
+/// long a caller may wait for its channel at most.
 const LONGEST: u64 = 3600;
+
+/// How long a caller waits for its channel where it does not say, in
+/// seconds.
+const WAIT: u64 = 120;
 
 /// How many characters of a command's output are answered at most.
 const SHOWN: usize = 30_000;
@@ -102,9 +123,15 @@ shift 2
 eval "$__sandbox_command"
 "#;
 
-/// The queue: one command at a time, and callers in the order they
-/// came. A tokio mutex is granted in the order it was asked for.
-static QUEUE: Mutex<()> = Mutex::const_new(());
+/// Each channel's queue, made when the channel is first named: one
+/// command at a time on it, and its callers in the order they came. A
+/// tokio mutex is granted in the order it was asked for.
+static QUEUES: std::sync::Mutex<BTreeMap<u16, Arc<Mutex<()>>>> = std::sync::Mutex::new(BTreeMap::new());
+
+/// The queue of `channel`.
+fn queue(channel: u16) -> Arc<Mutex<()>> {
+    QUEUES.lock().unwrap_or_else(PoisonError::into_inner).entry(channel).or_default().clone()
+}
 
 /// A number for each run, for the names of its files.
 static COUNT: AtomicU64 = AtomicU64::new(0);
@@ -116,10 +143,21 @@ pub struct Bash {
     /// The command, as `bash` reads it: anything a line of a shell
     /// may be, with pipes, `&&`, redirections and several lines.
     pub command: String,
+    /// The channel the command runs on, from 0 to 65535: a shell of
+    /// its own, with its own working directory and exported
+    /// environment kept. A channel runs one command at a time, and
+    /// channels run beside each other.
+    pub channel: u16,
     /// How long the command may run, in seconds, before it and
     /// everything it started are killed. Absent, 120. At most 3600.
     #[serde(default)]
     pub timeout_seconds: Option<u64>,
+    /// How long to wait, in seconds, for the channel, where another
+    /// command is running on it. Absent, 120. At most 3600. A call
+    /// that has waited this long is refused, and its command is not
+    /// run.
+    #[serde(default)]
+    pub lock_timeout_seconds: Option<u64>,
 }
 
 /// An environment: each variable's value, by its name.
@@ -356,10 +394,10 @@ fn said(output: &str, notes: &[String]) -> String {
     }
 }
 
-/// The directory and the environment kept, from the database. None
-/// kept is no directory and no difference.
-async fn load() -> Result<(Option<String>, Kept), String> {
-    let row = sqlx::query("select cwd, env from bash_state").fetch_optional(persist::pool().await?).await.map_err(persist::failed)?;
+/// The directory and the environment kept for `channel`, from the
+/// database. None kept is no directory and no difference.
+async fn load(channel: u16) -> Result<(Option<String>, Kept), String> {
+    let row = sqlx::query("select cwd, env from bash_state where channel = $1").bind(i32::from(channel)).fetch_optional(persist::pool().await?).await.map_err(persist::failed)?;
     let Some(row) = row else {
         return Ok((None, Kept::default()));
     };
@@ -369,23 +407,35 @@ async fn load() -> Result<(Option<String>, Kept), String> {
     Ok((Some(cwd), serde_json::from_str(&env).unwrap_or_default()))
 }
 
-/// Keep the directory and the environment, in the database.
-async fn save(cwd: &str, kept: &Kept) -> Result<(), String> {
+/// Keep the directory and the environment for `channel`, in the
+/// database.
+async fn save(channel: u16, cwd: &str, kept: &Kept) -> Result<(), String> {
     let env = serde_json::to_string(kept).map_err(|error| error.to_string())?;
-    sqlx::query("insert into bash_state (one, cwd, env) values (true, $1, $2) on conflict (one) do update set cwd = excluded.cwd, env = excluded.env").bind(cwd).bind(env).execute(persist::pool().await?).await.map_err(persist::failed)?;
+    sqlx::query("insert into bash_state (channel, cwd, env) values ($1, $2, $3) on conflict (channel) do update set cwd = excluded.cwd, env = excluded.env").bind(i32::from(channel)).bind(cwd).bind(env).execute(persist::pool().await?).await.map_err(persist::failed)?;
     Ok(())
+}
+
+/// The seconds the parameter `name` asks for: `asked`, or `absent`
+/// where it is not given. From 1 to [`LONGEST`].
+fn within(name: &str, asked: Option<u64>, absent: u64) -> Result<u64, String> {
+    match asked {
+        None => Ok(absent),
+        Some(seconds) if (1..=LONGEST).contains(&seconds) => Ok(seconds),
+        Some(seconds) => Err(format!("`{name}` is from 1 to {LONGEST}, and {seconds} is not")),
+    }
 }
 
 /// `bash`: the command, run, and its output answered as text.
 ///
 /// The rules:
 ///
-/// 1. **One at a time, in the order asked**: see
-///    [One command at a time](self).
-/// 2. **It runs where the last command left the shell**, with the
-///    exported environment it left: see [What is kept](self). Where
-///    nothing is kept, in the sandbox's working directory, which is
-///    made where it is not there.
+/// 1. **One at a time on its channel, in the order asked**, and
+///    beside every other channel: see [Channels](self). A caller that
+///    has waited as long as it said is refused.
+/// 2. **It runs where the last command of its channel left the
+///    shell**, with the exported environment it left: see
+///    [What is kept](self). Where nothing is kept, in the sandbox's
+///    working directory, which is made where it is not there.
 /// 3. **A command that fails is not this tool's failure.** The answer
 ///    is its output, and its exit code beneath it. This tool fails
 ///    only where the command could not be run at all.
@@ -399,15 +449,16 @@ pub async fn bash(parameters: Bash) -> Result<Value, String> {
     if parameters.command.trim().is_empty() {
         return Err("`command` is the command to run, and is not empty".to_string());
     }
-    let seconds = match parameters.timeout_seconds {
-        None => TIMEOUT,
-        Some(seconds) if (1..=LONGEST).contains(&seconds) => seconds,
-        Some(seconds) => return Err(format!("`timeout_seconds` is from 1 to {LONGEST}, and {seconds} is not")),
-    };
+    let seconds = within("timeout_seconds", parameters.timeout_seconds, TIMEOUT)?;
+    let wait = within("lock_timeout_seconds", parameters.lock_timeout_seconds, WAIT)?;
+    let channel = parameters.channel;
     // Rule 1.
-    let _turn = QUEUE.lock().await;
+    let queue = queue(channel);
+    let Ok(_turn) = tokio::time::timeout(Duration::from_secs(wait), queue.lock()).await else {
+        return Err(format!("channel {channel} was still running another command after {wait} seconds, so this one was not run: wait longer with `lock_timeout_seconds`, or run it on another channel"));
+    };
     // Rule 2.
-    let (kept_in, kept_with) = load().await?;
+    let (kept_in, kept_with) = load(channel).await?;
     let (before, reset) = match kept_in.as_deref() {
         Some(kept) if Path::new(kept).is_dir() => (kept.to_string(), None),
         gone => {
@@ -421,7 +472,7 @@ pub async fn bash(parameters: Bash) -> Result<Value, String> {
     let left_with = ran.env.as_ref().map_or_else(|| kept_with.clone(), |recorded| difference(&base, recorded));
     let mut notes = notes(ran.exit, ran.timed_out, seconds, &before, &after, reset.as_deref());
     if (kept_in.as_deref() != Some(after.as_str()) || left_with != kept_with)
-        && let Err(why) = save(&after, &left_with).await
+        && let Err(why) = save(channel, &after, &left_with).await
     {
         notes.push(format!("[the working directory and the environment could not be kept for the next command: {why}]"));
     }
@@ -446,11 +497,39 @@ mod tests {
 
     #[test]
     fn the_parameters_are_read() {
-        let bash: Bash = serde_json::from_value(serde_json::json!({ "command": "ls" })).expect("the command alone");
-        assert_eq!(bash.timeout_seconds, None);
-        assert!(serde_json::from_value::<Bash>(serde_json::json!({ "command": "ls", "timeout_seconds": 5 })).is_ok());
-        assert!(serde_json::from_value::<Bash>(serde_json::json!({})).is_err());
-        assert!(serde_json::from_value::<Bash>(serde_json::json!({ "command": "ls", "cwd": "/" })).is_err());
+        let bash: Bash = serde_json::from_value(serde_json::json!({ "command": "ls", "channel": 0 })).expect("a command and its channel");
+        assert_eq!((bash.channel, bash.timeout_seconds, bash.lock_timeout_seconds), (0, None, None));
+        assert!(serde_json::from_value::<Bash>(serde_json::json!({ "command": "ls", "channel": 65535, "timeout_seconds": 5, "lock_timeout_seconds": 9 })).is_ok());
+        // A channel is required, and is a number a u16 holds.
+        assert!(serde_json::from_value::<Bash>(serde_json::json!({ "command": "ls" })).is_err());
+        assert!(serde_json::from_value::<Bash>(serde_json::json!({ "command": "ls", "channel": 65536 })).is_err());
+        assert!(serde_json::from_value::<Bash>(serde_json::json!({ "command": "ls", "channel": -1 })).is_err());
+        assert!(serde_json::from_value::<Bash>(serde_json::json!({ "channel": 0 })).is_err());
+        assert!(serde_json::from_value::<Bash>(serde_json::json!({ "command": "ls", "channel": 0, "cwd": "/" })).is_err());
+    }
+
+    #[test]
+    fn a_wait_and_a_run_are_each_an_hour_at_most() {
+        assert_eq!(within("timeout_seconds", None, TIMEOUT), Ok(120));
+        assert_eq!(within("lock_timeout_seconds", None, WAIT), Ok(120));
+        assert_eq!(within("lock_timeout_seconds", Some(3600), WAIT), Ok(3600));
+        for seconds in [0, 3601] {
+            assert!(within("lock_timeout_seconds", Some(seconds), WAIT).is_err_and(|why| why.contains("lock_timeout_seconds")));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_channel_is_one_at_a_time_and_channels_are_beside_each_other() {
+        // Channels of this test's own: the queues are the program's.
+        let (one, other) = (queue(64001), queue(64002));
+        let held = one.lock().await;
+        // The same channel is the same queue, and is taken.
+        assert!(queue(64001).try_lock().is_err());
+        assert!(tokio::time::timeout(Duration::from_millis(50), queue(64001).lock_owned()).await.is_err());
+        // Another channel is free.
+        assert!(other.try_lock().is_ok());
+        drop(held);
+        assert!(queue(64001).try_lock().is_ok());
     }
 
     #[test]
