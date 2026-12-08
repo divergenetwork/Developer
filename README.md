@@ -13,7 +13,10 @@ Developer keeps the GitHub accounts a sandbox is to work as:
 gives the page and the code; `list_github_accounts` and
 `remove_github_account` are the rest. The sandbox has
 [buildah](https://buildah.io) and the scaffolds in its image:
-`deploy_scaffold` starts a project from a scaffold; `build_image` builds an image from a Containerfile, with its layers
+`deploy_scaffold` starts a project from a scaffold; `persist_path`
+keeps a directory in the sandbox's database, so that it is put back at
+every start of its container, which is otherwise new each time;
+`build_image` builds an image from a Containerfile, with its layers
 cached, and answers the image's digest; `list_images` lists what was
 built; `list_providers` lists the providers one can be pushed to; `push_image`
 pushes an image built there into the daemon's Store on one of them; `image_cache_size` and `clear_image_cache` measure and empty

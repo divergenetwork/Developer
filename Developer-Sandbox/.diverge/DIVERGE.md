@@ -2,7 +2,7 @@
 {
   "type": "tool",
   "name": "developer-sandbox",
-  "description": "A sandbox for developing Diverge tools and agents: it starts a project, builds its image and pushes it to Diverge.",
+  "description": "A sandbox for developing Diverge tools and agents: it starts a project, keeps it, builds its image and pushes it.",
   "schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Arguments",
@@ -29,6 +29,9 @@ Source:
 | tool | what it does |
 |---|---|
 | `deploy_scaffold` | starts a project: an agent or a tool that works as it is |
+| `persist_path` | keeps a directory, so that it is put back at every start |
+| `list_persisted_paths` | the directories kept, and their sizes |
+| `delete_persisted_path` | deletes what is kept of one |
 | `build_image` | builds an image from a Containerfile, and answers its digest |
 | `list_images` | the images in the sandbox, and what each was built from |
 | `list_providers` | the providers an image can be pushed to |
@@ -78,6 +81,91 @@ All three are required. It answers `path`, `language`, `type` and
 
 The project builds as it is: `build_image` with `context` the same
 `path`.
+
+## Keeping a directory: `persist_path`
+
+**Everything in the sandbox is gone when its container stops**, and it
+stops with no warning, a few seconds after nothing uses it. The next
+start is a new container, from the image. What a directory holds
+survives that only where the directory is **persisted**: its contents
+are kept in the sandbox's database, and put back at every start,
+before any tool is served.
+
+```json
+{ "path": "/work/my-tool", "overwrite": false }
+```
+
+- **`path`:** the directory, as an absolute path. Required.
+- **`overwrite`:** replace what is kept of this exact path. Absent,
+  `false`.
+
+It answers `path`, as it is kept; `files`; `bytes`, what the files
+hold; `stored_bytes`, what it takes in the database; `skipped`, how
+many sockets, pipes and devices were left out; and `seconds`.
+
+- **It is a snapshot.** What is kept is the directory as it is at the
+  call. Nothing is saved when the container stops. To keep later
+  changes, call it again with `overwrite`, as often as the work is
+  worth keeping.
+- **`overwrite` only ever replaces the very path:**
+
+  | call | the exact path is persisted | it is not |
+  |---|---|---|
+  | without `overwrite` | refused | kept |
+  | with `overwrite` | replaced | refused |
+
+  The replacement is whole or not at all: a failure part way leaves
+  what was kept before.
+- **No two persisted paths overlap.** A path inside a persisted path,
+  or with one inside it, is refused, with or without `overwrite`. Two
+  beside each other, as `/work/a` and `/work/b` are, are both kept.
+- **Never persisted:** the root; the harness's folder `/.diverge`; and
+  anything mounted, such as a volume, which is kept by itself.
+- **Links are kept as links**, and a file's mode and owner with it.
+- **Persist source and small caches, not build output.** Everything
+  persisted is unpacked at every start of the sandbox, and a large
+  directory makes every start slow.
+
+### `list_persisted_paths`
+
+It answers `paths`, sorted by `path`, a page at a time:
+
+```json
+{ "paths": [
+  { "path": "/work/my-tool", "files": 23, "bytes": 184320, "stored_bytes": 41200, "saved": 1796240000, "restored": true }
+], "more_before": false, "more_after": false }
+```
+
+- **`bytes`** is what the files held, and **`stored_bytes`** what the
+  kept copy takes in the database.
+- **`restored`** is whether the path is on the disk as it was kept. A
+  path that could not be put back at this start is `false`, with
+  `error`, why.
+
+It takes `count`, 50 where absent, and `after` and `before`, each a
+`path`.
+
+### `delete_persisted_path`
+
+```json
+{ "path": "/work/my-tool" }
+```
+
+It answers `deleted`, false where the path was not persisted. Only
+what is kept is deleted: the directory on the disk is left as it is,
+and is gone at the next start. It cannot be undone.
+
+### At a start
+
+- **Every tool call waits** until what is persisted has been put back.
+- **A path that could not be put back** is tried again at each call.
+  Until it is there, every tool but `list_persisted_paths` and
+  `delete_persisted_path` fails, saying which path and why: the disk
+  is not as it was kept. Deleting what is kept of it ends that.
+- **What the sandbox cannot hold back** is whatever does not come
+  through its tools: a command run in its container from outside, or
+  a file read there, the moment the container is up. Such a caller may
+  find a persisted path not yet there.
 
 ## Building: `build_image`
 
@@ -219,6 +307,10 @@ Everything that is the sandbox's and not the agent's is in one folder,
 | `buildah/` | buildah's storage: its images, the layers a build reuses, and what `RUN --mount=type=cache` steps keep |
 | `tmp/` | an image's id as it is built, and the copy of an image a push sends |
 | `builds.json` | the record of what was built here |
+
+What is persisted is not in that folder, nor on the disk at all: it is
+in the sandbox's own database, which outlasts the container and is
+deleted with the sandbox.
 
 Leave it alone: the tools read and write it. `image_cache_size` and
 `clear_image_cache` are how its size is read and emptied. The rest of
