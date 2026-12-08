@@ -9,11 +9,13 @@
 //! Its tools run `buildah`, and push what it built to the daemon: see
 //! [`tools`].
 
+mod archive;
 mod build;
 mod buildah;
 mod cache;
 mod images;
 mod layout;
+mod page;
 mod paths;
 mod providers;
 mod push;

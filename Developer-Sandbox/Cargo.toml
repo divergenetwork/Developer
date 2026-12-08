@@ -24,7 +24,16 @@ serde_json = { workspace = true }
 # bytes.
 bytes = { version = "1.12.2", default-features = false }
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+# A persisted directory, in the sandbox's own database, through the
+# proxy's loopback pgwire: no TLS, since the proxy is beside the
+# program.
+sqlx = { workspace = true }
+# A persisted directory, as one archive. Neither crate's default
+# features: `tar` writes no extended attributes, and `zstd` needs
+# neither its legacy formats nor its dictionary builder.
+tar = { version = "0.4.46", default-features = false }
+zstd = { version = "0.14", default-features = false }
 # `process`: `buildah` is run as a command. `fs` and `io-util`: an
 # image written out is read from its files. `sync`: one writer of the
 # record of builds at a time. `macros`: the tests.
-tokio = { workspace = true, features = ["process", "fs", "io-util", "sync", "macros"] }
+tokio = { workspace = true, features = ["process", "fs", "io-util", "sync", "time", "macros"] }
