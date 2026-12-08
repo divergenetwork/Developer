@@ -53,7 +53,7 @@ const HARNESS: &str = "/.diverge";
 /// account kept as the active one, which is [`github`](crate::github)'s,
 /// and the directory and the environment the last command of each
 /// channel left, which are [`bash`](crate::bash)'s.
-const STATEMENTS: [&str; 5] = [
+const STATEMENTS: [&str; 6] = [
     "create table if not exists persisted (
         path text primary key,
         files bigint not null,
@@ -78,6 +78,8 @@ const STATEMENTS: [&str; 5] = [
         cwd text not null,
         env text not null
     )",
+    // The pushes this sandbox made, which are what it may publish.
+    crate::publish::STATEMENT,
 ];
 
 /// How many times the tables are ensured before giving up: two

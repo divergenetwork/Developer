@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::{bash, build, buildah, cache, github, images, persist, providers, push, restore, scaffold};
+use crate::{bash, build, buildah, cache, github, images, persist, providers, publish, push, restore, scaffold};
 
 /// The parameters of a tool that takes none.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -18,7 +18,7 @@ use crate::{bash, build, buildah, cache, github, images, persist, providers, pus
 pub struct Nothing {}
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 13] = ["bash", "deploy_scaffold", "persist_path", "list_persisted_paths", "delete_persisted_path", "build_image", "list_images", "list_providers", "push_image", "image_cache_size", "clear_image_cache", "buildah_version", "buildah_info"];
+pub const NAMES: [&str; 14] = ["bash", "deploy_scaffold", "persist_path", "list_persisted_paths", "delete_persisted_path", "build_image", "list_images", "list_providers", "push_image", "publish_image", "image_cache_size", "clear_image_cache", "buildah_version", "buildah_info"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -88,6 +88,12 @@ pub fn all() -> Vec<Tool> {
              `pushed`, false where the Store held it already; `platforms`; and `bytes`. \
              Only what the provider lacks is sent, so a push after a small change is small.",
         ),
+        tool::<publish::Publish>(
+            "publish_image",
+            "Publish an image this sandbox pushed to registry.diverge.network, where anyone can pull it: `digest` is the image's digest as `push_image` answered it. Only an image this sandbox pushed is published, and from the provider it was pushed to. \
+             `account` is the account it is published as, by its username or as `<issuer>.<id>`: one the Developer tool this sandbox was made with has a credential for. It goes into that account's own namespace, which is its username, into `repository`, which is there already: the Developer tool's `create_repository` makes one. `tags` are the tags it is given, as `1.0.0` and `latest` are; with none, it is reached by its digest alone. \
+             `provider` chooses among the providers it was pushed to, where there is more than one: absent, the last. Answers `image`, the name it is pulled by, and `published`, what the registry now has of it. A repository that is not there, or is another account's, is refused.",
+        ),
         tool::<Nothing>(
             "image_cache_size",
             "How many bytes `buildah`'s cache takes on the disk: `storage_bytes`, its images and the layers a build reuses; \
@@ -134,6 +140,7 @@ pub async fn call(name: &str, arguments: JsonObject) -> CallToolResult {
             }
             "list_providers" => providers::list(parameters(arguments)?).await?,
             "push_image" => push::push(parameters(arguments)?).await?,
+            "publish_image" => publish::publish(parameters(arguments)?).await?,
             "image_cache_size" => {
                 parameters::<Nothing>(arguments)?;
                 cache::size().await?
