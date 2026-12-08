@@ -47,9 +47,11 @@ use crate::{archive, restore};
 const HARNESS: &str = "/.diverge";
 
 /// Every statement that makes the tables, in order; each safe to run
-/// again. The last keeps Postgres from compressing what is compressed
-/// already.
-const STATEMENTS: [&str; 3] = [
+/// again. The third keeps Postgres from compressing what is compressed
+/// already. The last is no part of what is persisted: the one GitHub
+/// account chosen as the active one, which [`github`](crate::github)
+/// keeps here, since this is the sandbox's one database.
+const STATEMENTS: [&str; 4] = [
     "create table if not exists persisted (
         path text primary key,
         files bigint not null,
@@ -65,6 +67,10 @@ const STATEMENTS: [&str; 3] = [
         primary key (path, part)
     )",
     "alter table persisted_chunks alter column data set storage external",
+    "create table if not exists github_active (
+        one boolean primary key default true check (one),
+        id bigint not null
+    )",
 ];
 
 /// How many times the tables are ensured before giving up: two
@@ -86,7 +92,7 @@ static POOL: OnceCell<PgPool> = OnceCell::const_new();
 static CHANGING: Mutex<()> = Mutex::const_new(());
 
 /// A failure of the database, said.
-fn failed(error: sqlx::Error) -> String {
+pub fn failed(error: sqlx::Error) -> String {
     format!("the sandbox's database could not be reached: {error}")
 }
 

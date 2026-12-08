@@ -1,0 +1,15 @@
+# git's global configuration in the sandbox: the image names this file
+# as GIT_CONFIG_GLOBAL.
+#
+# GitHub over HTTPS is signed in by `gh`, as the account that is active
+# there. The empty `helper` first clears any helper set elsewhere, as
+# `gh auth setup-git` writes it.
+#
+# The sandbox adds `user.name` and `user.email` at every start: those
+# of the active GitHub account. `use_github_account` changes them.
+[credential "https://github.com"]
+	helper =
+	helper = !gh auth git-credential
+[credential "https://gist.github.com"]
+	helper =
+	helper = !gh auth git-credential

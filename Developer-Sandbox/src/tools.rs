@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::{build, buildah, cache, images, persist, providers, push, restore, scaffold};
+use crate::{build, buildah, cache, github, images, persist, providers, push, restore, scaffold};
 
 /// The parameters of a tool that takes none.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -18,7 +18,7 @@ use crate::{build, buildah, cache, images, persist, providers, push, restore, sc
 pub struct Nothing {}
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 12] = ["deploy_scaffold", "persist_path", "list_persisted_paths", "delete_persisted_path", "build_image", "list_images", "list_providers", "push_image", "image_cache_size", "clear_image_cache", "buildah_version", "buildah_info"];
+pub const NAMES: [&str; 14] = ["deploy_scaffold", "persist_path", "list_persisted_paths", "delete_persisted_path", "list_github_accounts", "use_github_account", "build_image", "list_images", "list_providers", "push_image", "image_cache_size", "clear_image_cache", "buildah_version", "buildah_info"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -47,6 +47,18 @@ pub fn all() -> Vec<Tool> {
             "delete_persisted_path",
             "Delete what is kept of a persisted path, by its `path` as `list_persisted_paths` gives it. Answers `deleted`, false where it was not persisted. \
              The directory on the disk is left as it is, and is gone at the next start, as everything not persisted is. It cannot be undone: the directory is persisted again to keep it.",
+        ),
+        tool::<github::List>(
+            "list_github_accounts",
+            "The GitHub accounts `gh` and `git` are signed in as in this sandbox, as `accounts`, sorted by `login`: each with `login`; `id`, its id at GitHub; `scopes`, what its token may do; and `active`, whether it is the one `gh` and `git` act as now. No token is ever answered. \
+             They are the accounts of the Developer tool this sandbox was made with, asked of it anew at each call, so one added or removed there is seen here. A sandbox made with no Developer tool has none, and this says so. \
+             `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `login` answered. `before` asks for the page that ends just before one.",
+        ),
+        tool::<github::Use>(
+            "use_github_account",
+            "Make a GitHub account the active one, by its `login` as `list_github_accounts` gives it: the one `gh` acts as, the one `git` pushes and pulls as, and the one a commit is made as. Answers `login`, `id`, and the `name` and `email` commits are made with from now on. \
+             The choice is kept: it is the active account at every later start of the sandbox, until another is chosen or it is removed from the Developer tool. With none chosen, the first account by login is active. \
+             Switch with this tool, not with `gh auth switch`, which changes `gh` alone: commits would still be made as the account before, and the next start undoes it.",
         ),
         tool::<build::Build>(
             "build_image",
@@ -108,12 +120,17 @@ pub async fn call(name: &str, arguments: JsonObject) -> CallToolResult {
     if let Err(why) = restore::ready(strict).await {
         return CallToolResult::error(vec![ContentBlock::text(why)]);
     }
+    // And `gh` and `git` have been signed in, or could not be, which
+    // is no tool's failure but the two that list and choose accounts.
+    github::ready().await;
     let outcome = async {
         Ok(match name {
             "deploy_scaffold" => scaffold::deploy(parameters(arguments)?).await?,
             "persist_path" => persist::persist(parameters(arguments)?).await?,
             "list_persisted_paths" => persist::list(parameters(arguments)?).await?,
             "delete_persisted_path" => persist::delete(parameters(arguments)?).await?,
+            "list_github_accounts" => github::list(parameters(arguments)?).await?,
+            "use_github_account" => github::choose(parameters(arguments)?).await?,
             "build_image" => build::build(parameters(arguments)?).await?,
             "list_images" => {
                 parameters::<Nothing>(arguments)?;
