@@ -1,10 +1,11 @@
-//! The API, beneath `/api`: the GitHub accounts, for a sandbox that
-//! works as them.
+//! The API, beneath `/api`: what a sandbox has from this tool.
 //!
-//! A sandbox runs `gh` and `git`, and has no account of its own. It is
-//! made with this tool's template id, and asks here for the accounts
-//! this tool keeps, over its own connection to the daemon, which says
-//! who is asking.
+//! A sandbox runs `gh` and `git`, and publishes the images it built,
+//! and has no account of its own for either. It is made with this
+//! tool's template id, and asks here, over its own connection to the
+//! daemon, which says who is asking. It asks this tool alone: the
+//! identity tool's accounts reach a sandbox through here, and a
+//! sandbox has no leave to ask the identity tool itself.
 //!
 //! The rules:
 //!
@@ -23,8 +24,16 @@
 //!    `{"error":…}`.
 //! 5. No answer is to be kept by anything between: `Cache-Control:
 //!    no-store`.
+//! 6. `GET /api/registry-credentials/{account}` is the credential an
+//!    image is published with as `account`, at
+//!    `registry.diverge.network`: `account`, `issuer`, `username`,
+//!    `token` and `expires`, as the identity tool of this tool's
+//!    namespace answers them. `account` is a username, or
+//!    `<issuer>.<id>`. An account that identity tool does not keep is
+//!    `404`; one signed out at its issuer is `409`; an identity tool
+//!    that cannot be asked is `502`. Rules 3 and 5 hold of it too.
 
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -32,15 +41,18 @@ use axum::{Json, Router};
 use diverge_sdk::shared::mcp::attestation::Caller;
 use serde_json::json;
 
-use crate::register;
+use crate::{identity, register};
 use crate::state::Shared;
 
 /// The path of the accounts.
 pub const ACCOUNTS: &str = "/api/github-accounts";
 
+/// The path of an account's credential at the registry: rule 6.
+pub const CREDENTIALS: &str = "/api/registry-credentials/{account}";
+
 /// The routes beneath `/api`.
 pub fn routes(state: Shared) -> Router {
-    Router::new().route(ACCOUNTS, get(accounts)).with_state(state)
+    Router::new().route(ACCOUNTS, get(accounts)).route(CREDENTIALS, get(credential)).with_state(state)
 }
 
 /// Rule 4: a refusal, its status and why.
@@ -75,6 +87,17 @@ async fn accounts(State(state): State<Shared>, headers: HeaderMap) -> Response {
     }
 }
 
+/// Rule 6.
+async fn credential(State(state): State<Shared>, headers: HeaderMap, Path(account): Path<String>) -> Response {
+    if let Err(why) = admitted(&headers) {
+        return refused(StatusCode::FORBIDDEN, why);
+    }
+    match identity::of(&state, &account).await {
+        Ok(credential) => ([(header::CACHE_CONTROL, "no-store")], Json(json!(credential))).into_response(),
+        Err((status, why)) => refused(StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY), why),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,6 +124,6 @@ mod tests {
     #[test]
     fn the_api_is_beneath_api() {
         // The proxy serves a tool's API beneath `/api`, and nothing else.
-        assert!(ACCOUNTS.starts_with("/api/"));
+        assert!(ACCOUNTS.starts_with("/api/") && CREDENTIALS.starts_with("/api/"));
     }
 }

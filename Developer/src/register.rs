@@ -12,6 +12,7 @@ use diverge_sdk::shared::permission::{self, Grant, Reach, Tagging, Tags, account
 use serde_json::{Value, json};
 
 use crate::arguments::Arguments;
+use crate::identity;
 use crate::sandbox::TAG;
 
 /// The one registration, and its arguments as they were read.
@@ -62,7 +63,14 @@ pub fn own() -> Result<(&'static str, u64), String> {
 /// 5. To change the agents it is attached to, which is what attaching
 ///    a tool to an agent is: the agent that asks for a sandbox is one
 ///    of them.
-fn permissions() -> Vec<Grant> {
+///
+/// **To use the API of the identity tool of its own namespace**, and
+/// no other tool's: that is where it has an account's credential at
+/// the registry from, for a repository, a publisher, and a sandbox
+/// that publishes. An identity tool of another namespace is another
+/// tool, which this one neither asks for nor reaches.
+fn permissions(arguments: &Arguments) -> Vec<Grant> {
+    let identity = dependency_tools::Key { template: identity::asks(&arguments.namespace).to_string(), owner: dependency_tools::Owner::Template };
     let (tagged, tag) = (Tags { all_tags: vec![TAG.to_string()], any_tags: Vec::new() }, vec![TAG.to_string()]);
     vec![
         Grant::StandaloneToolsTemplates(templates::Permission::Make(vec![templates::Make::Create])),
@@ -72,6 +80,7 @@ fn permissions() -> Vec<Grant> {
         Grant::StandaloneTools(standalone_tools::Permission::Tags { actions: vec![Tagging::Tag], within: standalone_tools::Within::Any, tags: permission::Within::Only(tag) }),
         Grant::StandaloneTools(standalone_tools::Permission::Over { actions: vec![standalone_tools::Over::Get, standalone_tools::Over::List, standalone_tools::Over::Attach, standalone_tools::Over::Detach, standalone_tools::Over::Delete], within: standalone_tools::Within::Only(tagged) }),
         Grant::Agents(agents::Permission::Over { actions: vec![agents::Over::Edit], within: agents::Within::Attached }),
+        Grant::DependencyTools(dependency_tools::Permission::Over { actions: vec![dependency_tools::Over::Api], within: dependency_tools::Within::Tools(vec![identity]) }),
         Grant::Accounts(accounts::Permission::Over { actions: vec![accounts::Over::Request], within: Reach::Any }),
         Grant::Agents(agents::Permission::Over { actions: vec![agents::Over::Request], within: agents::Within::Any }),
         Grant::StandaloneTools(standalone_tools::Permission::Over { actions: vec![standalone_tools::Over::Request], within: standalone_tools::Within::Any }),
@@ -94,11 +103,12 @@ pub async fn register(Json(request): Json<Request>) -> Result<(StatusCode, Json<
     // Rule 1.
     let arguments = serde_json::from_value::<Arguments>(request.arguments.clone()).map_err(|error| error.to_string()).and_then(|arguments| arguments.refused().map_or(Ok(arguments), Err)).map_err(|error| (StatusCode::BAD_REQUEST, Json(json!({ "kind": "arguments", "error": error }))))?;
     // Rule 2.
+    let permissions = permissions(&arguments);
     if REGISTERED.set((request, arguments)).is_err() {
         return Err((StatusCode::CONFLICT, Json(json!({ "kind": "registered", "error": "already registered, and it never changes" }))));
     }
     // Rule 3.
-    Ok((StatusCode::OK, Json(Response { dependencies: Vec::new(), permissions: permissions() })))
+    Ok((StatusCode::OK, Json(Response { dependencies: Vec::new(), permissions })))
 }
 
 #[cfg(test)]
@@ -107,7 +117,7 @@ mod tests {
 
     #[test]
     fn the_tool_asks_for_what_carries_its_tag_and_no_other_tool() {
-        let asked = serde_json::to_value(permissions()).expect("JSON");
+        let asked = serde_json::to_value(permissions(&Arguments { namespace: "my-team".to_string() })).expect("JSON");
         let tagged = json!({ "all_tags": [TAG] });
         for grant in [
             json!({ "standalone_tools_templates": ["create"] }),
@@ -117,10 +127,12 @@ mod tests {
             json!({ "standalone_tools": { "actions": ["tag"], "within": "any", "tags": [TAG] } }),
             json!({ "standalone_tools": { "actions": ["get", "list", "attach", "detach", "delete"], "within": tagged } }),
             json!({ "agents": { "actions": ["edit"], "within": "attached" } }),
+            // The identity tool of its own namespace, and no other.
+            json!({ "dependency_tools": { "actions": ["api"], "within": { "tools": [{ "template": identity::id_of("my-team"), "owner": "template" }] } } }),
         ] {
             assert!(asked.as_array().is_some_and(|asked| asked.contains(&grant)), "{grant} is not among {asked}");
         }
         // Nothing reaches a tool for anything but a request, a tag, or by the tag.
-        assert_eq!(asked.as_array().map(Vec::len), Some(11));
+        assert_eq!(asked.as_array().map(Vec::len), Some(12));
     }
 }

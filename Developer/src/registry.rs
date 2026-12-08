@@ -1,0 +1,178 @@
+//! `create_repository` and `add_publisher`: what a tool or an agent
+//! needs at `registry.diverge.network` before it can be released.
+//!
+//! An image is released into a **repository**, in the **namespace** of
+//! the account that owns it, which is the account's username. A
+//! release made by GitHub Actions is let in by a **trusted
+//! publisher**: the one GitHub repository whose workflow may push to
+//! that repository, with no secret kept anywhere.
+//!
+//! The rules:
+//!
+//! 1. **Every call names the account it acts as**, by its username or
+//!    as `<issuer>.<id>`. It is an account the identity tool of this
+//!    tool's namespace keeps, and no other: see
+//!    [`identity`](crate::identity).
+//! 2. **The namespace is the account's own**, its username, and is not
+//!    named apart from it: an account makes repositories in the
+//!    namespace it owns.
+//! 3. **The registry is asked directly**, over HTTPS, with the
+//!    account's credential. What it refuses is said as it said it.
+
+use reqwest::Method;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::identity::{self, Credential};
+use crate::state::Shared;
+
+/// The registry's API.
+const REGISTRY: &str = "https://registry.diverge.network";
+
+/// `create_repository`'s parameters.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateRepository {
+    /// The account that makes the repository, and owns it: its
+    /// username, or `<issuer>.<id>` as the identity tool's
+    /// `list_accounts` names it. The repository is made in that
+    /// account's namespace, which is its username.
+    pub account: String,
+    /// The repository's name in that namespace, as `my-tool` is: the
+    /// image is then `registry.diverge.network/<username>/<name>`.
+    pub name: String,
+    /// Whether only the account may read it. Absent, `false`: anyone
+    /// may pull the image, which is what a tool or an agent that
+    /// others are to use needs.
+    #[serde(default)]
+    pub private: Option<bool>,
+}
+
+/// `add_publisher`'s parameters.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddPublisher {
+    /// The account that owns the repository: its username, or
+    /// `<issuer>.<id>`.
+    pub account: String,
+    /// The repository's name in that account's namespace.
+    pub repository: String,
+    /// The id at GitHub of the user or organization that owns the
+    /// GitHub repository: a number, which never changes.
+    /// `gh api repos/<owner>/<repo> --jq .owner.id` answers it.
+    pub owner_id: u64,
+    /// The GitHub repository's own id: a number, which never changes.
+    /// `gh api repos/<owner>/<repo> --jq .id` answers it.
+    pub repository_id: u64,
+    /// The GitHub Actions environment the release job runs in, where
+    /// only a job of that environment is to be let in. Absent, a job
+    /// of any environment, and of none, is.
+    #[serde(default)]
+    pub environment: Option<String>,
+}
+
+/// Whether `name` may be one part of a path at the registry.
+fn named(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 128 && !name.contains(['/', '?', '#', '%', ' ']) && name != "." && name != ".."
+}
+
+/// What the registry refused with, said as it said it.
+fn refused(status: u16, body: &[u8]) -> String {
+    let said: Vec<String> = serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|body| body.get("errors").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|error| Some(format!("{}: {}", error.get("code")?.as_str()?, error.get("message").and_then(Value::as_str).unwrap_or_default())))
+        .collect();
+    if said.is_empty() { format!("the registry answered {status}: {}", String::from_utf8_lossy(body)) } else { format!("the registry refused, {status}: {}", said.join("; ")) }
+}
+
+/// Post `body` to the path `segments` of the registry, as the account
+/// of `credential`, and answer what it answered: rule 3.
+async fn post(http: &reqwest::Client, segments: &[&str], body: &Value, credential: &Credential) -> Result<Value, String> {
+    let unreachable = |error: &dyn std::fmt::Display| format!("the registry could not be asked: {error}");
+    let mut url = reqwest::Url::parse(REGISTRY).map_err(|error| unreachable(&error))?;
+    url.path_segments_mut().map_err(|()| unreachable(&"its address has no path"))?.pop_if_empty().extend(segments);
+    let response = http.request(Method::POST, url).header(reqwest::header::ACCEPT, "application/json").header(reqwest::header::AUTHORIZATION, credential.bearer()).json(body).send().await.map_err(|error| unreachable(&error))?;
+    let status = response.status().as_u16();
+    let answered = response.bytes().await.map_err(|error| unreachable(&error))?;
+    if !(200..300).contains(&status) {
+        return Err(refused(status, &answered));
+    }
+    serde_json::from_slice(&answered).map_err(|error| format!("the registry answered what does not read as JSON: {error}"))
+}
+
+/// The credential of `account`, with why not said as a tool's error.
+async fn credential(state: &Shared, account: &str) -> Result<Credential, String> {
+    identity::of(state, account.trim()).await.map_err(|(_, why)| why)
+}
+
+/// `create_repository`: a repository, made in the account's own
+/// namespace. It answers `namespace`, `repository`, `private`, and
+/// `image`, the name the image is published and pulled by.
+pub async fn create_repository(state: &Shared, parameters: CreateRepository) -> Result<Value, String> {
+    if !named(&parameters.name) {
+        return Err(format!("`name` is a repository's name, as `my-tool` is, and {:?} is not", parameters.name));
+    }
+    let credential = credential(state, &parameters.account).await?;
+    // Rule 2.
+    let namespace = credential.namespace()?;
+    let private = parameters.private.unwrap_or(false);
+    post(&state.http, &["namespaces", namespace, "repositories"], &json!({ "name": parameters.name, "is_private": private }), &credential).await?;
+    Ok(json!({ "namespace": namespace, "repository": parameters.name, "private": private, "image": format!("registry.diverge.network/{namespace}/{}", parameters.name) }))
+}
+
+/// `add_publisher`: a GitHub repository, named as the one whose
+/// workflow may publish to a repository of the account's. It answers
+/// what the registry answered: the publisher, with its `id`.
+pub async fn add_publisher(state: &Shared, parameters: AddPublisher) -> Result<Value, String> {
+    if !named(&parameters.repository) {
+        return Err(format!("`repository` is a repository's name, as `my-tool` is, and {:?} is not", parameters.repository));
+    }
+    if parameters.owner_id == 0 || parameters.repository_id == 0 {
+        return Err("`owner_id` and `repository_id` are GitHub's ids: numbers above zero".to_string());
+    }
+    if parameters.environment.as_deref().is_some_and(|environment| environment.trim().is_empty()) {
+        return Err("`environment` is a GitHub Actions environment's name, and is not empty: leave it out to let in a job of any".to_string());
+    }
+    let credential = credential(state, &parameters.account).await?;
+    let namespace = credential.namespace()?;
+    let mut body = json!({ "kind": "github", "owner_id": parameters.owner_id, "repository_id": parameters.repository_id });
+    if let Some(environment) = &parameters.environment {
+        body["environment"] = json!(environment);
+    }
+    post(&state.http, &["namespaces", namespace, "repositories", &parameters.repository, "publishers"], &body, &credential).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_parameters_are_read() {
+        let create: CreateRepository = serde_json::from_value(json!({ "account": "ronald", "name": "my-tool" })).expect("an account and a name");
+        assert_eq!(create.private, None);
+        assert!(serde_json::from_value::<CreateRepository>(json!({ "name": "my-tool" })).is_err());
+        assert!(serde_json::from_value::<CreateRepository>(json!({ "account": "ronald", "name": "my-tool", "namespace": "other" })).is_err());
+        let add: AddPublisher = serde_json::from_value(json!({ "account": "ronald", "repository": "my-tool", "owner_id": 7, "repository_id": 9 })).expect("the ids");
+        assert_eq!(add.environment, None);
+        assert!(serde_json::from_value::<AddPublisher>(json!({ "account": "ronald", "repository": "my-tool", "owner_id": 7 })).is_err());
+    }
+
+    #[test]
+    fn a_refusal_is_said_as_the_registry_said_it() {
+        assert_eq!(refused(409, br#"{"errors":[{"code":"NAME_INVALID","message":"a repository of that name exists"}]}"#), "the registry refused, 409: NAME_INVALID: a repository of that name exists");
+        assert_eq!(refused(502, b"bad gateway"), "the registry answered 502: bad gateway");
+    }
+
+    #[test]
+    fn what_a_name_may_be_in_a_path() {
+        for name in ["ronald", "my-tool", "a.b_c"] {
+            assert!(named(name), "{name}");
+        }
+        for name in ["", "a/b", "..", "a b", "a?b", "a%2fb"] {
+            assert!(!named(name), "{name}");
+        }
+    }
+}

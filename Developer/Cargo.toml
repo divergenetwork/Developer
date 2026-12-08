@@ -23,8 +23,12 @@ serde_json = { workspace = true }
 # The GitHub accounts, in the tool's database, through the proxy's
 # loopback pgwire: no TLS, since the proxy is beside the program.
 sqlx = { workspace = true }
-# HTTP out: GitHub, for an account's sign-in and who it is.
+# HTTP out: GitHub, for an account's sign-in and who it is, and the
+# registry, for a repository and its publisher.
 reqwest = { workspace = true }
+# The identity tool is named by the hash of its template, as the
+# daemon names it.
+sha2 = { version = "=0.11.1" }
 # The answers to a request the tool puts, read as they come.
 futures-util = { workspace = true }
 # `sync`: the pool, made once. `time` and `macros`: a sign-in is waited
