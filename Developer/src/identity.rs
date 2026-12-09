@@ -44,10 +44,10 @@ use sha2::{Digest as _, Sha256};
 
 use crate::state::Shared;
 
-/// The identity tool's image: Identity-Diverge-Network 1.0.1, by its
+/// The identity tool's image: Identity-Diverge-Network 1.0.2, by its
 /// digest. A release of the identity tool this tool is to ask is a
 /// new digest here, and a release of this tool.
-pub const DIGEST: &str = "sha256:0aab7a592838319cf0137439b4aa45bfda7f3d7e166a20d85c03a3f4a2bd3ae5";
+pub const DIGEST: &str = "sha256:81082bcce52afb7c600f35787d576901d1ec6005eb3b2911f98a818cf695d682";
 
 /// The registry the identity tool's image is fetched from.
 pub const REGISTRY: &str = "registry.diverge.network";
@@ -140,10 +140,43 @@ fn path(account: &str) -> Option<String> {
 /// answers it with, and why.
 pub type Refused = (u16, String);
 
-/// The credential of `account`, good now: one request to the identity
-/// tool's API, through the daemon. Rule 4.
-pub async fn of(state: &Shared, account: &str) -> Result<Credential, Refused> {
-    let path = path(account).ok_or_else(|| (404, format!("`account` is an account's username, or the account as the identity tool names it, `<issuer>.<id>`, and {account:?} is neither")))?;
+/// The path of the identity tool's API that answers its accounts.
+const ACCOUNTS: &str = "/api/accounts";
+
+/// One account the identity tool keeps, as it lists it: no token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    /// The account, written `<issuer>.<id>`.
+    pub account: String,
+    /// Its issuer's name: `github` or `google`.
+    pub issuer: String,
+    /// Its id at that issuer.
+    pub id: String,
+    /// Its username, which is the namespace it owns at the registry,
+    /// or null where it has set none.
+    #[serde(default)]
+    pub username: Option<String>,
+    /// When it was signed in at the identity tool, in seconds since
+    /// 1970.
+    pub added: i64,
+}
+
+/// The identity tool's answer of its accounts.
+#[derive(Deserialize)]
+struct Listed {
+    accounts: Vec<Account>,
+}
+
+/// What an answer the identity tool refused with says, in its own
+/// words.
+fn why(body: &[u8]) -> String {
+    serde_json::from_slice::<serde_json::Value>(body).ok().and_then(|body| body.get("error").and_then(serde_json::Value::as_str).map(str::to_string)).unwrap_or_else(|| String::from_utf8_lossy(body).into_owned())
+}
+
+/// Ask the identity tool of this tool's namespace for `path` of its
+/// API: one request, through the daemon. It answers the status and
+/// the body. Rules 1 and 2.
+async fn get(state: &Shared, path: String) -> Result<(u16, Vec<u8>), Refused> {
     let asked = ASKED.get().ok_or_else(|| (502, "the tool is not registered yet, so it has no identity tool to ask".to_string()))?;
     let request = &Request { dependency: Dependency { template: asked.clone(), owner: Owner::Template }, head: Head { method: "GET".to_string(), path, headers: Vec::new() }, relay: None };
     let unreachable = |why: String| (502, why);
@@ -161,16 +194,31 @@ pub async fn of(state: &Shared, account: &str) -> Result<Credential, Refused> {
             Answer::Error(error) => return Err(unreachable(format!("the identity tool could not be asked: {}", error.0))),
         }
     }
-    match status {
-        Some(200) => serde_json::from_slice(&body).map_err(|error| unreachable(format!("the identity tool answered a token that does not read: {error}"))),
+    status.map(|status| (status, body)).ok_or_else(|| unreachable("the identity tool answered nothing".to_string()))
+}
+
+/// The credential of `account`, good now. Rule 4.
+pub async fn of(state: &Shared, account: &str) -> Result<Credential, Refused> {
+    let path = path(account).ok_or_else(|| (404, format!("`account` is an account's username, or the account as the identity tool names it, `<issuer>.<id>`, and {account:?} is neither")))?;
+    match get(state, path).await? {
+        (200, body) => serde_json::from_slice(&body).map_err(|error| (502, format!("the identity tool answered a token that does not read: {error}"))),
         // An account it does not keep, and one signed out at its
         // issuer, are said as the identity tool said them.
-        Some(status @ (404 | 409)) => {
-            let why = serde_json::from_slice::<serde_json::Value>(&body).ok().and_then(|body| body.get("error").and_then(serde_json::Value::as_str).map(str::to_string)).unwrap_or_else(|| String::from_utf8_lossy(&body).into_owned());
-            Err((status, format!("the identity tool has no credential for the account {account}: {why}")))
+        (status @ (404 | 409), body) => Err((status, format!("the identity tool has no credential for the account {account}: {}", why(&body)))),
+        (status, body) => Err((502, format!("the identity tool answered {status}: {}", why(&body)))),
+    }
+}
+
+/// Every account the identity tool of this tool's namespace keeps,
+/// sorted by `account`, with no token.
+pub async fn accounts(state: &Shared) -> Result<Vec<Account>, String> {
+    match get(state, ACCOUNTS.to_string()).await.map_err(|(_, why)| why)? {
+        (200, body) => {
+            let mut accounts = serde_json::from_slice::<Listed>(&body).map(|listed| listed.accounts).map_err(|error| format!("the identity tool answered accounts that do not read: {error}"))?;
+            accounts.sort_by(|a, b| a.account.cmp(&b.account));
+            Ok(accounts)
         }
-        Some(status) => Err(unreachable(format!("the identity tool answered {status}: {}", String::from_utf8_lossy(&body)))),
-        None => Err(unreachable("the identity tool answered nothing".to_string())),
+        (status, body) => Err(format!("the identity tool did not answer its accounts ({status}): {}", why(&body))),
     }
 }
 
@@ -185,6 +233,14 @@ mod tests {
         for account in ["", "a/b", "a b", "ronald?x", "../x"] {
             assert_eq!(path(account), None, "{account}");
         }
+    }
+
+    #[test]
+    fn the_accounts_are_read_with_no_token() {
+        let listed: Listed = serde_json::from_str(r#"{"accounts":[{"account":"github.12345","issuer":"github","id":"12345","username":"ronald","added":7},{"account":"google.9","issuer":"google","id":"9","username":null,"added":8}]}"#).expect("the identity tool's answer");
+        assert_eq!(listed.accounts[0], Account { account: "github.12345".to_string(), issuer: "github".to_string(), id: "12345".to_string(), username: Some("ronald".to_string()), added: 7 });
+        assert_eq!(listed.accounts[1].username, None);
+        assert_eq!(why(br#"{"error":"the public is not served"}"#), "the public is not served");
     }
 
     #[test]

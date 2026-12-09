@@ -1,5 +1,6 @@
-//! `create_registry_repository` and `add_registry_publisher`: what a tool or an agent
-//! needs at `registry.diverge.network` before it can be released.
+//! `list_registry_accounts`, `create_registry_repository` and
+//! `add_registry_publisher`: what a tool or an agent needs at
+//! `registry.diverge.network` before it can be released.
 //!
 //! An image is released into a **repository**, in the **namespace** of
 //! the account that owns it, which is the account's username. A
@@ -24,10 +25,28 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::identity::{self, Credential};
+use crate::page::{self, Asked};
 use crate::state::Shared;
 
 /// The registry's API.
 const REGISTRY: &str = "https://registry.diverge.network";
+
+/// `list_registry_accounts`' parameters.
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Accounts {
+    /// List only the accounts after this one, by `account`. The last
+    /// `account` of one answer, to have the next page.
+    #[serde(default)]
+    pub after: Option<String>,
+    /// List only the accounts before this one, by `account`. Alone,
+    /// it asks for the page that ends just before it.
+    #[serde(default)]
+    pub before: Option<String>,
+    /// How many to answer at most. Absent, 50.
+    #[serde(default)]
+    pub count: Option<u64>,
+}
 
 /// `create_registry_repository`'s parameters.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -106,6 +125,20 @@ async fn post(http: &reqwest::Client, segments: &[&str], body: &Value, credentia
 /// The credential of `account`, with why not said as a tool's error.
 async fn credential(state: &Shared, account: &str) -> Result<Credential, String> {
     identity::of(state, account.trim()).await.map_err(|(_, why)| why)
+}
+
+/// `list_registry_accounts`: the accounts these tools may act as, as
+/// `accounts`, sorted by `account`, with `more_before` and
+/// `more_after`. They are the accounts the identity tool of this
+/// tool's namespace keeps, asked of it now. Each has `account`, which
+/// names it here; `issuer` and `id`; `username`, the namespace it owns
+/// at the registry, or null where it has set none and so owns none;
+/// and `added`. No token is answered.
+pub async fn accounts(state: &Shared, parameters: Accounts) -> Result<Value, String> {
+    let accounts = identity::accounts(state).await?;
+    let asked = Asked { after: parameters.after.as_deref(), before: parameters.before.as_deref(), count: parameters.count };
+    let (page, more_before, more_after) = page::cut(accounts, asked, |sorted, cursor| page::by_key(sorted, cursor, |account| &account.account))?;
+    Ok(page::answered("accounts", page.iter().map(|account| json!(account)).collect(), more_before, more_after))
 }
 
 /// `create_registry_repository`: a repository, made in the account's own

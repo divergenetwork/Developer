@@ -84,6 +84,7 @@ it.
 | `deploy_sandbox` | makes a sandbox, and attaches it to the agent that asks |
 | `list_sandboxes` | the sandboxes the calling agent deployed |
 | `delete_sandbox` | detaches one, and deletes it |
+| `list_registry_accounts` | the accounts the registry tools, and a sandbox's publish, may act as |
 | `create_registry_repository` | makes a repository at the registry, in an account's namespace |
 | `add_registry_publisher` | names the GitHub repository whose workflow may publish to one |
 | `list_github_accounts` | the GitHub accounts the tool keeps |
@@ -181,14 +182,33 @@ cannot be undone. It answers:
 An image is released into a **repository** at
 `registry.diverge.network`, in the **namespace** of the account that
 owns it, which is that account's username:
-`registry.diverge.network/<username>/<name>`. These two tools are what
-a release needs before its first run. Publishing itself is the
+`registry.diverge.network/<username>/<name>`. These tools are what a
+release needs before its first run. Publishing itself is the
 sandbox's, with `publish_image`, or a GitHub workflow's.
 
 Each names the **account** it acts as: by its username, as `ronald`
 is, or as the identity tool's `list_accounts` names it,
 `<issuer>.<id>`. It is an account the identity tool of this tool's
 namespace keeps, and no other.
+
+### `list_registry_accounts`
+
+```json
+{ "accounts": [
+  { "account": "github.12345", "issuer": "github", "id": "12345", "username": "ronald", "added": 1796240000 }
+], "more_before": false, "more_after": false }
+```
+
+The accounts the tools here, and a sandbox's `publish_image`, may act
+as: the ones the identity tool of this tool's namespace keeps, asked
+of it at each call. Sorted by `account`, a page at a time: `count`, 50
+where absent, and `after` and `before`, each an `account`.
+
+- **`account`** names it to those tools, and so does **`username`**,
+  which is the namespace it owns at the registry.
+- **A null `username`** is an account that has set none, and owns no
+  namespace yet: the identity tool's `set_account_username` sets one.
+- No token is ever answered.
 
 ### `create_registry_repository`
 
@@ -236,7 +256,7 @@ It answers the publisher, with its `id`.
 
 This tool keeps no account of the registry's. It asks
 [Identity-Diverge-Network](https://diverge.network/registry/diverge/identity-diverge-network)
-1.0.1, **the one made with this tool's own namespace**, and no other:
+1.0.2, **the one made with this tool's own namespace**, and no other:
 an identity tool keeps the accounts of one namespace, and this tool
 has no name for another's. It is deployed as a dependency tool: an
 agent that uses these tools declares it among its dependencies,
@@ -245,7 +265,7 @@ agent that uses these tools declares it among its dependencies,
 ```json
 {
   "image": {
-    "digest": "sha256:0aab7a592838319cf0137439b4aa45bfda7f3d7e166a20d85c03a3f4a2bd3ae5",
+    "digest": "sha256:81082bcce52afb7c600f35787d576901d1ec6005eb3b2911f98a818cf695d682",
     "references": [{ "registry": "registry.diverge.network", "name": "diverge/identity-diverge-network" }]
   },
   "extra_memory": 0,
