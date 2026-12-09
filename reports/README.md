@@ -1,94 +1,97 @@
-# Developing and testing each repository with Developer
+# Developing and testing each repository with Developer and Puppeteer
 
-One report per repository in `B:\Programming`, each answering the same question: what would
-an agent need, from Developer and its sandbox, to develop that repository and test it for real?
-This page is the summary: what every report has in common, and what the testing strategy must
-therefore be able to do.
+One report per repository in `B:\Programming`, each answering the same question: can an agent
+that has the toolset in [`TOOLS.md`](../TOOLS.md) and Puppeteer develop that repository and test
+every behaviour of it, and what is left to a person?
 
-Written 2026-12-08, from reading each repository. Nothing here was run. Resource figures are
-estimates. Developer and the sandbox have themselves never run in Diverge.
+Written 2026-12-09, from reading each repository's source. **Nothing was run.** The toolset is a
+proposal: most of it is not built. It replaces the first set of reports, of 2026-12-08, which
+were written before Puppeteer existed and leaned on a scripted driver agent.
 
 ## The reports
 
-| Repository | Images | Can an agent test it end to end alone? |
+| Repository | Images | Verdict | A person does | Fixtures |
+|---|---|---|---|---|
+| [Developer](Developer.md) | 2 tools, 2 scaffolds | Pass | Signs a GitHub account in after each rebuild; signs a registry account in once | 2 |
+| [Diverge-Network-Tools](Diverge-Network-Tools.md) | 2 tools | Pass | Signs a test account in after each rebuild of the identity tool; spends a fresh account to see a username set | none |
+| [Messenger](Messenger.md) | 1 tool | Pass | Nothing | 1 |
+| [Python-Agent](Python-Agent.md) | 1 agent | Pass | Nothing | 1 |
+| [Objective-Superintelligence](Objective-Superintelligence.md) | 1 agent, 1 tool | Pass | Nothing | 2 |
+| [Puppeteer](Puppeteer.md) | 1 tool, 2 agents | Pass | Nothing | 4 |
+| [diverge-openrouter-unofficial](diverge-openrouter-unofficial.md) | 1 agent, 1 tool | Pass | Hands over a key made for the test; pays for the runs | 2 |
+| [diverge-cc-unofficial](diverge-cc-unofficial.md) | 1 agent, 1 tool | Pass | Makes a token or a key; pays for the runs | 2 |
+| [diverge-codex-unofficial](diverge-codex-unofficial.md) | 1 agent, 1 tool | Pass | Makes a token or a key; pays for the runs | 2 |
+| [diverge-grok-bot-unofficial](diverge-grok-bot-unofficial.md) | 1 agent, 1 tool | Pass | Signs in to the vendor, makes the Bot, pastes one instruction, decides what the app asks: after each rebuild of either image | 2 |
+| [Demo](Demo.md) | none yet | Nothing to test | | |
+| [Sorcerer](Sorcerer.md) | none yet | Nothing to test | | |
+
+"Pass" means every behaviour of every image is reached by tool calls, by a fixture built in the
+sandbox, or by a step that is a person's by nature, **or is named in `TOOLS.md` as something no
+toolset can reach**. It does not mean everything is tested. Each report lists what is not, and
+which part of `TOOLS.md` names it.
+
+## How the toolset was arrived at
+
+`TOOLS.md` was written, then checked, then rewritten, three times over. Each round, one reader
+per group of repositories read the source again and walked through developing and testing every
+image with only those tools and Puppeteer's, and one more held each proposed tool to the daemon's
+API. The rounds, and what each changed, are at the end of `TOOLS.md`.
+
+| Round | Passed | Failed |
 |---|---|---|
-| [Developer](Developer.md) | 2 tools, 2 scaffolds | Mostly. Adding a GitHub account needs a person. |
-| [Diverge-Network-Tools](Diverge-Network-Tools.md) | 2 tools | No: a person signs an account in. Registry changes are real. |
-| [Messenger](Messenger.md) | 1 tool | Yes, with two driver agents. It cannot be deployed by itself. |
-| [Python-Agent](Python-Agent.md) | 1 agent | Yes. It is also the driver the other tests need. |
-| [Objective-Superintelligence](Objective-Superintelligence.md) | 1 agent, 1 tool | Yes, with several driver agents, and no model. |
-| [diverge-openrouter-unofficial](diverge-openrouter-unofficial.md) | 1 agent, 1 tool | Only with a real key from a person, after every rebuild. |
-| [diverge-cc-unofficial](diverge-cc-unofficial.md) | 1 agent, 1 tool | Same, and a paid Claude plan or key. |
-| [diverge-codex-unofficial](diverge-codex-unofficial.md) | 1 agent, 1 tool | Same, and a paid OpenAI plan or key. |
-| [diverge-grok-bot-unofficial](diverge-grok-bot-unofficial.md) | 1 agent, 1 tool | No: a person signs in through a browser and sets the Bot up by hand. |
-| [Demo](Demo.md) | none yet | Nothing to test: a README only. |
-| [Sorcerer](Sorcerer.md) | none yet | Nothing to test: a README only. |
+| 1 | Messenger, with conditions | every other repository; three tools could not be built |
+| 2 | Messenger, Python-Agent, the three model agents, the Grok Bot | Developer, the network tools, Objective-Superintelligence, Puppeteer; two claims could not be built |
+| 3 | all ten, after one line was added for Developer | none; every tool is buildable as written |
 
-## What every repository has in common
+## What the toolset comes to
 
-1. **A build is a full Rust release build.** Every real repository compiles about 335 to 345
-   crates on a `rust` base image, inside the Containerfile. None fits a sandbox's 128 MiB and
-   1 GiB. Each needs gigabytes of memory and tens of gigabytes of disk, asked for at
-   `deploy_sandbox`.
-2. **Almost nothing has tests.** Of the nine other repositories, only the Grok agent has unit
-   tests (about eight). Testing means running the image.
-3. **Images pin each other by digest.** An agent names its keyring, its vote tool or its Bot tool
-   by a digest in its source. Developer names the sandbox and the identity tool the same way. So
-   testing a change to the inner image means building it, putting its digest into the outer
-   image's source, and building that too.
-4. **A rebuilt image is a new image to the daemon.** Its digest is new, so its template is new, so
-   its database is empty. Credentials and sign-ins kept there are gone after every rebuild.
-5. **Most tools here are dependency tools.** They are reached by an agent that declares them, not
-   by attaching them. Messenger refuses to run any other way.
+- **The sandbox** builds and runs unit tests. It gains one tool, `run_in_image`, and becomes eager.
+- **Puppets** are every agent that is not under test: they declare the tool under test and call
+  it, are the agent a message is sent to, vote, and answer decisions.
+- **Developer** gains about twenty tools for what is under test: deploy an agent or a tool from
+  a digest, message it, read its log, run a command in it, fetch its API or its public door, run
+  SQL in its database, hear and answer the requests it makes, ask a person, and clean up.
+- **Fixtures**, small images made from a scaffold, play the callers a puppet cannot: an agent of
+  one particular image, a caller that is a tool, an answer that does not fit, a peer that
+  misbehaves.
 
-## What the strategy must be able to do
+## What is yours to decide
 
-Each line names the repositories that need it. A strategy that lacks any line fails for those.
+1. **Developer's grants become wide.** To reach a tool that only a puppet declares, Developer
+   must be allowed to see anything on the daemon, tag anything, and connect to any database.
+   Its own rule, that it acts only on what is the caller's own, is what narrows that.
+2. **The sandbox becomes eager**, and holds its memory until it is deleted.
+3. **Two changes to Diverge.** A request that ends a container's run and keeps its record, for
+   restarts of anything eager or held; and a program's output kept where its log is. Without the
+   first, some restart behaviour is untested. Without the second, a failing program is developed
+   blind.
+4. **A credential under test is not secret.** The daemon logs every tool call's arguments, so a
+   key put into a keyring is in several logs. The toolset asks for a key made for the test.
+5. **Developer still calls no other tool's MCP tools.** That rule held: a puppet calls instead,
+   and a fixture where the caller must be a tool.
 
-| # | Capability | Needed by |
-|---|---|---|
-| 1 | **Keep the sandbox running between calls.** Today it stops ten seconds after its last call, and takes the clone, buildah's layers and every cache with it. No multi-gigabyte build survives that. | all |
-| 2 | **Deploy an agent from a pushed image**, with any arguments, on a named provider, and answer its template id and index. | all with an agent |
-| 3 | **Message an agent and wait for what it answers**: a chat message, and a structured decision. With a time limit. | all with an agent |
-| 4 | **A driver agent with no model**, that declares any dependency tool and calls its tools by script. Python-Agent is exactly this, already released. | Messenger, Objective-Superintelligence, all three keyrings, the network tools, Developer |
-| 5 | **Several agents at once, wired to each other** by template id and index. | Messenger, Objective-Superintelligence |
-| 6 | **Read the log of anything deployed**, a dependency tool the daemon started for an agent included. | all |
-| 7 | **Deploy a standalone tool and attach it to the caller.** | Developer, the sandbox, the scaffolds |
-| 8 | **Secrets a person supplies**, kept somewhere, and put in again after every rebuild. | the three model agents |
-| 9 | **A step that waits for a person**, said plainly as one: a sign-in, a GUI. | the network tools, Developer, Grok |
-| 10 | **Choose the provider**, and know what it offers: `expose`, enough memory and disk. | Grok; all for the image being in that provider's Store |
-| 11 | **Clean up everything**: agents, templates, tools, and the databases they left. | all |
+## What the reading found in the repositories
 
-## What I recommend
+Each report ends with what its reader found in the source. None of it was run. The ones that
+matter most:
 
-1. **Fix the sandbox's lifetime first.** Nothing else matters if a build cannot finish. The
-   simplest way is to make the sandbox image `eager`: the daemon then keeps it running for as long
-   as it is attached to its agent. `persist_path` remains what carries work across a restart.
-   This is the one change that touches the "sandbox is complete" judgement.
-2. **Give Developer test deployments** (capabilities 2, 3, 6, 7, 10, 11): deploy an agent or a
-   tool from a digest, message an agent and wait, read logs, delete. They are owned by the calling
-   agent and cleaned up exactly as sandboxes are.
-3. **Use Python-Agent as the standard driver** (capabilities 4 and 5), and document the recipes:
-   "a driver that declares tool X and calls Y". It needs no code in Developer beyond deploying an
-   agent with arguments. Developer would pin its released digest, as it pins the identity tool's.
-4. **Treat secrets and people as first-class, not as failures** (capabilities 8 and 9). A test of
-   a model agent or of a sign-in ends at "a person is asked", through a Diverge request, and
-   continues when they have answered.
-
-## What no strategy here can do
-
-- **Sign in to a vendor for a person.** Grok, GitHub, Google, and the model vendors' paid plans.
-- **Test relays**, which need a second daemon (Objective-Superintelligence).
-- **Keep a secret out of the log** where the image under test takes it through an agent's tool
-  call, as all three keyrings do. Test keys should be ones that are cheap to lose.
-- **Build both platforms.** A sandbox builds its own. Releases go through each repository's GitHub
-  workflow, which an agent can start with `gh workflow run`.
-
-## Open questions for you
-
-1. Is `eager` acceptable for the sandbox, given it then holds its memory for as long as it is
-   attached? The alternative is a longer idle time for one tool, which the daemon does not offer.
-2. Where do test secrets live: in Developer's database, filled by a person through a request, or
-   passed by the calling agent each time?
-3. Should the driver be Python-Agent as released, or a small image of Developer's own?
-4. May a test deploy any image by digest, or only one a sandbox of that agent pushed?
+- **diverge-cc-unofficial:** the credential is in Claude Code's environment, and nothing in the
+  harness hides it from the commands the model runs. No version of Claude Code is pinned.
+- **Messenger:** any attached agent can take a conversation's lock from inside `sql_query` and
+  block sending there for five minutes a call. A member added to a group is not told until the
+  tool next restarts. Its document shows a declaration the SDK refuses.
+- **Python-Agent:** a script can replace the package archive that other agents of the same image
+  unpack. Nothing in it is timed. By its own notes it has never run in its image.
+- **Developer:** every Developer shares one tag, so one under test may delete the sandboxes of
+  the one in use. Its API gives every token of a namespace to any tool granted it.
+- **Puppeteer:** a puppet's template is never deleted; puppets outlive their owner; a puppet in a
+  run cannot be freed if the tool no longer starts; the notice for one item says "1 message",
+  where the documents state only the plural and call it exact.
+- **The three keyrings:** keys and tokens are plain text in Postgres, and every rebuild leaves
+  the old database, credentials and all, until it is deleted.
+- **Diverge-Network-Tools:** both tools act only on the real identity service and registry.
+  `add_account` with no recipients asks everyone the tool may ask.
+- **Objective-Superintelligence:** no unit test anywhere; nothing is timed, so one agent that
+  never ends its run holds a decision for good.
+- **diverge-grok-bot-unofficial:** the release workflow runs no tests; the vendor app's version
+  is not pinned.
