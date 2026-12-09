@@ -50,13 +50,12 @@ pub struct Accounts {
 }
 
 /// What a list of repositories is ordered by: the highest first.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SortBy {
     /// The newest made first.
     Created,
     /// The last pushed to first.
-    #[default]
     Updated,
     /// The most starred first.
     Stars,
@@ -84,8 +83,8 @@ pub struct Repositories {
     /// its username, or `<issuer>.<id>`. They are the repositories of
     /// its own namespace, the private ones among them.
     pub account: String,
-    /// What they are ordered by, the highest first. Absent, `updated`.
-    #[serde(default)]
+    /// What they are ordered by, the highest first: `created`,
+    /// `updated`, `stars` or `pulls`.
     pub sort_by: SortBy,
     /// Which page, from 1: a page is 10 repositories. Absent, the
     /// first.
@@ -297,9 +296,11 @@ mod tests {
         let add: AddPublisher = serde_json::from_value(json!({ "account": "ronald", "repository": "my-tool", "owner_id": 7, "repository_id": 9 })).expect("the ids");
         assert_eq!(add.environment, None);
         assert!(serde_json::from_value::<AddPublisher>(json!({ "account": "ronald", "repository": "my-tool", "owner_id": 7 })).is_err());
-        let list: Repositories = serde_json::from_value(json!({ "account": "ronald" })).expect("the account alone");
+        let list: Repositories = serde_json::from_value(json!({ "account": "ronald", "sort_by": "updated" })).expect("an account and an order");
         assert_eq!((list.sort_by, list.page), (SortBy::Updated, None));
         assert!(serde_json::from_value::<Repositories>(json!({ "account": "ronald", "sort_by": "pulls", "page": 2 })).is_ok());
+        // The order is always said.
+        assert!(serde_json::from_value::<Repositories>(json!({ "account": "ronald" })).is_err());
         assert!(serde_json::from_value::<Repositories>(json!({ "account": "ronald", "sort_by": "name" })).is_err());
         // Which way it goes is always said.
         assert!(serde_json::from_value::<Visibility>(json!({ "account": "ronald", "repository": "my-tool", "private": true })).is_ok());

@@ -223,7 +223,7 @@ so its private ones are among them. A page is ten.
 
 - **`account`:** whose. Required.
 - **`sort_by`:** what they are ordered by, the highest first:
-  `updated`, which it is where absent, `created`, `stars` or `pulls`.
+  `created`, `updated`, `stars` or `pulls`. Required.
 - **`page`:** which page, from 1. Absent, the first.
 
 It answers `namespace`; `repositories`, each as the registry states

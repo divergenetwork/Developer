@@ -73,7 +73,7 @@ pub fn all() -> Vec<Tool> {
         tool::<registry::Repositories>(
             "list_registry_repositories",
             "The repositories an account has at registry.diverge.network, in its own namespace, a page of ten at a time. `account` is whose, by its username or as `<issuer>.<id>`: one `list_registry_accounts` lists. They are read as that account, so its private repositories are among them. \
-             Answers `namespace`; `repositories`, each with its `name`, `is_private`, `type`, `star_count`, `pull_count`, `latest_diverge_version`, `date_registered` and `last_updated`; `count`, how many there are in all; `page`; and `more_before` and `more_after`. `sort_by` is what they are ordered by, the highest first: `updated` where absent, or `created`, `stars` or `pulls`. `page` is which page, from 1.",
+             Answers `namespace`; `repositories`, each with its `name`, `is_private`, `type`, `star_count`, `pull_count`, `latest_diverge_version`, `date_registered` and `last_updated`; `count`, how many there are in all; `page`; and `more_before` and `more_after`. `sort_by` is required, and is what they are ordered by, the highest first: `created`, `updated`, `stars` or `pulls`. `page` is which page, from 1.",
         ),
         tool::<registry::CreateRepository>(
             "create_registry_repository",
