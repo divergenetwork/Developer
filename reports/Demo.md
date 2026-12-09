@@ -1,7 +1,7 @@
 # Demo
 
 **Verdict:** there is nothing to develop against or test yet. The repository is a README, a
-license and a `.gitignore`, in one commit.
+license and a `.gitignore`, in one commit. Read again on 2026-12-09: unchanged.
 
 ## What it is
 
@@ -23,10 +23,15 @@ This is a guess from the description, not a reading of code.
 - **Something to record.** A demo of a tool or an agent means deploying that tool or agent too,
   which is the same test deployment every other report asks for.
 
-## What it needs from the strategy
+## What it would need of the toolset
 
-Nothing that can be named yet beyond the common parts: a sandbox large enough to build it, and a
-way to deploy it and call it. Getting a large file out of a test container is the one thing it may
-add, and is worth keeping in mind when the test tools are shaped.
+[`TOOLS.md`](../TOOLS.md) was not checked against it: there is no source to check it against.
+From the description, the common parts would serve: a sandbox to build it in, `deploy_tool` with a
+puppet to call it, and `deploy_agent` or a second `deploy_tool` for the thing a demo is of.
+
+**One thing the toolset may lack for it: taking a large file out.** A video is megabytes.
+`exec` answers a command's output and `fetch` an HTTP body, and neither is meant for that. If
+Demo keeps its videos in a volume or serves them over its API, that decides what is needed, and
+it is to be looked at when Demo has source.
 
 Starting it would be `deploy_scaffold` with a tool, in a sandbox.

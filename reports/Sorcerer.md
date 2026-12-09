@@ -22,9 +22,15 @@ This is a guess from one line of description, not a reading of code.
 - Whether it is a standalone tool or a dependency tool decides how it is reached, as it does for
   Messenger.
 
-## What it needs from the strategy
+## What it would need of the toolset
 
-Nothing that can be named yet beyond the common parts: a sandbox large enough to build it, a way
-to deploy it, a driver agent, and a tool or two with exact answers for it to call.
+[`TOOLS.md`](../TOOLS.md) was not checked against it: when it was read again, on 2026-12-09,
+there was still no source to check it against. From the description, the common parts would
+serve: a sandbox to build it in, a puppet that declares it or has it attached and calls it, and
+the scaffold tool as the tool with exact answers for it to call.
+
+One thing to look at when it has source: a tool that calls other tools is a caller that is a
+tool, which `TOOLS.md` reaches only for a standalone tool, by a fixture. Nothing calls a
+dependency tool's MCP tools but an agent.
 
 Starting it would be `deploy_scaffold` with a tool, in a sandbox.
