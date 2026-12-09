@@ -1,6 +1,6 @@
 # Diverge-Network-Tools
 
-**Verdict:** PASS. An agent with the toolset in [`TOOLS.md`](../TOOLS.md) and Puppeteer can develop
+**Verdict:** PASS. An agent with the toolset in [`TOOLS.md`](TOOLS.md) and Puppeteer can develop
 both images and test every behaviour that can be reached from outside. A person signs one test
 GitHub or Google account in after each rebuild of the identity tool, and gives up one fresh account
 each time the setting of a username is to be seen to succeed.

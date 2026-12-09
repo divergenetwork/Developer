@@ -1,6 +1,6 @@
 # Developer
 
-**Verdict:** PASS against [`TOOLS.md`](../TOOLS.md). An agent with that toolset and Puppeteer can
+**Verdict:** PASS against [`TOOLS.md`](TOOLS.md). An agent with that toolset and Puppeteer can
 develop all four images and test every behaviour that `TOOLS.md` does not itself list as untestable.
 A person signs a GitHub account in after each rebuild of Developer, signs a registry account in once,
 and holds the rights a release needs.

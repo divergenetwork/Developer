@@ -1,6 +1,6 @@
 # diverge-openrouter-unofficial
 
-**Verdict:** PASS. An agent with the toolset in [TOOLS.md](../TOOLS.md) and Puppeteer can develop
+**Verdict:** PASS. An agent with the toolset in [TOOLS.md](TOOLS.md) and Puppeteer can develop
 both images and test every behaviour, with one fixture and the items listed at the end. A person
 signs in to GitHub once, hands over an OpenRouter key made for the test, and pays for the runs.
 

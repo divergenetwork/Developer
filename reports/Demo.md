@@ -25,7 +25,7 @@ This is a guess from the description, not a reading of code.
 
 ## What it would need of the toolset
 
-[`TOOLS.md`](../TOOLS.md) was not checked against it: there is no source to check it against.
+[`TOOLS.md`](TOOLS.md) was not checked against it: there is no source to check it against.
 From the description, the common parts would serve: a sandbox to build it in, `deploy_tool` with a
 puppet to call it, and `deploy_agent` or a second `deploy_tool` for the thing a demo is of.
 

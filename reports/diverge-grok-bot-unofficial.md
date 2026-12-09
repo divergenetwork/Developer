@@ -1,6 +1,6 @@
 # diverge-grok-bot-unofficial
 
-**Verdict:** PASS against [`TOOLS.md`](../TOOLS.md). An agent with this toolset can build both
+**Verdict:** PASS against [`TOOLS.md`](TOOLS.md). An agent with this toolset can build both
 images, run their unit tests and test every behaviour that Diverge lets anything reach; Puppeteer
 is not needed here. A person signs in to the vendor, makes the Bot, pastes it one instruction and
 decides what the vendor's app asks. What is left over is listed in `TOOLS.md`, and named below.

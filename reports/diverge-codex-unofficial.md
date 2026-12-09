@@ -1,6 +1,6 @@
 # diverge-codex-unofficial
 
-**Verdict:** PASS. An agent with the toolset in [TOOLS.md](../TOOLS.md) and Puppeteer can develop
+**Verdict:** PASS. An agent with the toolset in [TOOLS.md](TOOLS.md) and Puppeteer can develop
 both images and test them, with the same fixture as the OpenRouter agent and the plan's limits
 left to fixed-answer tests. A person makes a Codex access token of a ChatGPT plan, or an OpenAI
 key, and pays for the runs.

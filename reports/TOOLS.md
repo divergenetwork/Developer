@@ -1,7 +1,7 @@
 # The toolset
 
 The tools an agent needs to develop and fully test every repository in
-[`reports`](reports), given that it also has
+[this folder](README.md), given that it also has
 [Puppeteer](https://github.com/divergenetwork/Puppeteer).
 
 **This is a proposal, not what Developer does today.** Each tool below is

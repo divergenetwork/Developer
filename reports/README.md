@@ -1,7 +1,7 @@
 # Developing and testing each repository with Developer and Puppeteer
 
 One report per repository in `B:\Programming`, each answering the same question: can an agent
-that has the toolset in [`TOOLS.md`](../TOOLS.md) and Puppeteer develop that repository and test
+that has the toolset in [`TOOLS.md`](TOOLS.md) and Puppeteer develop that repository and test
 every behaviour of it, and what is left to a person?
 
 Written 2026-12-09, from reading each repository's source. **Nothing was run.** The toolset is a

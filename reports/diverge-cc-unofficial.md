@@ -1,6 +1,6 @@
 # diverge-cc-unofficial
 
-**Verdict:** PASS. An agent with the toolset in [TOOLS.md](../TOOLS.md) and Puppeteer can develop
+**Verdict:** PASS. An agent with the toolset in [TOOLS.md](TOOLS.md) and Puppeteer can develop
 both images and test them, with the same fixture as the OpenRouter agent and more left to
 fixed-answer tests. A person makes a Claude Code token on their own machine, or an Anthropic key,
 and pays for the runs.

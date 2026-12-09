@@ -1,6 +1,6 @@
 # Messenger
 
-**Verdict:** PASS. An agent with the toolset in [`TOOLS.md`](../TOOLS.md) and Puppeteer can develop
+**Verdict:** PASS. An agent with the toolset in [`TOOLS.md`](TOOLS.md) and Puppeteer can develop
 Messenger and test every behaviour of it that Diverge can produce. A person does nothing, unless a
 branch is to be pushed to GitHub, which needs the account they added once.
 

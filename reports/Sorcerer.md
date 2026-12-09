@@ -24,7 +24,7 @@ This is a guess from one line of description, not a reading of code.
 
 ## What it would need of the toolset
 
-[`TOOLS.md`](../TOOLS.md) was not checked against it: when it was read again, on 2026-12-09,
+[`TOOLS.md`](TOOLS.md) was not checked against it: when it was read again, on 2026-12-09,
 there was still no source to check it against. From the description, the common parts would
 serve: a sandbox to build it in, a puppet that declares it or has it attached and calls it, and
 the scaffold tool as the tool with exact answers for it to call.
