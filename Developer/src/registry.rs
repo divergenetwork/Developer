@@ -1,5 +1,6 @@
-//! `list_registry_accounts`, `create_registry_repository` and
-//! `add_registry_publisher`: what a tool or an agent needs at
+//! `list_registry_accounts`, `list_registry_repositories`,
+//! `create_registry_repository`, `set_registry_repository_visibility`
+//! and `add_registry_publisher`: what a tool or an agent needs at
 //! `registry.diverge.network` before it can be released.
 //!
 //! An image is released into a **repository**, in the **namespace** of
@@ -46,6 +47,64 @@ pub struct Accounts {
     /// How many to answer at most. Absent, 50.
     #[serde(default)]
     pub count: Option<u64>,
+}
+
+/// What a list of repositories is ordered by: the highest first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SortBy {
+    /// The newest made first.
+    Created,
+    /// The last pushed to first.
+    #[default]
+    Updated,
+    /// The most starred first.
+    Stars,
+    /// The most pulled first.
+    Pulls,
+}
+
+impl SortBy {
+    /// The order's name, as the registry reads it.
+    fn name(self) -> &'static str {
+        match self {
+            SortBy::Created => "created",
+            SortBy::Updated => "updated",
+            SortBy::Stars => "stars",
+            SortBy::Pulls => "pulls",
+        }
+    }
+}
+
+/// `list_registry_repositories`' parameters.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Repositories {
+    /// The account whose repositories are listed, and who reads them:
+    /// its username, or `<issuer>.<id>`. They are the repositories of
+    /// its own namespace, the private ones among them.
+    pub account: String,
+    /// What they are ordered by, the highest first. Absent, `updated`.
+    #[serde(default)]
+    pub sort_by: SortBy,
+    /// Which page, from 1: a page is 10 repositories. Absent, the
+    /// first.
+    #[serde(default)]
+    pub page: Option<u64>,
+}
+
+/// `set_registry_repository_visibility`'s parameters.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Visibility {
+    /// The account that owns the repository: its username, or
+    /// `<issuer>.<id>`.
+    pub account: String,
+    /// The repository's name in that account's namespace.
+    pub repository: String,
+    /// Whether only the account may read it from now on: `true` makes
+    /// it private, and `false` public, for anyone to pull.
+    pub private: bool,
 }
 
 /// `create_registry_repository`'s parameters.
@@ -107,13 +166,21 @@ fn refused(status: u16, body: &[u8]) -> String {
     if said.is_empty() { format!("the registry answered {status}: {}", String::from_utf8_lossy(body)) } else { format!("the registry refused, {status}: {}", said.join("; ")) }
 }
 
-/// Post `body` to the path `segments` of the registry, as the account
-/// of `credential`, and answer what it answered: rule 3.
-async fn post(http: &reqwest::Client, segments: &[&str], body: &Value, credential: &Credential) -> Result<Value, String> {
+/// Ask the registry for the path `segments`, with `query` and `body`
+/// where there are any, as the account of `credential`, and answer
+/// what it answered: rule 3.
+async fn ask(http: &reqwest::Client, method: Method, segments: &[&str], query: &[(&str, String)], body: Option<&Value>, credential: &Credential) -> Result<Value, String> {
     let unreachable = |error: &dyn std::fmt::Display| format!("the registry could not be asked: {error}");
     let mut url = reqwest::Url::parse(REGISTRY).map_err(|error| unreachable(&error))?;
     url.path_segments_mut().map_err(|()| unreachable(&"its address has no path"))?.pop_if_empty().extend(segments);
-    let response = http.request(Method::POST, url).header(reqwest::header::ACCEPT, "application/json").header(reqwest::header::AUTHORIZATION, credential.bearer()).json(body).send().await.map_err(|error| unreachable(&error))?;
+    if !query.is_empty() {
+        url.query_pairs_mut().extend_pairs(query.iter().map(|(name, value)| (*name, value.as_str())));
+    }
+    let mut request = http.request(method, url).header(reqwest::header::ACCEPT, "application/json").header(reqwest::header::AUTHORIZATION, credential.bearer());
+    if let Some(body) = body {
+        request = request.json(body);
+    }
+    let response = request.send().await.map_err(|error| unreachable(&error))?;
     let status = response.status().as_u16();
     let answered = response.bytes().await.map_err(|error| unreachable(&error))?;
     if !(200..300).contains(&status) {
@@ -141,6 +208,45 @@ pub async fn accounts(state: &Shared, parameters: Accounts) -> Result<Value, Str
     Ok(page::answered("accounts", page.iter().map(|account| json!(account)).collect(), more_before, more_after))
 }
 
+/// `list_registry_repositories`: the repositories of the account's own
+/// namespace, a page of ten at a time, read as the account, so that
+/// its private ones are among them. It answers `namespace`;
+/// `repositories`, each as the registry states one, with its `name`,
+/// `is_private`, `type`, `star_count`, `pull_count`,
+/// `latest_diverge_version`, `date_registered` and `last_updated`;
+/// `count`, how many there are in all; `page`; and `more_before` and
+/// `more_after`.
+pub async fn repositories(state: &Shared, parameters: Repositories) -> Result<Value, String> {
+    let page = match parameters.page {
+        Some(0) => return Err("`page` is from 1".to_string()),
+        page => page.unwrap_or(1),
+    };
+    let credential = credential(state, &parameters.account).await?;
+    let namespace = credential.namespace()?;
+    let query = [("sort_by", parameters.sort_by.name().to_string()), ("page", page.to_string())];
+    let answered = ask(&state.http, Method::GET, &["namespaces", namespace, "repositories"], &query, None, &credential).await?;
+    Ok(json!({
+        "namespace": namespace,
+        "repositories": answered.get("results").cloned().unwrap_or_else(|| json!([])),
+        "count": answered.get("count").cloned().unwrap_or(Value::Null),
+        "page": page,
+        "more_before": answered.get("previous").is_some_and(|previous| !previous.is_null()),
+        "more_after": answered.get("next").is_some_and(|next| !next.is_null()),
+    }))
+}
+
+/// `set_registry_repository_visibility`: a repository of the account's
+/// made private, or public. Nothing else of it changes. It answers
+/// the repository, as the registry states it now.
+pub async fn visibility(state: &Shared, parameters: Visibility) -> Result<Value, String> {
+    if !named(&parameters.repository) {
+        return Err(format!("`repository` is a repository's name, as `my-tool` is, and {:?} is not", parameters.repository));
+    }
+    let credential = credential(state, &parameters.account).await?;
+    let namespace = credential.namespace()?;
+    ask(&state.http, Method::PATCH, &["namespaces", namespace, "repositories", &parameters.repository], &[], Some(&json!({ "is_private": parameters.private })), &credential).await
+}
+
 /// `create_registry_repository`: a repository, made in the account's own
 /// namespace. It answers `namespace`, `repository`, `private`, and
 /// `image`, the name the image is published and pulled by.
@@ -152,7 +258,7 @@ pub async fn create_registry_repository(state: &Shared, parameters: CreateReposi
     // Rule 2.
     let namespace = credential.namespace()?;
     let private = parameters.private.unwrap_or(false);
-    post(&state.http, &["namespaces", namespace, "repositories"], &json!({ "name": parameters.name, "is_private": private }), &credential).await?;
+    ask(&state.http, Method::POST, &["namespaces", namespace, "repositories"], &[], Some(&json!({ "name": parameters.name, "is_private": private })), &credential).await?;
     Ok(json!({ "namespace": namespace, "repository": parameters.name, "private": private, "image": format!("registry.diverge.network/{namespace}/{}", parameters.name) }))
 }
 
@@ -175,7 +281,7 @@ pub async fn add_registry_publisher(state: &Shared, parameters: AddPublisher) ->
     if let Some(environment) = &parameters.environment {
         body["environment"] = json!(environment);
     }
-    post(&state.http, &["namespaces", namespace, "repositories", &parameters.repository, "publishers"], &body, &credential).await
+    ask(&state.http, Method::POST, &["namespaces", namespace, "repositories", &parameters.repository, "publishers"], &[], Some(&body), &credential).await
 }
 
 #[cfg(test)]
@@ -191,6 +297,13 @@ mod tests {
         let add: AddPublisher = serde_json::from_value(json!({ "account": "ronald", "repository": "my-tool", "owner_id": 7, "repository_id": 9 })).expect("the ids");
         assert_eq!(add.environment, None);
         assert!(serde_json::from_value::<AddPublisher>(json!({ "account": "ronald", "repository": "my-tool", "owner_id": 7 })).is_err());
+        let list: Repositories = serde_json::from_value(json!({ "account": "ronald" })).expect("the account alone");
+        assert_eq!((list.sort_by, list.page), (SortBy::Updated, None));
+        assert!(serde_json::from_value::<Repositories>(json!({ "account": "ronald", "sort_by": "pulls", "page": 2 })).is_ok());
+        assert!(serde_json::from_value::<Repositories>(json!({ "account": "ronald", "sort_by": "name" })).is_err());
+        // Which way it goes is always said.
+        assert!(serde_json::from_value::<Visibility>(json!({ "account": "ronald", "repository": "my-tool", "private": true })).is_ok());
+        assert!(serde_json::from_value::<Visibility>(json!({ "account": "ronald", "repository": "my-tool" })).is_err());
     }
 
     #[test]

@@ -44,7 +44,7 @@ pub struct Remove {
 }
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 9] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_registry_accounts", "create_registry_repository", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account"];
+pub const NAMES: [&str; 11] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -70,10 +70,20 @@ pub fn all() -> Vec<Tool> {
             "The accounts `create_registry_repository`, `add_registry_publisher` and a sandbox's `publish_image` may act as, as `accounts`, sorted by `account`: each with `account`, written `<issuer>.<id>`, which names it to those tools; `issuer` and `id`; `username`, the namespace it owns at registry.diverge.network, which names it too, or null where it has set none and so owns no namespace yet; and `added`. No token is ever answered. \
              They are the accounts the identity tool of this tool's namespace keeps, asked of it at each call: one is signed in there, and given its username there. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `account` answered. `before` asks for the page that ends just before one.",
         ),
+        tool::<registry::Repositories>(
+            "list_registry_repositories",
+            "The repositories an account has at registry.diverge.network, in its own namespace, a page of ten at a time. `account` is whose, by its username or as `<issuer>.<id>`: one `list_registry_accounts` lists. They are read as that account, so its private repositories are among them. \
+             Answers `namespace`; `repositories`, each with its `name`, `is_private`, `type`, `star_count`, `pull_count`, `latest_diverge_version`, `date_registered` and `last_updated`; `count`, how many there are in all; `page`; and `more_before` and `more_after`. `sort_by` is what they are ordered by, the highest first: `updated` where absent, or `created`, `stars` or `pulls`. `page` is which page, from 1.",
+        ),
         tool::<registry::CreateRepository>(
             "create_registry_repository",
             "Make a repository at registry.diverge.network, which an image is released into: `registry.diverge.network/<username>/<name>`. `account` is the account that makes and owns it, by its username or as `<issuer>.<id>`: one the identity tool of this tool's namespace keeps. The repository is made in that account's own namespace, which is its username. `name` is the repository's name there. \
              `private` is whether only the account may read it: false where absent, so anyone may pull the image. Answers `namespace`, `repository`, `private`, and `image`, the name the image is published and pulled by. A repository of that name that is there already is the registry's refusal.",
+        ),
+        tool::<registry::Visibility>(
+            "set_registry_repository_visibility",
+            "Make a repository at registry.diverge.network private, or public: `private` true is for the account alone to read, and false for anyone to pull. `account` is the account that owns it, by its username or as `<issuer>.<id>`, and `repository` its name in that account's namespace. Nothing else of the repository changes, and it may be changed back. \
+             Answers the repository, as the registry states it now, with its `is_private`.",
         ),
         tool::<registry::AddPublisher>(
             "add_registry_publisher",
@@ -112,7 +122,9 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObje
             "list_sandboxes" => deploy::list(state, caller::agent(meta)?, parameters(arguments)?).await?,
             "delete_sandbox" => deploy::delete(state, caller::agent(meta)?, parameters(arguments)?).await?,
             "list_registry_accounts" => registry::accounts(state, parameters(arguments)?).await?,
+            "list_registry_repositories" => registry::repositories(state, parameters(arguments)?).await?,
             "create_registry_repository" => registry::create_registry_repository(state, parameters(arguments)?).await?,
+            "set_registry_repository_visibility" => registry::visibility(state, parameters(arguments)?).await?,
             "add_registry_publisher" => registry::add_registry_publisher(state, parameters(arguments)?).await?,
             "list_github_accounts" => {
                 let asked: Accounts = parameters(arguments)?;

@@ -85,7 +85,9 @@ it.
 | `list_sandboxes` | the sandboxes the calling agent deployed |
 | `delete_sandbox` | detaches one, and deletes it |
 | `list_registry_accounts` | the accounts the registry tools, and a sandbox's publish, may act as |
+| `list_registry_repositories` | the repositories an account has at the registry |
 | `create_registry_repository` | makes a repository at the registry, in an account's namespace |
+| `set_registry_repository_visibility` | makes one private, or public |
 | `add_registry_publisher` | names the GitHub repository whose workflow may publish to one |
 | `list_github_accounts` | the GitHub accounts the tool keeps |
 | `add_github_account` | has a person sign a GitHub account in, and keeps it |
@@ -210,6 +212,26 @@ where absent, and `after` and `before`, each an `account`.
   namespace yet: the identity tool's `set_account_username` sets one.
 - No token is ever answered.
 
+### `list_registry_repositories`
+
+```json
+{ "account": "ronald", "sort_by": "updated", "page": 1 }
+```
+
+The repositories of the account's own namespace, read as the account,
+so its private ones are among them. A page is ten.
+
+- **`account`:** whose. Required.
+- **`sort_by`:** what they are ordered by, the highest first:
+  `updated`, which it is where absent, `created`, `stars` or `pulls`.
+- **`page`:** which page, from 1. Absent, the first.
+
+It answers `namespace`; `repositories`, each as the registry states
+one, with its `name`, `is_private`, `type`, `star_count`,
+`pull_count`, `latest_diverge_version`, `date_registered` and
+`last_updated`; `count`, how many there are in all; `page`; and
+`more_before` and `more_after`.
+
 ### `create_registry_repository`
 
 ```json
@@ -225,6 +247,18 @@ where absent, and `after` and `before`, each an `account`.
 It answers `namespace`, `repository`, `private`, and `image`, the name
 the image is published and pulled by. A repository of that name that
 is there already is the registry's refusal, said as it said it.
+
+### `set_registry_repository_visibility`
+
+```json
+{ "account": "ronald", "repository": "my-tool", "private": true }
+```
+
+It makes the repository private, for the account alone to read, or
+public, for anyone to pull. All three are required: which way it goes
+is always said. Nothing else of the repository changes, and it may be
+changed back. It answers the repository, as the registry states it
+now.
 
 ### `add_registry_publisher`
 
