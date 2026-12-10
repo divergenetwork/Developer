@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::{bash, build, buildah, cache, github, images, persist, providers, push, restore, scaffold};
+use crate::{bash, build, buildah, cache, github, images, persist, restore, scaffold};
 
 /// The parameters of a tool that takes none.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -18,7 +18,7 @@ use crate::{bash, build, buildah, cache, github, images, persist, providers, pus
 pub struct Nothing {}
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 13] = ["bash", "deploy_scaffold", "persist_path", "list_persisted_paths", "delete_persisted_path", "build_image", "list_images", "list_providers", "push_image", "image_cache_size", "clear_image_cache", "buildah_version", "buildah_info"];
+pub const NAMES: [&str; 11] = ["bash", "deploy_scaffold", "persist_path", "list_persisted_paths", "delete_persisted_path", "build_image", "list_images", "image_cache_size", "clear_image_cache", "buildah_version", "buildah_info"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -63,31 +63,14 @@ pub fn all() -> Vec<Tool> {
              `mounts` are directories of yours mounted into every `RUN` step, for what a package manager or a compiler keeps between builds. \
              Answers `digest`, the image's digest; `id`, its id in the sandbox's storage; and `output`, the end of what the build wrote. \
              A build that fails answers how it ended and the end of what it wrote. A build is never cut short for taking long. \
-             To run the image in Diverge, hand `digest` to `push_image`.",
+             To run the image in Diverge, hand `digest` to the `push_image` of the Developer tool this sandbox was made with, with this sandbox as its source.",
         ),
         tool::<images::List>(
             "list_images",
-            "A page of the images in the sandbox, the newest first, as `images`: each with its `digest`, which `push_image` takes, its `id`, and when it was made. \
+            "A page of the images in the sandbox, the newest first, as `images`: each with its `digest`, which the Developer tool's `push_image` takes, its `id`, and when it was made. \
              One built here also has the `context` and the `containerfile` it was built from, and `built`, when. \
              Any other was pulled by a build's `FROM`, and has its `names`. The layers a build keeps for its cache are not listed. \
              `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `id` answered. `before` asks for the page that ends just before an `id`.",
-        ),
-        tool::<providers::List>(
-            "list_providers",
-            "The providers an image can be pushed to, in alphabetical order by subject: each with `provider`, its identity as `push_image` takes it; \
-             its `description` and its `tags`, where it has them; and `store_free_bytes`, the room left in its Store. \
-             A provider a push would not work on is not listed: one the daemon is not connected to, one that is disabled, one that keeps no Store. \
-             `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `provider` answered. \
-             `before` asks for the page that ends just before a provider.",
-        ),
-        tool::<push::Push>(
-            "push_image",
-            "Push an image built here into the daemon's Store on a provider, where Diverge runs it from: \
-             an agent or a tool is then made from a template that names its digest, with no registry. \
-             `digest` is the one `build_image` answered or `list_images` lists; `provider` is a provider's identity, as `list_providers` answers it. \
-             Answers `digest`, the digest the image is held under, which is the one a template names; \
-             `pushed`, false where the Store held it already; `platforms`; and `bytes`. \
-             Only what the provider lacks is sent, so a push after a small change is small.",
         ),
         tool::<Nothing>(
             "image_cache_size",
@@ -130,8 +113,6 @@ pub async fn call(name: &str, arguments: JsonObject) -> CallToolResult {
             "delete_persisted_path" => persist::delete(parameters(arguments)?).await?,
             "build_image" => build::build(parameters(arguments)?).await?,
             "list_images" => images::list(parameters(arguments)?).await?,
-            "list_providers" => providers::list(parameters(arguments)?).await?,
-            "push_image" => push::push(parameters(arguments)?).await?,
             "image_cache_size" => {
                 parameters::<Nothing>(arguments)?;
                 cache::size().await?

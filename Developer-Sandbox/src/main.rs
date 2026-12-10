@@ -26,8 +26,6 @@ mod layout;
 mod page;
 mod paths;
 mod persist;
-mod providers;
-mod push;
 mod restore;
 mod scaffold;
 mod tools;
@@ -39,7 +37,7 @@ use axum::Json;
 use axum::http::StatusCode;
 use diverge_sdk::container_proxy::inside::register::request::Request;
 use diverge_sdk::container_proxy::inside::register::response::Response;
-use diverge_sdk::shared::permission::{self, Grant, Reach, standalone_tools};
+use diverge_sdk::shared::permission::{Grant, standalone_tools};
 use rmcp::model::{CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig};
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -145,17 +143,15 @@ async fn serve() {
 
 /// What the sandbox asks of the daemon, and nothing else:
 ///
-/// 1. `push` over images, into the daemon's Store on any provider,
-///    which is what `push_image` does.
-/// 2. `list` over providers, which is what `list_providers` does.
-/// 3. `api` over the one Developer tool it was made with, and no
-///    other tool, which is how it has its GitHub accounts. A sandbox
-///    made with none asks for no such thing.
+/// `api` over the one Developer tool it was made with, and no other
+/// tool, which is how it has its GitHub accounts. A sandbox made with
+/// none asks for nothing at all.
+///
+/// It asks for nothing over images or providers: an image built here
+/// is pushed by that Developer tool, which has it from the sandbox's
+/// own API. See [`api`].
 fn permissions(arguments: &Arguments) -> Vec<Grant> {
-    let mut permissions = vec![
-        Grant::Images(permission::images::Permission::Over { actions: vec![permission::images::Action::Push], within: Reach::Any }),
-        Grant::Providers(permission::providers::Permission::Over { actions: vec![permission::providers::Over::List], within: Reach::Any }),
-    ];
+    let mut permissions = Vec::new();
     if let Some((template, index)) = arguments.developer() {
         permissions.push(Grant::StandaloneTools(standalone_tools::Permission::Over { actions: vec![standalone_tools::Over::Api], within: standalone_tools::Within::Tools(vec![standalone_tools::Key { template, index }]) }));
     }
@@ -244,13 +240,11 @@ mod tests {
     fn the_sandbox_asks_for_the_one_developer_tool_and_no_other() {
         let template = "ab".repeat(32);
         let asked = |arguments: &Arguments| serde_json::to_value(permissions(arguments)).expect("JSON");
-        // With none, nothing of any tool is asked for.
+        // With none, nothing is asked for at all: not of any tool, and not over images or providers.
         let none = asked(&Arguments::default());
-        assert_eq!(none.as_array().map(Vec::len), Some(2));
-        assert_eq!(none[0], json!({ "images": { "actions": ["push"], "within": "any" } }));
-        assert!(!none.to_string().contains("standalone_tools"), "{none}");
+        assert_eq!(none, json!([]));
         // With one, `api` over exactly it.
         let one = asked(&Arguments { developer_template: Some(template.clone()), developer_index: Some(3) });
-        assert_eq!(one[2], json!({ "standalone_tools": { "actions": ["api"], "within": { "tools": [{ "template": template, "index": 3 }] } } }));
+        assert_eq!(one, json!([{ "standalone_tools": { "actions": ["api"], "within": { "tools": [{ "template": template, "index": 3 }] } } }]));
     }
 }

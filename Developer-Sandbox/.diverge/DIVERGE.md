@@ -75,8 +75,6 @@ everything else works as it does with them.
 | `delete_persisted_path` | deletes what is kept of one |
 | `build_image` | builds an image from a Containerfile, and answers its digest |
 | `list_images` | the images in the sandbox, and what each was built from |
-| `list_providers` | the providers an image can be pushed to |
-| `push_image` | pushes an image built here into the daemon's Store on a provider |
 | `image_cache_size` | how many bytes buildah's cache takes on the disk |
 | `clear_image_cache` | empties buildah's cache |
 | `buildah_version` | the version of buildah in the sandbox |
@@ -351,7 +349,7 @@ names them:
 It answers `digest`, the image's digest in the sandbox; `id`, its id
 in the sandbox's storage; and `output`, the end of what the build
 wrote. A build that fails answers how it ended and the end of what it
-wrote. The `digest` is what `push_image` takes.
+wrote. The `digest` is what the Developer tool's `push_image` takes.
 
 Layers are cached: a step whose inputs have not changed is not run
 again.
@@ -382,75 +380,28 @@ A page of the images in the sandbox, the newest first.
 - Times are seconds since 1970. `size`, where it is there, is in
   buildah's own words.
 
-## Where to push: `list_providers`
+## Pushing an image
 
-The providers an image can be pushed to, in alphabetical order by
-subject, a page at a time. A provider a push would not work on is not
-listed: one the daemon is not connected to, one that is disabled, one
-that keeps no Store.
-
-```json
-{ "after": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" }, "count": 20 }
-```
-
-- **`count`:** how many to answer at most. Absent, 50.
-- **`after`:** only the providers after this one. The last `provider`
-  of one answer, to have the next page.
-- **`before`:** only the providers before this one. Alone, it asks
-  for the page that ends just before it.
-
-It answers `providers`, and `more_before` and `more_after`: whether
-there are providers before the page and after it.
+The sandbox builds an image and does not push it. **The Developer
+tool it was made with pushes it**, with its `push_image`, naming this
+sandbox as the source and the `digest` a build answered:
 
 ```json
-{ "providers": [
-  { "provider": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" },
-    "description": "the big one", "tags": ["gpu"], "store_free_bytes": 53687091200 }
-], "more_before": false, "more_after": false }
+{ "provider": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" },
+  "source": { "sandbox": "main", "digest": "sha256:9f2c…" } }
 ```
 
-- **`provider`** is the identity `push_image` takes, as it is.
-- **`description`** and **`tags`** are there where the provider's
-  record has them.
-- **`store_free_bytes`** is the room left in its Store.
+That tool lists the providers, with `list_providers`, and keeps what
+was pushed as the agent's own. The sandbox's part is to write the
+image out and answer what the provider asks for, over [its
+API](#its-api).
 
-## Pushing: `push_image`
-
-An image built here is in the sandbox and nowhere else. A push puts
-it into the daemon's Store on a provider, and from then on a template
-that names its digest runs it there, with no registry.
-
-```json
-{
-  "digest": "sha256:9f2c…",
-  "provider": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" }
-}
-```
-
-- **`digest`:** the `digest` a `build_image` answered, or one
-  `list_images` lists. Required.
-- **`provider`:** the provider whose Store the image goes into, by
-  its identity, as `list_providers` answers it. Required.
-
-It answers `digest`, `pushed`, `platforms` and, where anything moved,
-`bytes`.
-
-- **`digest` is the one a template names.** It is the digest of the
-  image as it was sent.
-- **The layers are sent as they are, not compressed.** Nothing is
-  spent preparing them.
-- **`pushed`** is `false` where the Store held that image already,
-  and nothing moved.
-- **The platform is the image's own**, the one of the machine the
-  sandbox runs on. It is not asked for.
-- **Only what the provider lacks is sent.** After a small change,
-  the layers that did not change are already there.
-- While it runs, a push keeps a second copy of the image on the
-  sandbox's disk, removed when it ends.
-
-A push that fails says why: the daemon has no record of the provider,
-the provider keeps no Store or has no room, or the daemon does not let
-the sandbox push there.
+- The digest an image is held under on a provider is the digest of
+  the image as it was written out. It is the one a build answered
+  unless writing it out changed its manifest, and `push_image` answers
+  it.
+- A sandbox made with no `developer_template` has no Developer tool to
+  push its images, and they stay in it.
 
 ## The cache
 
@@ -515,9 +466,9 @@ answers from the image as buildah wrote it out.
 
 ## What it needs
 
-Of the daemon: `push` over images, on any provider;
-`list` over providers; and, where it was made with a `developer_template`, `api`
-over that one Developer tool and no other. Nothing else.
+Of the daemon: where it was made with a `developer_template`, `api`
+over that one Developer tool and no other. Nothing else: it asks for
+nothing over images or providers.
 
 The network: a build pulls its base images, and `git` and `gh` reach
 GitHub.
