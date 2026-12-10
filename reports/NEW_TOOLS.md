@@ -26,6 +26,7 @@ of it.
 | `delete_standalone_tool_instance` | Deletes a standalone tool |
 | `get_dependency_tool` | One dependency tool |
 | `list_dependency_tools` | The dependency tools, a page at a time |
+| `exec` | Runs a command in a container, and answers its result |
 
 - Every list is paged with `after`, `before` and `count`.
 - Standalone tools and dependency tools are separate. A dependency tool is not made here and
@@ -36,3 +37,6 @@ of it.
   agent's dependency tools: its own, and the shared ones it declares, though other agents share
   them. With no agent named, it lists every dependency tool once: a shared one is not repeated
   for each agent that declares it.
+- `exec` names where the command runs: an agent, by its template and index; a standalone tool,
+  by its template and index; or a dependency tool, by its template and, optionally, its owner.
+  It runs the command and answers the result, and that is all it does.
