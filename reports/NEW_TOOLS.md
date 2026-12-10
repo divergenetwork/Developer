@@ -35,6 +35,9 @@ of it.
 | `message_agent_chat` | Sends an agent a chat message |
 | `message_agent_structured_decision` | Sends an agent a structured decision |
 | `logs` | Reads the log of an agent, a standalone tool or a dependency tool |
+| `list_databases` | The databases of what the caller owns, a page at a time |
+| `query_database` | Runs SQL in one of them, and answers the rows or puts them into a table of another |
+| `delete_database` | Deletes one of them |
 
 - Every list is paged with `after`, `before` and `count`.
 - Standalone tools and dependency tools are separate. A dependency tool is not made here and
@@ -62,3 +65,12 @@ of it.
   has no `watch`. `of` is required, and names something the caller owns.
 - **A dependency tool is the caller's where it is attached to an agent the caller owns**, whenever
   and by whomever that tool was first started.
+- **A database is the caller's where it is the database of something the caller owns**: an agent,
+  a standalone tool, or a dependency tool. Ownership follows the chain: an agent owns the agent
+  it made, and so the dependency tool that agent declares, however long that tool has been
+  there, and so that tool's databases.
+- `query_database` runs SQL in one database. Optionally it names a **target**: another database
+  the caller owns, and a table name. The query's result then goes into a new table of that name
+  in the target, and is not answered. A table of that name already there is an error, and
+  nothing is done. It is how data is carried from one version's database to the next: the
+  result is put beside the new tables, and a second query moves it into them.
