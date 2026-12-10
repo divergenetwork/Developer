@@ -34,6 +34,7 @@ of it.
 | `get_image_schema` | The schema of the arguments an image takes |
 | `message_agent_chat` | Sends an agent a chat message |
 | `message_agent_structured_decision` | Sends an agent a structured decision |
+| `logs` | Reads the log of an agent, a standalone tool or a dependency tool |
 
 - Every list is paged with `after`, `before` and `count`.
 - Standalone tools and dependency tools are separate. A dependency tool is not made here and
@@ -56,3 +57,8 @@ of it.
   because the schema and the text are long: `get_image_info` answers everything else it states.
 - They are for any image, and not only one the calling agent owns. Everything else here is for
   what the caller owns.
+- `logs` is the daemon's own `logs` request, member for member: `of`, `logs_index_from`,
+  `logs_index_to`, `created_from`, `created_to`, `include` or `exclude`, `last` and `count`. It
+  has no `watch`. `of` is required, and names something the caller owns.
+- **A dependency tool is the caller's where it is attached to an agent the caller owns**, whenever
+  and by whomever that tool was first started.
