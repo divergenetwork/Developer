@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::page::{self, Asked};
 use crate::state::Shared;
-use crate::{NAME, caller, databases, delete, dependencies, deploy, exec, http, image, images, instances, logs, merge, message, providers, push, register, registry, sign_in, templates};
+use crate::{NAME, caller, databases, delete, dependencies, deploy, exec, http, image, images, instances, logs, merge, message, providers, push, register, registry, requests, sign_in, templates};
 
 /// `list_github_accounts`' parameters.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -44,7 +44,7 @@ pub struct Remove {
 }
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 50] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account", "create_agent_template", "get_agent_template", "list_agent_templates", "delete_agent_template", "create_standalone_tool_template", "get_standalone_tool_template", "list_standalone_tool_templates", "delete_standalone_tool_template", "create_agent_instance", "get_agent_instance", "list_agent_instances", "delete_agent_instance", "get_agent_instance_self", "create_standalone_tool_instance", "get_standalone_tool_instance", "list_standalone_tool_instances", "delete_standalone_tool_instance", "attach_standalone_tool_instance", "detach_standalone_tool_instance", "get_tool_instance_developer", "get_dependency_tool", "list_dependency_tools", "exec", "api_request", "frontend_request", "logs", "get_image_info", "get_image_readme", "get_image_schema", "message_agent_chat", "message_agent_structured_decision", "list_databases", "query_database", "delete_database"];
+pub const NAMES: [&str; 52] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account", "create_agent_template", "get_agent_template", "list_agent_templates", "delete_agent_template", "create_standalone_tool_template", "get_standalone_tool_template", "list_standalone_tool_templates", "delete_standalone_tool_template", "create_agent_instance", "get_agent_instance", "list_agent_instances", "delete_agent_instance", "get_agent_instance_self", "create_standalone_tool_instance", "get_standalone_tool_instance", "list_standalone_tool_instances", "delete_standalone_tool_instance", "attach_standalone_tool_instance", "detach_standalone_tool_instance", "get_tool_instance_developer", "get_dependency_tool", "list_dependency_tools", "exec", "api_request", "frontend_request", "logs", "get_image_info", "get_image_readme", "get_image_schema", "message_agent_chat", "message_agent_structured_decision", "list_databases", "query_database", "delete_database", "list_requests", "answer_request"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -299,6 +299,16 @@ pub fn all() -> Vec<Tool> {
             "delete_database",
             "Delete a database of something the calling agent owns, with everything in it: `database` names it by `of` and `scope`, as `list_databases` lists it. Only what the daemon lets be deleted is: a dependency tool's `template` database, once no agent declares that tool, and an `image` database, once no template uses that image; `list_databases` says which are `deletable`. Every other goes with what it is of, when that is deleted: that is this tool's error, and says which. One with a connection open in it is not deleted either. Answers `deleted`, true.",
         ),
+        tool::<requests::List>(
+            "list_requests",
+            "The pending requests that what the calling agent owns has made of this Developer tool, as `requests`, by id. A request is a question a program puts to accounts and to tools with the daemon's `requests`, and waits on for one answer. Each has its `id`; `from`, who made it, as `{\"type\": \"agent\", ...}`, `{\"type\": \"standalone_tool\", ...}` or `{\"type\": \"dependency_tool\", ...}`; and `request`, what it asks, as content blocks. \
+             Only a request whose maker the calling agent owns is listed: an agent or a standalone tool it made, or a dependency tool that an agent it made declares. And only one made of this tool is heard at all: the daemon tells a request to whom it was made of, so the maker names this Developer tool among whom it asks, and `get_tool_instance_developer` says what names it. A request made of a person alone is seen in its maker's log, and is not listed here. \
+             The daemon keeps no list to read, so each call listens for a moment, up to 5 seconds, and answers what was pending then. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `id` answered. `before` asks for the page that ends just before one.",
+        ),
+        tool::<requests::Respond>(
+            "answer_request",
+            "Answer one pending request that something the calling agent owns made of this Developer tool: `id`, as `list_requests` lists it. The answer is `text`, where it is only text, or `content`, content blocks; not both. The maker's program receives it as the request's one answer. A request has one answer: one that was answered or withdrawn first is not answered again, and that is this tool's error. A request whose maker the calling agent does not own is answered as though it were not there. Answers `answered`, true, and `from`, who made it.",
+        ),
     ]
 }
 
@@ -370,6 +380,8 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObje
             "list_databases" => databases::list(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             "query_database" => databases::query(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             "delete_database" => databases::delete(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "list_requests" => requests::list(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "answer_request" => requests::answer(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             _ => return Err(format!("there is no tool named {name}")),
         })
     }

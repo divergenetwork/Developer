@@ -113,6 +113,8 @@ it.
 | `list_databases` | the Postgres databases of what the calling agent owns, and whether each is made |
 | `query_database` | runs SQL in one, and answers the rows or puts them into a new table of another |
 | `delete_database` | deletes one, where the daemon lets it be deleted |
+| `list_requests` | the pending requests that what the calling agent owns has made of this tool |
+| `answer_request` | answers one of them |
 |---|---|
 | `deploy_sandbox` | makes a sandbox, and attaches it to the agent that asks |
 | `list_sandboxes` | the sandboxes the calling agent deployed |

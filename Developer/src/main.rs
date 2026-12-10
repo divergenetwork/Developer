@@ -57,6 +57,7 @@ mod reaper;
 mod register;
 mod registry;
 mod relay;
+mod requests;
 mod sandbox;
 mod sandboxes;
 mod sign_in;

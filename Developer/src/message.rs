@@ -71,7 +71,7 @@ pub struct Decision {
 
 /// The content a message carries: `text` or `content`, and exactly
 /// one of them. Rule 3.
-fn content(text: Option<String>, content: Option<Vec<ContentBlock>>) -> Result<Vec<ContentBlock>, String> {
+pub fn content(text: Option<String>, content: Option<Vec<ContentBlock>>) -> Result<Vec<ContentBlock>, String> {
     match (text, content) {
         (Some(_), Some(_)) => Err("a message is written once: as `text`, or as `content`, and not both".to_string()),
         (None, None) => Err("a message says something: `text`, or `content`".to_string()),
