@@ -107,7 +107,7 @@ async fn tag(state: &Shared, named: &Named) -> Result<bool, String> {
 
 /// How a request names the one `named`.
 fn reference(named: &Named) -> reference::Dependency {
-    target::dependency(&named.0, named.1.as_ref().map(|(agent, index)| (agent.as_str(), *index)))
+    target::dependency(&named.0, named.1.as_ref())
 }
 
 /// The one `named`, as the daemon has it, with its arguments.

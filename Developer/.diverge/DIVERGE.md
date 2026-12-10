@@ -101,6 +101,7 @@ it.
 | `get_tool_instance_developer` | this Developer tool, as the daemon has it |
 | `get_dependency_tool` | one dependency tool that an agent the calling agent made declares |
 | `list_dependency_tools` | the dependency tools that the agents the calling agent made declare |
+| `exec` | runs one command in the container of something the calling agent owns, and answers its result |
 |---|---|
 | `deploy_sandbox` | makes a sandbox, and attaches it to the agent that asks |
 | `list_sandboxes` | the sandboxes the calling agent deployed |

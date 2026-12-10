@@ -34,6 +34,7 @@ mod daemon;
 mod delete;
 mod dependencies;
 mod deploy;
+mod exec;
 mod github;
 mod identity;
 mod images;

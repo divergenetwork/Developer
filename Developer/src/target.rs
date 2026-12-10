@@ -13,8 +13,6 @@
 //! 4. **What is not the caller's is answered as though it were not
 //!    there.**
 
-#![allow(dead_code)] // Until `exec` is here: the next tool.
-
 use diverge_sdk::daemon::reference;
 use serde::Deserialize;
 
@@ -76,14 +74,6 @@ impl Reached {
             Reached::Dependency { template, owner: None } => format!("the shared dependency tool of the template {template}"),
         }
     }
-
-    /// How a request names it where it is a dependency tool.
-    pub fn dependency(&self) -> Option<reference::Dependency> {
-        match self {
-            Reached::Dependency { template, owner } => Some(dependency(template, owner.as_ref().map(|(agent, index)| (agent.as_str(), *index)))),
-            _ => None,
-        }
-    }
 }
 
 /// How a request names an agent.
@@ -98,9 +88,9 @@ pub fn tool(template: &str, index: u64) -> reference::Tool {
 
 /// How a request names a dependency tool: an agent's own, or the
 /// shared one where `owner` is `None`.
-pub fn dependency(template: &str, owner: Option<(&str, u64)>) -> reference::Dependency {
+pub fn dependency(template: &str, owner: Option<&(String, u64)>) -> reference::Dependency {
     let owner = match owner {
-        Some((template, index)) => reference::Owner::Agent(agent(template, index)),
+        Some((template, index)) => reference::Owner::Agent(agent(template, *index)),
         None => reference::Owner::Template,
     };
     reference::Dependency { template: template.to_string(), owner }
@@ -148,11 +138,10 @@ mod tests {
     fn a_thing_reached_is_named_to_the_daemon_by_its_template_and_its_number() {
         assert_eq!(serde_json::to_value(agent("ab", 2)).expect("JSON"), json!({ "template": "ab", "index": 2 }));
         assert_eq!(serde_json::to_value(tool("ab", 0)).expect("JSON"), json!({ "template": "ab", "index": 0 }));
-        assert_eq!(serde_json::to_value(dependency("cd", Some(("ab", 2)))).expect("JSON"), json!({ "template": "cd", "owner": { "agent": { "template": "ab", "index": 2 } } }));
+        assert_eq!(serde_json::to_value(dependency("cd", Some(&("ab".to_string(), 2)))).expect("JSON"), json!({ "template": "cd", "owner": { "agent": { "template": "ab", "index": 2 } } }));
         assert_eq!(serde_json::to_value(dependency("cd", None)).expect("JSON"), json!({ "template": "cd", "owner": "template" }));
         let own = Reached::Dependency { template: "cd".to_string(), owner: Some(("ab".to_string(), 2)) };
-        assert_eq!(own.dependency(), Some(dependency("cd", Some(("ab", 2)))));
         assert!(own.called().contains("cd") && own.called().contains("the agent 2"));
-        assert_eq!(Reached::Agent { template: "ab".to_string(), index: 2 }.dependency(), None);
+        assert!(Reached::Agent { template: "ab".to_string(), index: 2 }.called().starts_with("the agent 2 "));
     }
 }
