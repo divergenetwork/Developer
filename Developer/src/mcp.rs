@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::page::{self, Asked};
 use crate::state::Shared;
-use crate::{NAME, caller, delete, dependencies, deploy, exec, http, images, instances, merge, providers, push, register, registry, sign_in, templates};
+use crate::{NAME, caller, delete, dependencies, deploy, exec, http, images, instances, logs, merge, providers, push, register, registry, sign_in, templates};
 
 /// `list_github_accounts`' parameters.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -44,7 +44,7 @@ pub struct Remove {
 }
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 41] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account", "create_agent_template", "get_agent_template", "list_agent_templates", "delete_agent_template", "create_standalone_tool_template", "get_standalone_tool_template", "list_standalone_tool_templates", "delete_standalone_tool_template", "create_agent_instance", "get_agent_instance", "list_agent_instances", "delete_agent_instance", "get_agent_instance_self", "create_standalone_tool_instance", "get_standalone_tool_instance", "list_standalone_tool_instances", "delete_standalone_tool_instance", "attach_standalone_tool_instance", "detach_standalone_tool_instance", "get_tool_instance_developer", "get_dependency_tool", "list_dependency_tools", "exec", "api_request", "frontend_request"];
+pub const NAMES: [&str; 42] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account", "create_agent_template", "get_agent_template", "list_agent_templates", "delete_agent_template", "create_standalone_tool_template", "get_standalone_tool_template", "list_standalone_tool_templates", "delete_standalone_tool_template", "create_agent_instance", "get_agent_instance", "list_agent_instances", "delete_agent_instance", "get_agent_instance_self", "create_standalone_tool_instance", "get_standalone_tool_instance", "list_standalone_tool_instances", "delete_standalone_tool_instance", "attach_standalone_tool_instance", "detach_standalone_tool_instance", "get_tool_instance_developer", "get_dependency_tool", "list_dependency_tools", "exec", "api_request", "frontend_request", "logs"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -257,6 +257,12 @@ pub fn all() -> Vec<Tool> {
             "frontend_request",
             "Send one HTTP request to the frontend of a tool the calling agent owns, the website it serves to people, and answer what it answered. It is `api_request` in every member and in its answer, but for the door: `path` is `/frontend` or beneath it. It reads a page or an asset as the tool serves it; it runs no script and draws nothing.",
         ),
+        tool::<logs::Logs>(
+            "logs",
+            "Read the log of something the calling agent owns: what an agent was told and said and did, and when a container was deployed, became active and stopped. `of` is required: `{\"type\": \"agent\", \"template\", \"index\"}`, an agent the calling agent made; `{\"type\": \"standalone_tool\", \"template\", \"index\"}`, a standalone tool it made; or `{\"type\": \"dependency_tool\", \"template\", \"owner\"}`, a dependency tool that an agent it made declares, `owner` being that agent and absent for one that agents share. \
+             The rest is the daemon's own `logs` request, member for member. `logs_index_from` and `logs_index_to` bound it by an item's `logs_index`, inclusive, and `created_from` and `created_to` by its time, as RFC 3339. `include` reads only items of the listed kinds, by their `type`, and `exclude` every kind but those listed; not both. `last` begins at the last that many items the filter lets through, and `count` is how many to answer at most. \
+             Answers `items`, oldest first, each as the daemon has it, with its `logs_index`, its `created` and its `type`. Nothing is cut here: `last` and `count` are what bound an answer. It does not watch: what is in the log now is answered. To follow a log, ask again with `logs_index_from` one past the last `logs_index` answered.",
+        ),
     ]
 }
 
@@ -319,6 +325,7 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObje
             "exec" => exec::exec(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             "api_request" => http::ask(state, &caller::agent(meta)?, http::Door::Api, parameters(arguments)?).await?,
             "frontend_request" => http::ask(state, &caller::agent(meta)?, http::Door::Frontend, parameters(arguments)?).await?,
+            "logs" => logs::logs(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             _ => return Err(format!("there is no tool named {name}")),
         })
     }

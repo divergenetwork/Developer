@@ -40,6 +40,7 @@ mod http;
 mod identity;
 mod images;
 mod instances;
+mod logs;
 mod made;
 mod mcp;
 mod merge;
