@@ -50,8 +50,7 @@ It does two things:
   `registry.diverge.network`, and names the GitHub repository whose
   workflow may publish to it, as an account the
   [identity tool](#the-identity-tool-it-asks) of its namespace keeps.
-  A sandbox publishes an image it built with that account's
-  credential, which it has from this tool.
+  An image is published by that workflow, and not from a sandbox.
 
 **Not yet:** the sandbox's image has not been released, and this tool
 names it by its digest. Until a release of this tool that does,
@@ -84,7 +83,7 @@ it.
 | `deploy_sandbox` | makes a sandbox, and attaches it to the agent that asks |
 | `list_sandboxes` | the sandboxes the calling agent deployed |
 | `delete_sandbox` | detaches one, and deletes it |
-| `list_registry_accounts` | the accounts the registry tools, and a sandbox's publish, may act as |
+| `list_registry_accounts` | the accounts the registry tools may act as |
 | `list_registry_repositories` | the repositories an account has at the registry |
 | `create_registry_repository` | makes a repository at the registry, in an account's namespace |
 | `set_registry_repository_visibility` | makes one private, or public |
@@ -185,8 +184,8 @@ An image is released into a **repository** at
 `registry.diverge.network`, in the **namespace** of the account that
 owns it, which is that account's username:
 `registry.diverge.network/<username>/<name>`. These tools are what a
-release needs before its first run. Publishing itself is the
-sandbox's, with `publish_image`, or a GitHub workflow's.
+release needs before its first run. Publishing itself is a GitHub
+workflow's.
 
 Each names the **account** it acts as: by its username, as `ronald`
 is, or as the identity tool's `list_accounts` names it,
@@ -201,8 +200,7 @@ namespace keeps, and no other.
 ], "more_before": false, "more_after": false }
 ```
 
-The accounts the tools here, and a sandbox's `publish_image`, may act
-as: the ones the identity tool of this tool's namespace keeps, asked
+The accounts the tools here may act as: the ones the identity tool of this tool's namespace keeps, asked
 of it at each call. Sorted by `account`, a page at a time: `count`, 50
 where absent, and `after` and `before`, each an `account`.
 
@@ -401,12 +399,10 @@ again to have it back.
 
 ## The API
 
-For a sandbox, which asks this tool and no other: what the identity
-tool keeps reaches a sandbox through here.
+For a sandbox, which asks this tool and no other.
 
 ```text
 GET /api/github-accounts
-GET /api/registry-credentials/{account}
 ```
 
 ### `GET /api/github-accounts`
@@ -427,25 +423,6 @@ GET /api/registry-credentials/{account}
 - **The public is never answered**, nor a request that names no
   caller: `403`. A failure to read the accounts is `502`. Each is
   `{"error":…}`.
-
-### `GET /api/registry-credentials/{account}`
-
-```json
-{ "account": "github.12345", "issuer": "github", "username": "ronald", "token": "gho_…", "expires": null }
-```
-
-The credential an image is published with as `account`, a username or
-`<issuer>.<id>`: what the [identity tool](#the-identity-tool-it-asks)
-of this tool's namespace answers for it, asked now.
-
-- **`token`** is presented to the registry with **`issuer`**.
-  `expires` is when it stops being good, in seconds since 1970, or
-  null.
-- **`username`** is the namespace the account owns at the registry, or
-  null where it has set none.
-- An account the identity tool does not keep is `404`; one signed out
-  at its issuer is `409`; an identity tool that cannot be asked is
-  `502`. The public, and a request that names no caller, are `403`.
 
 ## What it keeps
 

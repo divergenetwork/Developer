@@ -67,7 +67,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool::<registry::Accounts>(
             "list_registry_accounts",
-            "The accounts `create_registry_repository`, `add_registry_publisher` and a sandbox's `publish_image` may act as, as `accounts`, sorted by `account`: each with `account`, written `<issuer>.<id>`, which names it to those tools; `issuer` and `id`; `username`, the namespace it owns at registry.diverge.network, which names it too, or null where it has set none and so owns no namespace yet; and `added`. No token is ever answered. \
+            "The accounts `create_registry_repository` and `add_registry_publisher` may act as, as `accounts`, sorted by `account`: each with `account`, written `<issuer>.<id>`, which names it to those tools; `issuer` and `id`; `username`, the namespace it owns at registry.diverge.network, which names it too, or null where it has set none and so owns no namespace yet; and `added`. No token is ever answered. \
              They are the accounts the identity tool of this tool's namespace keeps, asked of it at each call: one is signed in there, and given its username there. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `account` answered. `before` asks for the page that ends just before one.",
         ),
         tool::<registry::Repositories>(

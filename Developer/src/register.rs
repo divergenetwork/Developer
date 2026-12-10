@@ -66,8 +66,8 @@ pub fn own() -> Result<(&'static str, u64), String> {
 ///
 /// **To use the API of the identity tool of its own namespace**, and
 /// no other tool's: that is where it has an account's credential at
-/// the registry from, for a repository, a publisher, and a sandbox
-/// that publishes. An identity tool of another namespace is another
+/// the registry from, for a repository and a publisher. An identity
+/// tool of another namespace is another
 /// tool, which this one neither asks for nor reaches.
 fn permissions(arguments: &Arguments) -> Vec<Grant> {
     let identity = dependency_tools::Key { template: identity::asks(&arguments.namespace).to_string(), owner: dependency_tools::Owner::Template };
