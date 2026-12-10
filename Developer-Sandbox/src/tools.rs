@@ -65,11 +65,12 @@ pub fn all() -> Vec<Tool> {
              A build that fails answers how it ended and the end of what it wrote. A build is never cut short for taking long. \
              To run the image in Diverge, hand `digest` to `push_image`.",
         ),
-        tool::<Nothing>(
+        tool::<images::List>(
             "list_images",
-            "The images in the sandbox, the newest first: each with its `digest`, which `push_image` takes, its `id`, and when it was made. \
+            "A page of the images in the sandbox, the newest first, as `images`: each with its `digest`, which `push_image` takes, its `id`, and when it was made. \
              One built here also has the `context` and the `containerfile` it was built from, and `built`, when. \
-             Any other was pulled by a build's `FROM`, and has its `names`. The layers a build keeps for its cache are not listed.",
+             Any other was pulled by a build's `FROM`, and has its `names`. The layers a build keeps for its cache are not listed. \
+             `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `id` answered. `before` asks for the page that ends just before an `id`.",
         ),
         tool::<providers::List>(
             "list_providers",
@@ -134,10 +135,7 @@ pub async fn call(name: &str, arguments: JsonObject) -> CallToolResult {
             "list_persisted_paths" => persist::list(parameters(arguments)?).await?,
             "delete_persisted_path" => persist::delete(parameters(arguments)?).await?,
             "build_image" => build::build(parameters(arguments)?).await?,
-            "list_images" => {
-                parameters::<Nothing>(arguments)?;
-                images::list().await?
-            }
+            "list_images" => images::list(parameters(arguments)?).await?,
             "list_providers" => providers::list(parameters(arguments)?).await?,
             "push_image" => push::push(parameters(arguments)?).await?,
             "publish_image" => publish::publish(parameters(arguments)?).await?,

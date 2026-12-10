@@ -358,15 +358,22 @@ again.
 
 ## What was built: `list_images`
 
-Every image in the sandbox, the newest first. It takes nothing.
+A page of the images in the sandbox, the newest first.
 
 ```json
 { "images": [
   { "digest": "sha256:9f2c…", "id": "5d1e…", "created": 1796240000,
     "context": "/work/my-tool", "containerfile": "/work/my-tool/Containerfile", "built": 1796240003 },
   { "digest": "sha256:28bd…", "id": "a606…", "created": 1790000000, "names": ["docker.io/library/alpine:latest"] }
-] }
+], "more_before": false, "more_after": false }
 ```
+
+- **`count`** is how many to answer at most, 50 where absent.
+- **`after`** is the `id` of an image: only those after it are
+  listed. `more_after` says there are more: ask again with `after`
+  the last `id` answered.
+- **`before`** is an `id` too. Alone, it asks for the page that ends
+  just before it.
 
 - **An image built here** has the `context` and the `containerfile`
   it was built from, and `built`, when the build ended.

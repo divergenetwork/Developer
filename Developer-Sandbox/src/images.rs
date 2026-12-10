@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
 
 use crate::buildah;
+use crate::page::{self, Asked};
 use crate::paths::RECORD;
 
 
@@ -142,17 +143,34 @@ pub async fn forget() {
     let _ = tokio::fs::remove_file(RECORD).await;
 }
 
+/// `list_images`' parameters.
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct List {
+    /// List only the images after this one, by its `id`. The last
+    /// `id` of one answer, to have the next page.
+    #[serde(default)]
+    pub after: Option<String>,
+    /// List only the images before this one, by its `id`. Alone, it
+    /// asks for the page that ends just before it.
+    #[serde(default)]
+    pub before: Option<String>,
+    /// How many to answer at most. Absent, 50.
+    #[serde(default)]
+    pub count: Option<u64>,
+}
+
 /// The list, of the images `stored` and the builds `remembered`, the
-/// newest first. The rules:
+/// newest first, and two made at one moment by `id`. The rules:
 ///
 /// 1. Every image in storage is listed, and no build whose image is
 ///    gone from it.
-/// 2. Each has its `digest`, which `push_image` takes; its `id`; and,
+/// 2. Each has its `digest`, which a push names it by; its `id`; and,
 ///    where `buildah` states them, `created` and `size`.
 /// 3. An image built here has `context`, `containerfile` and `built`.
 /// 4. Any other was pulled by a build's `FROM`, and has its `names`.
-fn listed(stored: Vec<Stored>, remembered: &[Built]) -> Value {
-    let mut images: Vec<(i64, Value)> = stored
+fn listed(stored: Vec<Stored>, remembered: &[Built]) -> Vec<Value> {
+    let mut images: Vec<(i64, String, Value)> = stored
         .into_iter()
         .map(|image| {
             let build = remembered.iter().find(|build| build.id == image.id);
@@ -178,17 +196,32 @@ fn listed(stored: Vec<Stored>, remembered: &[Built]) -> Value {
                     entry.insert("names".to_string(), json!(image.names));
                 }
             }
-            (when, Value::Object(entry))
+            (when, image.id, Value::Object(entry))
         })
         .collect();
-    images.sort_by_key(|(when, _)| std::cmp::Reverse(*when));
-    json!({ "images": images.into_iter().map(|(_, image)| image).collect::<Vec<_>>() })
+    images.sort_by(|one, other| other.0.cmp(&one.0).then_with(|| one.1.cmp(&other.1)));
+    images.into_iter().map(|(_, _, image)| image).collect()
 }
 
-/// `list_images`: the images in the sandbox.
-pub async fn list() -> Result<Value, String> {
+/// The page of `images` that is asked for, as `images`, with
+/// `more_before` and `more_after`. `after` and `before` are the `id`
+/// of an image in the list, with or without `sha256:`: one that names
+/// none is refused, since the list is not in the order of its ids and
+/// such a one stands nowhere in it.
+fn paged(images: Vec<Value>, parameters: &List) -> Result<Value, String> {
+    let asked = Asked { after: parameters.after.as_deref(), before: parameters.before.as_deref(), count: parameters.count };
+    let (page, more_before, more_after) = page::cut(images, asked, |sorted, cursor| {
+        let id = cursor.trim().trim_start_matches("sha256:");
+        let at = sorted.iter().position(|image| image["id"] == id).ok_or_else(|| format!("no image in the sandbox has the id {id}: `after` and `before` are the `id` of an image `list_images` listed"))?;
+        Ok((at, at + 1))
+    })?;
+    Ok(page::answered("images", page, more_before, more_after))
+}
+
+/// `list_images`: a page of the images in the sandbox.
+pub async fn list(parameters: List) -> Result<Value, String> {
     let stored = stored(false).await?;
-    Ok(listed(stored, &remembered(Path::new(RECORD)).await))
+    paged(listed(stored, &remembered(Path::new(RECORD)).await), &parameters)
 }
 
 #[cfg(test)]
@@ -219,13 +252,34 @@ mod tests {
             Built { id: "bb".to_string(), digest: "sha256:d2".to_string(), context: "/work/tool".to_string(), containerfile: "/work/tool/Containerfile".to_string(), built: 201 },
             Built { id: "gone".to_string(), digest: "sha256:d3".to_string(), context: "/work/old".to_string(), containerfile: "/work/old/Containerfile".to_string(), built: 50 },
         ];
+        let images = listed(stored, &remembered);
         assert_eq!(
-            listed(stored, &remembered),
-            json!({ "images": [
-                { "digest": "sha256:d2", "id": "bb", "created": 200, "size": "9 MB", "context": "/work/tool", "containerfile": "/work/tool/Containerfile", "built": 201 },
-                { "digest": "sha256:d1", "id": "aa", "created": 100, "names": ["alpine"] },
-            ] })
+            images,
+            vec![
+                json!({ "digest": "sha256:d2", "id": "bb", "created": 200, "size": "9 MB", "context": "/work/tool", "containerfile": "/work/tool/Containerfile", "built": 201 }),
+                json!({ "digest": "sha256:d1", "id": "aa", "created": 100, "names": ["alpine"] }),
+            ]
         );
+        // The whole list is one page of it.
+        let whole = paged(images.clone(), &List::default()).expect("a page");
+        assert_eq!((whole["images"].as_array().map(Vec::len), whole["more_before"].clone(), whole["more_after"].clone()), (Some(2), json!(false), json!(false)));
+        // One at a time: the newest, then what is after it, by its id, with or without `sha256:`.
+        let first = paged(images.clone(), &List { count: Some(1), ..List::default() }).expect("a page");
+        assert_eq!((first["images"][0]["id"].clone(), first["more_after"].clone()), (json!("bb"), json!(true)));
+        let next = paged(images.clone(), &List { after: Some("sha256:bb".to_string()), ..List::default() }).expect("a page");
+        assert_eq!((next["images"][0]["id"].clone(), next["more_before"].clone(), next["more_after"].clone()), (json!("aa"), json!(true), json!(false)));
+        let back = paged(images.clone(), &List { before: Some("aa".to_string()), ..List::default() }).expect("a page");
+        assert_eq!(back["images"][0]["id"], "bb");
+        // An id no image has stands nowhere in the list.
+        assert!(paged(images.clone(), &List { after: Some("cc".to_string()), ..List::default() }).is_err_and(|why| why.contains("no image in the sandbox has the id cc")));
+        assert!(paged(images, &List { count: Some(0), ..List::default() }).is_err());
+    }
+
+    #[test]
+    fn two_images_of_one_moment_are_in_one_order() {
+        let stored = |ids: [&str; 2]| ids.map(|id| Stored { id: id.to_string(), digest: None, names: Vec::new(), created: Some(7), size: None }).to_vec();
+        let ids = |images: Vec<Value>| images.iter().map(|image| image["id"].clone()).collect::<Vec<_>>();
+        assert_eq!(ids(listed(stored(["bb", "aa"]), &[])), ids(listed(stored(["aa", "bb"]), &[])));
     }
 
     #[tokio::test]
