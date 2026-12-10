@@ -84,6 +84,7 @@ it.
 | `list_sandboxes` | the sandboxes the calling agent deployed |
 | `delete_sandbox` | detaches one, and deletes it |
 | `list_providers` | the providers an image can be pushed to |
+| `push_image` | pushes an image to a provider, and keeps it as the calling agent's |
 | `list_images` | the images the calling agent owns, each checked against its provider |
 | `list_registry_accounts` | the accounts the registry tools may act as |
 | `list_registry_repositories` | the repositories an account has at the registry |
@@ -216,6 +217,53 @@ there are providers before the page and after it.
 - **`description`** and **`tags`** are there where the provider's
   record has them.
 - **`store_free_bytes`** is the room left in its Store.
+
+### `push_image`
+
+Puts an image into the daemon's Store on a provider, and keeps it as
+the calling agent's. An agent or a tool is then made from a template
+that names its digest, with no registry.
+
+```json
+{ "provider": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" },
+  "source": { "sandbox": "main", "digest": "sha256:9f2c…" } }
+```
+
+- **`provider`:** the provider it is pushed to, as `list_providers`
+  gives it. Required.
+- **`source`:** where it is pushed from. Required.
+
+**From a sandbox**, `{"sandbox": …, "digest": …}`: an image built in a
+sandbox the calling agent deployed, by the sandbox's name and the
+digest its `build_image` answered.
+
+- **This tool is only a relay.** A provider asks whoever pushes for
+  the image's manifest, the layers it lacks and a proof. The sandbox
+  writes the image out and answers each, and this tool passes the asks
+  on and the answers back. It keeps no byte of the image.
+- **Only what the provider lacks moves**, so a push after a small
+  change is small.
+- A layer passes through this tool a piece at a time, at the
+  provider's pace: never more than one piece of it is held here.
+
+It answers where the image is:
+
+```json
+{ "digest": "sha256:9f2c…", "provider": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" },
+  "platforms": ["linux/amd64"], "pushed": true, "bytes": 48211968 }
+```
+
+- **`digest`** is the digest the image is held under, which is the
+  one a template names. It is the one named unless writing the image
+  out changed its manifest.
+- **`pushed`** is false where the provider held it already and
+  nothing moved. `bytes` is there where something did.
+- **The image is the calling agent's on that provider from then**,
+  moved or not: `list_images` lists it.
+
+A push that fails says why: the provider keeps no Store or has no
+room, the daemon has no record of it, a layer did not arrive whole.
+Nothing is kept of a push that failed.
 
 ### `list_images`
 

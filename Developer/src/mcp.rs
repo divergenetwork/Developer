@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::page::{self, Asked};
 use crate::state::Shared;
-use crate::{NAME, caller, deploy, images, providers, register, registry, sign_in};
+use crate::{NAME, caller, deploy, images, providers, push, register, registry, sign_in};
 
 /// `list_github_accounts`' parameters.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -44,7 +44,7 @@ pub struct Remove {
 }
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 13] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "list_images", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account"];
+pub const NAMES: [&str; 14] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -72,6 +72,13 @@ pub fn all() -> Vec<Tool> {
              A provider a push would not work on is not listed: one the daemon is not connected to, one that is disabled, one that keeps no Store. \
              `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `provider` answered. \
              `before` asks for the page that ends just before a provider.",
+        ),
+        tool::<push::Push>(
+            "push_image",
+            "Push an image into the daemon's Store on a provider, where Diverge runs it from, and keep it as the calling agent's: an agent or a tool is then made from a template that names its digest, with no registry. `provider` is the provider's identity, as `list_providers` gives it. \
+             `source` is where the image is pushed from: `{\"sandbox\": <name>, \"digest\": <digest>}` is an image built in a sandbox the calling agent deployed, by the sandbox's name and the digest its `build_image` answered. The sandbox writes the image out, and this tool passes on what the provider asks for: only what the provider lacks moves, so a push after a small change is small. \
+             Answers `digest`, the digest the image is held under, which is the one a template names and may differ from the one named where writing the image out changed it; `provider`; `platforms`; `pushed`, false where the provider held it already; and `bytes`, where anything moved. \
+             The image is the calling agent's on that provider from then: `list_images` lists it.",
         ),
         tool::<images::List>(
             "list_images",
@@ -139,6 +146,7 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObje
             "list_sandboxes" => deploy::list(state, caller::agent(meta)?, parameters(arguments)?).await?,
             "delete_sandbox" => deploy::delete(state, caller::agent(meta)?, parameters(arguments)?).await?,
             "list_providers" => providers::list(state, parameters(arguments)?).await?,
+            "push_image" => push::push(state, caller::agent(meta)?, parameters(arguments)?).await?,
             "list_images" => images::list(state, caller::agent(meta)?, parameters(arguments)?).await?,
             "list_registry_accounts" => registry::accounts(state, parameters(arguments)?).await?,
             "list_registry_repositories" => registry::repositories(state, parameters(arguments)?).await?,

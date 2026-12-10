@@ -24,10 +24,6 @@
 //!    sender at its next send, which is how a layer nobody reads any
 //!    more stops being fetched.
 
-// Until the relay that carries a layer through it is here, it has no
-// caller.
-#![allow(dead_code)]
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bytes::{Bytes, BytesMut};

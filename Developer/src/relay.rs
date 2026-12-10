@@ -27,9 +27,6 @@
 //! 5. **What the sandbox does not hold is answered as not held**, and
 //!    is no failure: a provider may ask for what an image has not.
 
-// Until `push_image` is here, nothing pushes through it.
-#![allow(dead_code)]
-
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
