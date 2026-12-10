@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::page::{self, Asked};
 use crate::state::Shared;
-use crate::{NAME, caller, deploy, images, providers, push, register, registry, sign_in};
+use crate::{NAME, caller, delete, deploy, images, providers, push, register, registry, sign_in};
 
 /// `list_github_accounts`' parameters.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -44,7 +44,7 @@ pub struct Remove {
 }
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 14] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account"];
+pub const NAMES: [&str; 15] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -89,6 +89,14 @@ pub fn all() -> Vec<Tool> {
              `settling` for one pushed a moment ago that its provider does not list yet; and `inaccessible`, with `why`, for one whose provider cannot be asked now, because it is down, disabled or gone from the daemon. An inaccessible image is still the agent's, and is listed with what was last known of it. \
              One that is gone from a provider that is there to be asked is the agent's no longer: it is forgotten then, and not listed. \
              `provider` and `digest` list only the images on that provider, or of that digest. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `seq` answered. `before` asks for the page that ends just before a `seq`.",
+        ),
+        tool::<delete::Delete>(
+            "delete_image",
+            "Delete an image the calling agent owns from a provider: `provider` and `digest`, as `list_images` gives them. An agent deletes only its own. \
+             A provider's Store is one for every agent, so the image leaves the provider only where the calling agent is its last owner and this tool brought it there: `removed_from_provider` says whether it did. Where other agents own it there too, or it was on the provider before this tool pushed it, it stays there and only the calling agent's ownership ends: `left_because` says which. \
+             A provider that says a container is running from the image, or that cannot be asked now, is this tool's error: nothing is deleted, and the image is still the agent's. A template that names the image does not keep it: one that runs nothing is not in use. \
+             `platforms` drops only those platforms from the image, as `linux/arm64`, in place: it keeps its digest and holds fewer platforms. That is done only where the whole image could be removed from the provider, and answers `dropped` and the `platforms` left. Every platform it holds, named, is the whole image. \
+             It cannot be undone: the image is pushed again to have it back. Answers `deleted`, true where the image is the agent's no longer.",
         ),
         tool::<registry::Accounts>(
             "list_registry_accounts",
@@ -149,6 +157,7 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObje
             "list_providers" => providers::list(state, parameters(arguments)?).await?,
             "push_image" => push::push(state, caller::agent(meta)?, parameters(arguments)?).await?,
             "list_images" => images::list(state, caller::agent(meta)?, parameters(arguments)?).await?,
+            "delete_image" => delete::delete(state, caller::agent(meta)?, parameters(arguments)?).await?,
             "list_registry_accounts" => registry::accounts(state, parameters(arguments)?).await?,
             "list_registry_repositories" => registry::repositories(state, parameters(arguments)?).await?,
             "create_registry_repository" => registry::create_registry_repository(state, parameters(arguments)?).await?,

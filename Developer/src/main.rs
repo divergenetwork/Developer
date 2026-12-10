@@ -31,6 +31,7 @@ mod api;
 mod arguments;
 mod caller;
 mod daemon;
+mod delete;
 mod deploy;
 mod github;
 mod identity;

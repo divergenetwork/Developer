@@ -86,6 +86,7 @@ it.
 | `list_providers` | the providers an image can be pushed to |
 | `push_image` | pushes an image to a provider, and keeps it as the calling agent's |
 | `list_images` | the images the calling agent owns, each checked against its provider |
+| `delete_image` | deletes an image the calling agent owns, or drops platforms from it |
 | `list_registry_accounts` | the accounts the registry tools may act as |
 | `list_registry_repositories` | the repositories an account has at the registry |
 | `create_registry_repository` | makes a repository at the registry, in an account's namespace |
@@ -308,6 +309,48 @@ says what was found:
 
 An image that is **gone** from a provider that is there to be asked is
 the agent's no longer: it is forgotten then, and is not listed.
+
+### `delete_image`
+
+Deletes an image the calling agent owns from a provider.
+
+```json
+{ "provider": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" }, "digest": "sha256:9f2c…" }
+```
+
+A provider's Store is one for every agent, so ending an agent's
+ownership is not always removing the image from the provider:
+
+| the image | what happens |
+|---|---|
+| other agents own it on that provider too | Only the calling agent's ownership ends. The image stays there, for them. |
+| the calling agent is its last owner, and this tool brought it there | It is deleted from the provider, and the ownership ends. |
+| the calling agent is its last owner, and it was there before this tool pushed it | Only the ownership ends. This tool removes from a provider only what it brought there. |
+
+It answers `deleted`, true, and `removed_from_provider`; where the
+image was left, `left_because` says which of the two it was.
+
+- **A provider that says a container is running from the image, or
+  that cannot be asked now, is this tool's error.** Nothing is
+  deleted, and the image is still the agent's.
+- **A template does not keep an image.** One that names the digest
+  and runs nothing is not in use: it finds the image elsewhere at its
+  next run, or fails then.
+- It cannot be undone: the image is pushed again to have it back.
+
+**`platforms`** drops only those platforms, in place:
+
+```json
+{ "provider": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" },
+  "digest": "sha256:9f2c…", "platforms": ["linux/arm64"] }
+```
+
+- The image keeps its digest, and holds fewer platforms. It answers
+  `dropped`, and the `platforms` left.
+- It is done only where the whole image could be removed from the
+  provider: where other agents own it, or it was there before, it is
+  this tool's error and nothing is done.
+- Every platform it holds, named, is the whole image.
 
 ## The registry
 
