@@ -680,9 +680,8 @@ one, runs what it is testing, and reads what that cost.
 
 - **A tracker is of one thing the calling agent owns**, named by `of`,
   and is the agent's that started it.
-- **It runs for `duration_seconds`**, at most 3600, and asks every
-  `interval_seconds`, from 1 to 60, 5 where absent. Its agent stops it
-  sooner.
+- **It runs for `duration_seconds`**, at most 3600, and asks every 5
+  seconds, and no other interval. Its agent stops it sooner.
 - **One thing has one running tracker of an agent's.** Starting
   another stops the first. An agent has at most 16 running at once.
 - **Asking is no use of the container.** It starts nothing, and keeps

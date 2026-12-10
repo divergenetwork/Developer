@@ -15,8 +15,8 @@
 //!    that started it, and no other agent reads it or stops it.
 //! 2. **It runs for the time it was started with**, at most
 //!    [`LONGEST`] seconds, and is stopped sooner by its agent. Every
-//!    `interval_seconds`, from 1 to [`SLOWEST`], it asks the daemon
-//!    for the memory and for the disk, and keeps one sample of both.
+//!    [`EVERY`] seconds, and no other interval, it asks the daemon for
+//!    the memory and for the disk, and keeps one sample of both.
 //! 3. **One thing has one running tracker of an agent's.** Starting
 //!    another stops the first. An agent has at most [`RUNNING`]
 //!    running at once.
@@ -61,11 +61,8 @@ use crate::{dependencies, image, register, templates};
 /// How long a tracker runs at most, in seconds: rule 2.
 pub const LONGEST: u64 = 3600;
 
-/// How often a tracker asks, in seconds, where it is told no other.
+/// How often a tracker asks, in seconds: rule 2.
 pub const EVERY: u64 = 5;
-
-/// The longest a tracker waits between two askings, in seconds.
-pub const SLOWEST: u64 = 60;
 
 /// How many trackers of one agent's run at once at most: rule 3.
 pub const RUNNING: i64 = 16;
@@ -92,11 +89,11 @@ macro_rules! written {
 }
 
 /// The trackers: rules 1 to 3 and 7. `developer` is the Developer tool
-/// that asks for it; `every` the seconds between two askings; and
-/// `because` why it ended, where it did not run its time out.
+/// that asks for it, and `because` why it ended, where it did not run
+/// its time out.
 pub const TRACKERS: &str = concat!(
     "create table if not exists usage_trackers (id bigint generated always as identity primary key, namespace text not null, agent_template text not null, agent_index bigint not null, developer text not null, ",
-    "kind text not null, template text not null, index bigint, owner_template text, owner_index bigint, every bigint not null, started double precision not null default ",
+    "kind text not null, template text not null, index bigint, owner_template text, owner_index bigint, started double precision not null default ",
     now!(),
     ", ends double precision not null, stopped double precision, because text, memory_allotted bigint, disk_allotted bigint, memory_unsupported boolean not null default false, disk_unsupported boolean not null default false)"
 );
@@ -123,9 +120,6 @@ pub struct Start {
     pub of: Target,
     /// How long it runs, in seconds: 1 to 3600.
     pub duration_seconds: u64,
-    /// How often it asks, in seconds: 1 to 60. Absent, 5.
-    #[serde(default)]
-    pub interval_seconds: Option<u64>,
 }
 
 /// The parameters of a tool that names one tracker.
@@ -205,9 +199,9 @@ fn of(row: &PgRow) -> Result<Reached, String> {
 }
 
 /// Begin a tracker of `reached` for `whose`, asked for by the tool
-/// `developer`, every `every` seconds for `seconds`: rules 2, 3 and 9.
+/// `developer`, for `seconds`: rules 2, 3 and 9.
 /// Its number, and the number of the one it stopped, if any.
-pub async fn begin(pool: &PgPool, whose: Whose<'_>, developer: &str, reached: &Reached, every: u64, seconds: u64, allotted: (Option<u64>, Option<u64>)) -> Result<(i64, Option<i64>), String> {
+pub async fn begin(pool: &PgPool, whose: Whose<'_>, developer: &str, reached: &Reached, seconds: u64, allotted: (Option<u64>, Option<u64>)) -> Result<(i64, Option<i64>), String> {
     let (kind, template, index, owner_template, owner_index) = kept(reached);
     let mut transaction = pool.begin().await.map_err(failed)?;
     // What is decided of an agent's trackers is decided one at a time.
@@ -244,9 +238,9 @@ pub async fn begin(pool: &PgPool, whose: Whose<'_>, developer: &str, reached: &R
         return Err(format!("this agent has {RUNNING} trackers running, which is as many as run at once: stop one with `stop_usage_tracker`, or wait for one to end"));
     }
     let id: i64 = sqlx::query(concat!(
-        "insert into usage_trackers (namespace, agent_template, agent_index, developer, kind, template, index, owner_template, owner_index, every, ends, memory_allotted, disk_allotted) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, ",
+        "insert into usage_trackers (namespace, agent_template, agent_index, developer, kind, template, index, owner_template, owner_index, ends, memory_allotted, disk_allotted) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, ",
         now!(),
-        " + $11, $12, $13) returning id"
+        " + $10, $11, $12) returning id"
     ))
     .bind(whose.namespace)
     .bind(&whose.owner.template)
@@ -257,7 +251,6 @@ pub async fn begin(pool: &PgPool, whose: Whose<'_>, developer: &str, reached: &R
     .bind(index)
     .bind(owner_template)
     .bind(owner_index)
-    .bind(signed(every))
     .bind(seconds as f64)
     .bind(allotted.0.map(signed))
     .bind(allotted.1.map(signed))
@@ -341,15 +334,15 @@ pub async fn stop(pool: &PgPool, whose: Whose<'_>, id: i64) -> Result<bool, Stri
 }
 
 /// The trackers that the tool `developer` asks for and that are still
-/// running: rule 7. Each with what it is of, and how often it asks.
-pub async fn resumable(pool: &PgPool, namespace: &str, developer: &str) -> Result<Vec<(i64, Reached, u64)>, String> {
-    let rows = sqlx::query(concat!("select id, kind, template, index, owner_template, owner_index, every from usage_trackers where namespace = $1 and developer = $2 and stopped is null and ends > ", now!(), " order by id"))
+/// running: rule 7. Each with what it is of.
+pub async fn resumable(pool: &PgPool, namespace: &str, developer: &str) -> Result<Vec<(i64, Reached)>, String> {
+    let rows = sqlx::query(concat!("select id, kind, template, index, owner_template, owner_index from usage_trackers where namespace = $1 and developer = $2 and stopped is null and ends > ", now!(), " order by id"))
         .bind(namespace)
         .bind(developer)
         .fetch_all(pool)
         .await
         .map_err(failed)?;
-    rows.iter().map(|row| Ok((row.try_get("id").map_err(failed)?, of(row)?, u64::try_from(row.try_get::<i64, _>("every").map_err(failed)?).unwrap_or(EVERY).max(1)))).collect()
+    rows.iter().map(|row| Ok((row.try_get("id").map_err(failed)?, of(row)?))).collect()
 }
 
 /// The statistics of one count, `memory` or `disk`, over a tracker's
@@ -370,7 +363,7 @@ macro_rules! statistics {
 macro_rules! select {
     () => {
         concat!(
-            "select t.id, t.kind, t.template, t.index, t.owner_template, t.owner_index, t.every, to_char(to_timestamp(t.started", written!(), " as started, to_char(to_timestamp(t.ends", written!(), " as ends, ",
+            "select t.id, t.kind, t.template, t.index, t.owner_template, t.owner_index, to_char(to_timestamp(t.started", written!(), " as started, to_char(to_timestamp(t.ends", written!(), " as ends, ",
             "to_char(to_timestamp(t.stopped", written!(), " as stopped, t.because, t.memory_allotted, t.disk_allotted, t.memory_unsupported, t.disk_unsupported, (t.stopped is null and t.ends > ", now!(), ") as running, s.* ",
             "from usage_trackers t left join lateral (select count(*) as polls, count(*) filter (where not deployed) as undeployed, ", statistics!("memory"), ", ", statistics!("disk"), " from usage_samples where tracker = t.id) s on true ",
             "where t.namespace = $1 and t.agent_template = $2 and t.agent_index = $3"
@@ -466,7 +459,7 @@ fn stated(row: &PgRow, statistics: bool) -> Result<Value, String> {
         stated.insert("ended".to_string(), json!(stopped.unwrap_or(ends)));
         stated.insert("ended_because".to_string(), json!(ended(because.as_deref())));
     }
-    stated.insert("interval_seconds".to_string(), json!(row.try_get::<i64, _>("every").map_err(failed)?));
+    stated.insert("interval_seconds".to_string(), json!(EVERY));
     stated.insert("polls".to_string(), json!(row.try_get::<i64, _>("polls").map_err(failed)?));
     stated.insert("not_deployed_polls".to_string(), json!(row.try_get::<i64, _>("undeployed").map_err(failed)?));
     if statistics {
@@ -600,7 +593,7 @@ async fn poll(state: &Shared, reached: &Reached) -> (Read, Read) {
 
 /// The task of one tracker: rules 2 and 4 to 8. It ends when the
 /// tracker does.
-async fn run(state: Shared, id: i64, reached: Reached, every: u64) {
+async fn run(state: Shared, id: i64, reached: Reached) {
     use daemon::standalone_tools::list::client::execute::execute;
     // Rule 8. Where the list cannot be opened, the tracker runs for as
     // long as something else keeps this tool's container up.
@@ -611,7 +604,7 @@ async fn run(state: Shared, id: i64, reached: Reached, every: u64) {
         }
         Err(_) => None,
     };
-    let mut ticks = tokio::time::interval(Duration::from_secs(every.max(1)));
+    let mut ticks = tokio::time::interval(Duration::from_secs(EVERY));
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let (mut memory_uncounted, mut disk_uncounted) = (false, false);
     loop {
@@ -661,8 +654,8 @@ pub fn resume(state: &Shared) {
     tokio::spawn(async move {
         let (Ok(namespace), Ok(developer)) = (register::namespace(), register::this_tool()) else { return };
         let Ok(pool) = state.store.pool(&state.client).await else { return };
-        for (id, reached, every) in resumable(pool, namespace, &developer).await.unwrap_or_default() {
-            tokio::spawn(run(state.clone(), id, reached, every));
+        for (id, reached) in resumable(pool, namespace, &developer).await.unwrap_or_default() {
+            tokio::spawn(run(state.clone(), id, reached));
         }
     });
 }
@@ -683,33 +676,25 @@ async fn allotted(state: &Shared, reached: &Reached) -> (Option<u64>, Option<u64
     (document["memory"].as_u64().map(|own| own.saturating_add(extra_memory)), document["disk"].as_u64().map(|own| own.saturating_add(extra_disk)))
 }
 
-/// What is wrong with how long and how often a tracker is to ask, if
-/// anything: rule 2. How often it asks, where nothing is.
-fn paced(parameters: &Start) -> Result<u64, String> {
-    if !(1..=LONGEST).contains(&parameters.duration_seconds) {
-        return Err(format!("`duration_seconds` is how long the tracker runs, from 1 to {LONGEST}, and {} is not", parameters.duration_seconds));
-    }
-    let every = parameters.interval_seconds.unwrap_or(EVERY.min(parameters.duration_seconds));
-    if !(1..=SLOWEST).contains(&every) {
-        return Err(format!("`interval_seconds` is how often the tracker asks, from 1 to {SLOWEST}, and {every} is not"));
-    }
-    if every > parameters.duration_seconds {
-        return Err(format!("a tracker that asks every {every} seconds asks nothing in {}: `interval_seconds` is at most `duration_seconds`", parameters.duration_seconds));
-    }
-    Ok(every)
+/// What is wrong with how long a tracker is to run, if anything:
+/// rule 2.
+fn refused(parameters: &Start) -> Option<String> {
+    (!(1..=LONGEST).contains(&parameters.duration_seconds)).then(|| format!("`duration_seconds` is how long the tracker runs, from 1 to {LONGEST}, and {} is not", parameters.duration_seconds))
 }
 
 /// `start_usage_tracker`: rules 1 to 3. The answer is the tracker, by
 /// its number, `tracker`, and `replaced`, the one it stopped, if any.
 pub async fn start(state: &Shared, owner: &Owner, parameters: Start) -> Result<Value, String> {
-    let every = paced(&parameters)?;
+    if let Some(why) = refused(&parameters) {
+        return Err(why);
+    }
     // Rule 1.
     let reached = target::reach(state, owner, &parameters.of).await?;
     let allotted = allotted(state, &reached).await;
     let whose = Whose { namespace: register::namespace()?, owner };
     let pool = state.store.pool(&state.client).await?;
-    let (id, replaced) = begin(pool, whose, &register::this_tool()?, &reached, every, parameters.duration_seconds, allotted).await?;
-    tokio::spawn(run(state.clone(), id, reached, every));
+    let (id, replaced) = begin(pool, whose, &register::this_tool()?, &reached, parameters.duration_seconds, allotted).await?;
+    tokio::spawn(run(state.clone(), id, reached));
     let mut answer = tracker(pool, whose, id).await?.ok_or("the tracker was started, and is gone")?;
     if let Some(replaced) = replaced {
         answer["replaced"] = json!(replaced);
@@ -780,16 +765,17 @@ mod tests {
     }
 
     #[test]
-    fn a_tracker_runs_for_an_hour_at_most_and_asks_once_a_minute_at_least() {
+    fn a_tracker_runs_for_an_hour_at_most_and_asks_every_five_seconds() {
         let of = json!({ "type": "agent", "template": "ab", "index": 0 });
-        assert_eq!(paced(&asked(json!({ "of": of, "duration_seconds": 600 }))), Ok(EVERY));
-        assert_eq!(paced(&asked(json!({ "of": of, "duration_seconds": 3600, "interval_seconds": 60 }))), Ok(60));
-        assert_eq!(paced(&asked(json!({ "of": of, "duration_seconds": 1, "interval_seconds": 1 }))), Ok(1));
-        // One shorter than the usual interval asks as often as it lasts.
-        assert_eq!(paced(&asked(json!({ "of": of, "duration_seconds": 3 }))), Ok(3));
-        for wrong in [json!({ "of": of, "duration_seconds": 0 }), json!({ "of": of, "duration_seconds": 3601 }), json!({ "of": of, "duration_seconds": 60, "interval_seconds": 0 }), json!({ "of": of, "duration_seconds": 600, "interval_seconds": 61 }), json!({ "of": of, "duration_seconds": 10, "interval_seconds": 30 })] {
-            assert!(paced(&asked(wrong.clone())).is_err(), "{wrong}");
+        assert_eq!(EVERY, 5);
+        for right in [1, 600, 3600] {
+            assert_eq!(refused(&asked(json!({ "of": of, "duration_seconds": right }))), None);
         }
+        for wrong in [0, 3601] {
+            assert!(refused(&asked(json!({ "of": of, "duration_seconds": wrong }))).is_some(), "{wrong}");
+        }
+        // How often it asks is not the caller's to say.
+        assert!(serde_json::from_value::<Start>(json!({ "of": of, "duration_seconds": 60, "interval_seconds": 1 })).is_err());
         // What is tracked and for how long are required, and a member there is none of is refused.
         assert!(serde_json::from_value::<Start>(json!({ "of": of })).is_err());
         assert!(serde_json::from_value::<Start>(json!({ "duration_seconds": 60 })).is_err());
@@ -859,7 +845,7 @@ mod tests {
             let shared = Reached::Dependency { template: "d".repeat(64), owner: None };
 
             // A tracker begins running, with nothing kept yet.
-            let (first, replaced) = begin(&pool, mine, "dev/1", &agent, 5, 600, (Some(1600), None)).await.expect("begun");
+            let (first, replaced) = begin(&pool, mine, "dev/1", &agent, 600, (Some(1600), None)).await.expect("begun");
             assert_eq!(replaced, None);
             let read = tracker(&pool, mine, first).await.expect("read").expect("a tracker");
             assert_eq!((read["state"].clone(), read["polls"].clone(), read["interval_seconds"].clone(), read["memory"].clone()), (json!("running"), json!(0), json!(5), json!({ "samples": 0, "allotted": 1600 })));
@@ -898,25 +884,25 @@ mod tests {
             assert_eq!(tracker(&pool, mine, first).await.expect("read").expect("a tracker")["disk"]["samples"], json!(3));
 
             // Another of the same thing stops the first, which keeps nothing more.
-            let (second, replaced) = begin(&pool, mine, "dev/1", &agent, 1, 60, (None, None)).await.expect("begun");
+            let (second, replaced) = begin(&pool, mine, "dev/1", &agent, 60, (None, None)).await.expect("begun");
             assert_eq!(replaced, Some(first));
             assert_eq!(keep(&pool, first, Sample { deployed: true, memory: Some(1), disk: Some(1) }).await, Ok(false));
             let ended = tracker(&pool, mine, first).await.expect("read").expect("a tracker");
             assert_eq!((ended["state"].clone(), ended["polls"].clone()), (json!("ended"), json!(5)));
             assert!(ended["ended_because"].as_str().is_some_and(|why| why.contains("newer")) && ended.get("ends").is_none());
             // Another agent's tracker of the same thing stops nobody's.
-            let (third, replaced) = begin(&pool, theirs, "dev/2", &agent, 5, 60, (None, None)).await.expect("begun");
+            let (third, replaced) = begin(&pool, theirs, "dev/2", &agent, 60, (None, None)).await.expect("begun");
             assert_eq!(replaced, None);
             // A dependency tool of an agent and the shared one of the same template are two things.
-            let (fourth, _) = begin(&pool, mine, "dev/1", &own, 5, 60, (None, None)).await.expect("begun");
-            let (fifth, replaced) = begin(&pool, mine, "dev/1", &shared, 5, 60, (None, None)).await.expect("begun");
+            let (fourth, _) = begin(&pool, mine, "dev/1", &own, 60, (None, None)).await.expect("begun");
+            let (fifth, replaced) = begin(&pool, mine, "dev/1", &shared, 60, (None, None)).await.expect("begun");
             assert_eq!(replaced, None);
             assert_eq!((tracker(&pool, mine, fourth).await.expect("read").expect("a tracker")["of"].clone(), tracker(&pool, mine, fifth).await.expect("read").expect("a tracker")["of"].clone()), (own.named(), shared.named()));
 
             // What a tool goes on with when it starts: its own that still run.
-            let mine_running: Vec<i64> = resumable(&pool, "team", "dev/1").await.expect("resumable").into_iter().map(|(id, _, _)| id).collect();
+            let mine_running: Vec<i64> = resumable(&pool, "team", "dev/1").await.expect("resumable").into_iter().map(|(id, _)| id).collect();
             assert_eq!(mine_running, vec![second, fourth, fifth]);
-            assert_eq!(resumable(&pool, "team", "dev/2").await.expect("resumable"), vec![(third, agent.clone(), 5)]);
+            assert_eq!(resumable(&pool, "team", "dev/2").await.expect("resumable"), vec![(third, agent.clone())]);
 
             // Stopped, it says so, and is stopped once.
             assert_eq!((stop(&pool, mine, second).await, stop(&pool, mine, second).await), (Ok(true), Ok(false)));
@@ -938,15 +924,15 @@ mod tests {
             // No more run at once than may.
             for index in 0..RUNNING {
                 let thing = Reached::Tool { template: "x".repeat(64), index: index as u64 };
-                begin(&pool, mine, "dev/1", &thing, 5, 60, (None, None)).await.expect("begun");
+                begin(&pool, mine, "dev/1", &thing, 60, (None, None)).await.expect("begun");
             }
-            let over = begin(&pool, mine, "dev/1", &Reached::Tool { template: "y".repeat(64), index: 0 }, 5, 60, (None, None)).await;
+            let over = begin(&pool, mine, "dev/1", &Reached::Tool { template: "y".repeat(64), index: 0 }, 60, (None, None)).await;
             assert!(over.is_err_and(|why| why.contains("running")));
             // The older ended ones are forgotten, with their samples, past what is kept.
             sqlx::query("update usage_trackers set stopped = started where agent_index = 0").execute(&pool).await.expect("ended");
             for index in 0..KEPT {
                 let thing = Reached::Tool { template: "z".repeat(64), index: index as u64 };
-                let (id, _) = begin(&pool, mine, "dev/1", &thing, 5, 60, (None, None)).await.expect("begun");
+                let (id, _) = begin(&pool, mine, "dev/1", &thing, 60, (None, None)).await.expect("begun");
                 stop(&pool, mine, id).await.expect("stopped");
             }
             assert_eq!(tracker(&pool, mine, first).await, Ok(None));

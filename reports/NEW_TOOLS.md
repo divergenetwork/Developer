@@ -162,9 +162,9 @@ What the building settled, beyond the decisions above. The tool's own document,
 
 - Five more tools: `start_usage_tracker`, `stop_usage_tracker`, `get_usage_tracker`,
   `list_usage_trackers` and `list_usage_samples`. Developer has 57.
-- A tracker asks the daemon for the memory and the disk of one thing the caller owns, every
-  `interval_seconds`, 1 to 60 and 5 where absent, for `duration_seconds`, at most 3600. Each
-  answer is kept as a sample in the database.
+- A tracker asks the daemon for the memory and the disk of one thing the caller owns, every 5
+  seconds and no other interval, for `duration_seconds`, at most 3600. Each answer is kept as a
+  sample in the database.
 - The statistics, of each count: samples, min, max and when, mean, p50, p95, first and last,
   what the thing was allotted, and the peak as a part of that.
 - One thing has one running tracker of an agent's; an agent has at most 16 running, and keeps
