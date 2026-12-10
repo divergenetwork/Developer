@@ -36,6 +36,7 @@ mod deploy;
 mod github;
 mod identity;
 mod images;
+mod made;
 mod mcp;
 mod merge;
 mod owned;
