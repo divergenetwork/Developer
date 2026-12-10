@@ -15,10 +15,10 @@
 //!    asked of only after "not found", and is there to be asked where
 //!    the daemon has a record of it, that record is enabled, the daemon
 //!    holds a connection to it, and it keeps a Store.
-//! 4. **But not in an image's first [`SETTLING`] seconds.** The
+//! 4. **But not in an image's first [`PENDING`] seconds.** The
 //!    daemon's copy of a Store follows a push by a moment, and an
 //!    image just pushed can be "not found" in that moment. Such a one
-//!    is settling, and is kept.
+//!    is pending, and is kept.
 //! 5. **Anything else is an image that cannot be asked of now**: the
 //!    daemon has no record of the provider, the provider is disabled,
 //!    or not connected, or keeps no Store, or the daemon did not
@@ -45,8 +45,8 @@ use crate::state::Shared;
 use crate::store::failed;
 
 /// How long after its push an image that is not found is taken to be
-/// settling, in seconds: rule 4.
-pub const SETTLING: i64 = 60;
+/// pending, in seconds: rule 4.
+pub const PENDING: i64 = 60;
 
 /// How many images are asked of at once.
 const AT_ONCE: usize = 8;
@@ -89,7 +89,7 @@ pub enum Verdict {
     /// Rule 2.
     Live(Facts),
     /// Rule 4.
-    Settling,
+    Pending,
     /// Rule 5, with why.
     Inaccessible(String),
     /// Rule 3.
@@ -104,7 +104,7 @@ pub fn decide(seen: &Seen, provider: Option<&Standing>, age: i64) -> Verdict {
     match (seen, provider) {
         (Seen::Found(facts), _) => Verdict::Live(facts.clone()),
         (Seen::Unreachable(why), _) => Verdict::Inaccessible(why.clone()),
-        (Seen::NotFound, Some(Standing::Up)) if age < SETTLING => Verdict::Settling,
+        (Seen::NotFound, Some(Standing::Up)) if age < PENDING => Verdict::Pending,
         (Seen::NotFound, Some(Standing::Up)) => Verdict::Gone,
         (Seen::NotFound, Some(Standing::Down(why))) => Verdict::Inaccessible(why.clone()),
         (Seen::NotFound, None) => Verdict::Inaccessible("the daemon did not say whether the provider is there to be asked".to_string()),
@@ -182,7 +182,7 @@ async fn check(state: &Shared, providers: &Asked, image: &Owned) -> Verdict {
 async fn forget(state: &Shared, image: &Owned) -> Result<(), String> {
     let mut transaction = state.store.pool(&state.client).await?.begin().await.map_err(failed)?;
     owned::lock(&mut transaction, &image.provider, &image.digest).await?;
-    if owned::forget_settled(&mut transaction, image.seq, SETTLING).await? {
+    if owned::forget_listed(&mut transaction, image.seq, PENDING).await? {
         owned::unbring(&mut transaction, &image.provider, &image.digest).await?;
     }
     transaction.commit().await.map_err(failed)
@@ -236,22 +236,22 @@ mod tests {
         for provider in [None, Some(&Standing::Up), Some(&down)] {
             assert_eq!(decide(&Seen::Found(facts.clone()), provider, 0), Verdict::Live(facts.clone()));
         }
-        // Not found, of a provider that is there to be asked: gone, once it has settled, and not before.
-        assert_eq!(decide(&Seen::NotFound, Some(&Standing::Up), SETTLING), Verdict::Gone);
-        assert_eq!(decide(&Seen::NotFound, Some(&Standing::Up), SETTLING * 100), Verdict::Gone);
-        assert_eq!(decide(&Seen::NotFound, Some(&Standing::Up), SETTLING - 1), Verdict::Settling);
-        assert_eq!(decide(&Seen::NotFound, Some(&Standing::Up), 0), Verdict::Settling);
+        // Not found, of a provider that is there to be asked: gone, once it is pending no longer, and not before.
+        assert_eq!(decide(&Seen::NotFound, Some(&Standing::Up), PENDING), Verdict::Gone);
+        assert_eq!(decide(&Seen::NotFound, Some(&Standing::Up), PENDING * 100), Verdict::Gone);
+        assert_eq!(decide(&Seen::NotFound, Some(&Standing::Up), PENDING - 1), Verdict::Pending);
+        assert_eq!(decide(&Seen::NotFound, Some(&Standing::Up), 0), Verdict::Pending);
         // Not found, of a provider that is not: kept, however old, with why.
-        assert_eq!(decide(&Seen::NotFound, Some(&down), SETTLING * 100), Verdict::Inaccessible("the provider is disabled".to_string()));
+        assert_eq!(decide(&Seen::NotFound, Some(&down), PENDING * 100), Verdict::Inaccessible("the provider is disabled".to_string()));
         // Not found, and the provider could not be asked of: kept.
-        assert!(matches!(decide(&Seen::NotFound, None, SETTLING * 100), Verdict::Inaccessible(_)));
+        assert!(matches!(decide(&Seen::NotFound, None, PENDING * 100), Verdict::Inaccessible(_)));
         // The daemon could not say: kept, with what it said, whatever the provider is.
         for provider in [None, Some(&Standing::Up), Some(&down)] {
-            assert_eq!(decide(&Seen::Unreachable("no answer".to_string()), provider, SETTLING * 100), Verdict::Inaccessible("no answer".to_string()));
+            assert_eq!(decide(&Seen::Unreachable("no answer".to_string()), provider, PENDING * 100), Verdict::Inaccessible("no answer".to_string()));
         }
         // Gone is rule 3's alone: no other answer deletes.
         let every = [Seen::Found(facts), Seen::NotFound, Seen::Unreachable("x".to_string())];
-        let gone = every.iter().flat_map(|seen| [None, Some(&Standing::Up), Some(&down)].map(|provider| (seen, provider))).filter(|(seen, provider)| decide(seen, *provider, SETTLING) == Verdict::Gone).count();
+        let gone = every.iter().flat_map(|seen| [None, Some(&Standing::Up), Some(&down)].map(|provider| (seen, provider))).filter(|(seen, provider)| decide(seen, *provider, PENDING) == Verdict::Gone).count();
         assert_eq!(gone, 1);
     }
 }

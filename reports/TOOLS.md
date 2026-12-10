@@ -87,7 +87,7 @@ image on a provider where it pushed it there through Developer.**
 |---|---|
 | `list_providers` | The providers an image can be pushed to, each as the `issuer` and `subject` that `push_image` takes. |
 | `push_image` | Pushes an image to a provider and keeps it as the calling agent's. Its `source` is a sandbox the agent deployed, by name and the digest a build answered, or another provider where the agent owns the image. It answers the digest the image is held under: that one, and not `build_image`'s, is what is deployed and what is pinned in another image's source. |
-| `list_images` | The calling agent's images, each asked of its provider as it is listed: accessible, settling, or inaccessible with why. One that is gone is forgotten then. |
+| `list_images` | The calling agent's images, each asked of its provider as it is listed: accessible, pending, or inaccessible with why. One that is gone is forgotten then. |
 | `merge_images` | One image of the platforms of several the agent owns. One entry that takes some of an image's platforms splits them off. |
 | `delete_image` | Deletes an image the agent owns, or drops platforms from it. It leaves a provider only where the agent is its last owner and Developer brought it there. |
 

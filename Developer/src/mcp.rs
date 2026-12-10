@@ -86,7 +86,7 @@ pub fn all() -> Vec<Tool> {
             "The images the calling agent owns, and no other agent's, as `images`, the newest first: an agent owns an image on a provider where it pushed it there with `push_image`, or made it there with `merge_images`. \
              Each has `seq`, its number here; `provider`, the provider it is on; `digest`; `platforms`, the ones the provider holds; `bytes`; `pushed`, when; and `origin`, where it came from. \
              Every image is asked of its provider as it is listed, and `state` says what was found: `accessible` for one that is there, which also has `manifest_platforms`, every platform its manifest names; \
-             `settling` for one pushed a moment ago that its provider does not list yet; and `inaccessible`, with `why`, for one whose provider cannot be asked now, because it is down, disabled or gone from the daemon. An inaccessible image is still the agent's, and is listed with what was last known of it. \
+             `pending` for one pushed a moment ago that its provider does not list yet; and `inaccessible`, with `why`, for one whose provider cannot be asked now, because it is down, disabled or gone from the daemon. An inaccessible image is still the agent's, and is listed with what was last known of it. \
              One that is gone from a provider that is there to be asked is the agent's no longer: it is forgotten then, and not listed. \
              `provider` and `digest` list only the images on that provider, or of that digest. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `seq` answered. `before` asks for the page that ends just before a `seq`.",
         ),

@@ -305,7 +305,7 @@ says what was found:
 | `state` | what it means |
 |---|---|
 | `accessible` | It is there. `platforms` and `bytes` are what the provider has now, and `manifest_platforms` every platform its manifest names. |
-| `settling` | It was pushed within the last minute, and its provider does not list it yet. |
+| `pending` | It was pushed within the last minute, and its provider does not list it yet. |
 | `inaccessible` | Its provider cannot be asked now: it is down, disabled, keeps no Store, or the daemon has no record of it. `why` says which. It is still the agent's, and is listed with what was last known of it. |
 
 An image that is **gone** from a provider that is there to be asked is

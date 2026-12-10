@@ -55,7 +55,7 @@ pub struct List {
 ///
 /// 1. `seq`, `provider`, `digest`, `pushed` and `origin` are what this
 ///    tool keeps of it.
-/// 2. `state` is `accessible` for one that is there; `settling` for one
+/// 2. `state` is `accessible` for one that is there; `pending` for one
 ///    pushed a moment ago that its provider does not list yet; and
 ///    `inaccessible` for one whose provider cannot be asked now, with
 ///    `why`.
@@ -77,7 +77,7 @@ pub fn stated(image: &Owned, verdict: &Verdict) -> Value {
     stated.insert("origin".to_string(), image.origin.clone());
     let (state, why) = match verdict {
         Verdict::Live(_) => ("accessible", None),
-        Verdict::Settling => ("settling", None),
+        Verdict::Pending => ("pending", None),
         Verdict::Inaccessible(why) => ("inaccessible", Some(why)),
         // Never listed: it is deleted.
         Verdict::Gone => ("gone", None),
@@ -194,8 +194,8 @@ mod tests {
         let unreachable = stated(&image, &Verdict::Inaccessible("the provider is disabled".to_string()));
         assert_eq!((unreachable["state"].clone(), unreachable["why"].clone(), unreachable["platforms"].clone()), (json!("inaccessible"), json!("the provider is disabled"), json!(["linux/amd64"])));
         assert!(unreachable.get("manifest_platforms").is_none());
-        let settling = stated(&image, &Verdict::Settling);
-        assert_eq!(settling["state"], "settling");
-        assert!(settling.get("why").is_none());
+        let pending = stated(&image, &Verdict::Pending);
+        assert_eq!(pending["state"], "pending");
+        assert!(pending.get("why").is_none());
     }
 }

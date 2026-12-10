@@ -248,10 +248,11 @@ pub async fn forget(connection: &mut PgConnection, seq: i64) -> Result<(), Strin
 }
 
 /// The image numbered `seq` is its owner's no longer, where its last
-/// push is at least `settled` seconds ago: one pushed again since is
+/// push is at least `after` seconds ago, by when its provider lists
+/// it if it has it: one pushed again since is
 /// kept. Whether it was deleted.
-pub async fn forget_settled(connection: &mut PgConnection, seq: i64, settled: i64) -> Result<bool, String> {
-    sqlx::query("delete from images where seq = $1 and pushed <= now() - make_interval(secs => $2)").bind(seq).bind(settled as f64).execute(connection).await.map(|done| done.rows_affected() > 0).map_err(failed)
+pub async fn forget_listed(connection: &mut PgConnection, seq: i64, after: i64) -> Result<bool, String> {
+    sqlx::query("delete from images where seq = $1 and pushed <= now() - make_interval(secs => $2)").bind(seq).bind(after as f64).execute(connection).await.map(|done| done.rows_affected() > 0).map_err(failed)
 }
 
 /// The image numbered `seq` has `platforms` now, and is `bytes` large
@@ -350,11 +351,11 @@ mod tests {
             say(&mut connection, again.seq, &["linux/arm64".to_string()], Some(40)).await.expect("said");
             let said = held(&pool, mine, &here, &first).await.expect("read").expect("the image");
             assert_eq!((said.platforms, said.bytes), (vec!["linux/arm64".to_string()], Some(40)));
-            // One just pushed is not forgotten as settled; one as old as asked is.
-            assert_eq!(forget_settled(&mut connection, again.seq, 60).await, Ok(false));
+            // One just pushed is not forgotten; one as old as asked is.
+            assert_eq!(forget_listed(&mut connection, again.seq, 60).await, Ok(false));
             assert!(held(&pool, mine, &here, &first).await.expect("read").is_some());
             let third = held(&pool, mine, &here, &second).await.expect("read").expect("the image");
-            assert_eq!(forget_settled(&mut connection, third.seq, 0).await, Ok(true));
+            assert_eq!(forget_listed(&mut connection, third.seq, 0).await, Ok(true));
             assert!(held(&pool, mine, &here, &second).await.expect("read").is_none());
             forget(&mut connection, again.seq).await.expect("forgotten");
             assert!(held(&pool, mine, &here, &first).await.expect("read").is_none());
