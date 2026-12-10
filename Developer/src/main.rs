@@ -37,6 +37,7 @@ mod github;
 mod identity;
 mod images;
 mod mcp;
+mod merge;
 mod owned;
 mod page;
 mod pipe;

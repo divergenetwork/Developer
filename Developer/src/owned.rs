@@ -31,10 +31,6 @@
 //!    another owner would each find none. The lock is the database's,
 //!    held for one transaction: see [`lock`].
 
-// Until the tools that push, merge and delete are here, most of this
-// has no caller.
-#![allow(dead_code)]
-
 use serde_json::Value;
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row as _};

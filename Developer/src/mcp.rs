@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::page::{self, Asked};
 use crate::state::Shared;
-use crate::{NAME, caller, delete, deploy, images, providers, push, register, registry, sign_in};
+use crate::{NAME, caller, delete, deploy, images, merge, providers, push, register, registry, sign_in};
 
 /// `list_github_accounts`' parameters.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -44,7 +44,7 @@ pub struct Remove {
 }
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 15] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account"];
+pub const NAMES: [&str; 16] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -89,6 +89,14 @@ pub fn all() -> Vec<Tool> {
              `settling` for one pushed a moment ago that its provider does not list yet; and `inaccessible`, with `why`, for one whose provider cannot be asked now, because it is down, disabled or gone from the daemon. An inaccessible image is still the agent's, and is listed with what was last known of it. \
              One that is gone from a provider that is there to be asked is the agent's no longer: it is forgotten then, and not listed. \
              `provider` and `digest` list only the images on that provider, or of that digest. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `seq` answered. `before` asks for the page that ends just before a `seq`.",
+        ),
+        tool::<merge::Merge>(
+            "merge_images",
+            "Make one image of the platforms of several, on a provider, from images the calling agent owns: an image for `linux/amd64` and one for `linux/arm64` become one image of both. `provider` is where it is made; `images` is one entry or more, each a `digest` as `list_images` gives it, on that provider or any other. \
+             An entry's `platforms` takes only those platforms of its image, and absent takes every one it has: so one entry that takes some of an image's platforms splits them off, as an image of those alone. Two entries may not take one platform. \
+             The daemon merges on the provider, and no byte passes through this tool. An image the provider lacks is brought onto it first, and is the calling agent's there from then: `brought` lists those. \
+             Answers `digest`, the image made, which is the same for the same entries on every provider; `provider`; `platforms`; `created`, false where the provider had that image already; and `bytes`, where anything moved. One entry that takes every platform of its image makes nothing new, and `digest` is that image's own. \
+             The images merged stay as they are. The image made is the calling agent's on that provider: `list_images` lists it.",
         ),
         tool::<delete::Delete>(
             "delete_image",
@@ -157,6 +165,7 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObje
             "list_providers" => providers::list(state, parameters(arguments)?).await?,
             "push_image" => push::push(state, caller::agent(meta)?, parameters(arguments)?).await?,
             "list_images" => images::list(state, caller::agent(meta)?, parameters(arguments)?).await?,
+            "merge_images" => merge::merge(state, caller::agent(meta)?, parameters(arguments)?).await?,
             "delete_image" => delete::delete(state, caller::agent(meta)?, parameters(arguments)?).await?,
             "list_registry_accounts" => registry::accounts(state, parameters(arguments)?).await?,
             "list_registry_repositories" => registry::repositories(state, parameters(arguments)?).await?,

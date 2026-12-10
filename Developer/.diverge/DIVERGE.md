@@ -86,6 +86,7 @@ it.
 | `list_providers` | the providers an image can be pushed to |
 | `push_image` | pushes an image to a provider, and keeps it as the calling agent's |
 | `list_images` | the images the calling agent owns, each checked against its provider |
+| `merge_images` | makes one image of the platforms of several, or splits platforms off one |
 | `delete_image` | deletes an image the calling agent owns, or drops platforms from it |
 | `list_registry_accounts` | the accounts the registry tools may act as |
 | `list_registry_repositories` | the repositories an account has at the registry |
@@ -309,6 +310,51 @@ says what was found:
 
 An image that is **gone** from a provider that is there to be asked is
 the agent's no longer: it is forgotten then, and is not listed.
+
+### `merge_images`
+
+Makes one image of the platforms of several, on a provider, from
+images the calling agent owns. A build makes an image of one
+platform, so an image of two is made by merging two.
+
+```json
+{ "provider": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" },
+  "images": [{ "digest": "sha256:9f2c…" }, { "digest": "sha256:28bd…" }] }
+```
+
+- **`provider`:** where the image is made.
+- **`images`:** one entry or more. Each names a `digest` the calling
+  agent owns, on that provider or any other.
+- **An entry's `platforms`** takes only those platforms of its image.
+  Absent, every platform it has. Two entries may not take one
+  platform.
+
+**It is also how an image is split.** One entry that takes some of an
+image's platforms makes an image of those alone:
+
+```json
+{ "provider": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" },
+  "images": [{ "digest": "sha256:c41a…", "platforms": ["linux/arm64"] }] }
+```
+
+- **The daemon merges, on the provider.** No byte passes through this
+  tool. The images merged stay as they are.
+- **An image the provider lacks is brought onto it first**, by the
+  daemon, and is an image of its own there from then. It is the
+  calling agent's there too: `brought` lists those.
+
+It answers the image made:
+
+```json
+{ "digest": "sha256:c41a…", "provider": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" },
+  "created": true, "platforms": ["linux/amd64", "linux/arm64"], "brought": [] }
+```
+
+- **`digest`** is the same for the same entries on every provider.
+  One entry that takes every platform of its image makes nothing new,
+  and `digest` is that image's own.
+- **`created`** is false where the provider had that image already.
+- The image made is the calling agent's on that provider.
 
 ### `delete_image`
 
@@ -606,6 +652,19 @@ and reaches, the same accounts. Each is kept with its token, which is
 the account. Whoever may call this tool may list and remove every
 account of its namespace, and whoever may use its API has their
 tokens.
+
+**The images its agents pushed**, in the same database: for each,
+the agent that owns it, the provider it is on and its digest, with
+what was last known of it; and, apart, which images this tool itself
+brought onto a provider.
+
+- **A new release of this tool owns nothing.** The database is the
+  image's, so a Developer tool of another digest has another, empty
+  one. Images pushed through an older release stay on their providers,
+  owned by nobody here.
+- **Two agents, one digest, one provider, at the same instant can
+  cross:** a push told the image is there already, just as its other
+  owner's deletion removes it. The next `list_images` finds it gone.
 
 ## What it needs
 
