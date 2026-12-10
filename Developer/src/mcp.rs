@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::page::{self, Asked};
 use crate::state::Shared;
-use crate::{NAME, caller, deploy, register, registry, sign_in};
+use crate::{NAME, caller, deploy, providers, register, registry, sign_in};
 
 /// `list_github_accounts`' parameters.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -44,7 +44,7 @@ pub struct Remove {
 }
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 11] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account"];
+pub const NAMES: [&str; 12] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -64,6 +64,10 @@ pub fn all() -> Vec<Tool> {
             "delete_sandbox",
             "Delete a sandbox the calling agent deployed, by its `name` as `list_sandboxes` gives it: it is detached from the agent at once, and deleted from the daemon, with everything in it and everything it persisted. It cannot be undone. \
              Answers `detached` and `deleted`. Where it could not be deleted yet, which is so while somebody else has it attached to another agent, `deleted` is false and `retrying` says why: it is tried again every minute until it goes, and is listed as `deleting` until then. That is no error, and needs nothing more done.",
+        ),
+        tool::<providers::List>(
+            "list_providers",
+            "The providers an image can be pushed to, in alphabetical order by subject: each with `provider`, its identity as `push_image` takes it;              its `description` and its `tags`, where it has them; and `store_free_bytes`, the room left in its Store.              A provider a push would not work on is not listed: one the daemon is not connected to, one that is disabled, one that keeps no Store.              `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `provider` answered.              `before` asks for the page that ends just before a provider.",
         ),
         tool::<registry::Accounts>(
             "list_registry_accounts",
@@ -121,6 +125,7 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObje
             "deploy_sandbox" => deploy::deploy(state, caller::agent(meta)?, parameters(arguments)?).await?,
             "list_sandboxes" => deploy::list(state, caller::agent(meta)?, parameters(arguments)?).await?,
             "delete_sandbox" => deploy::delete(state, caller::agent(meta)?, parameters(arguments)?).await?,
+            "list_providers" => providers::list(state, parameters(arguments)?).await?,
             "list_registry_accounts" => registry::accounts(state, parameters(arguments)?).await?,
             "list_registry_repositories" => registry::repositories(state, parameters(arguments)?).await?,
             "create_registry_repository" => registry::create_registry_repository(state, parameters(arguments)?).await?,

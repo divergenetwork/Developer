@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use diverge_sdk::container_proxy::inside::register::request::Request;
 use diverge_sdk::container_proxy::inside::register::response::Response;
 use diverge_sdk::shared::containers::request::Which;
-use diverge_sdk::shared::permission::{self, Grant, Reach, Tagging, Tags, accounts, agents, dependency_tools, standalone_tools, standalone_tools_templates as templates};
+use diverge_sdk::shared::permission::{self, Grant, Reach, Tagging, Tags, accounts, agents, dependency_tools, images, providers, standalone_tools, standalone_tools_templates as templates};
 use serde_json::{Value, json};
 
 use crate::arguments::Arguments;
@@ -59,7 +59,8 @@ pub fn own() -> Result<(&'static str, u64), String> {
 ///    by: the program tags only what it made.
 /// 3. Over the templates that carry its tag: to read and delete them.
 /// 4. Over the tools that carry its tag: to read, list, attach,
-///    detach and delete them.
+///    detach and delete them, and to use their API, which is how an
+///    image built in a sandbox is pushed: see [`push`](crate::push).
 /// 5. To change the agents it is attached to, which is what attaching
 ///    a tool to an agent is: the agent that asks for a sandbox is one
 ///    of them.
@@ -69,6 +70,15 @@ pub fn own() -> Result<(&'static str, u64), String> {
 /// the registry from, for a repository and a publisher. An identity
 /// tool of another namespace is another
 /// tool, which this one neither asks for nor reaches.
+///
+/// **To keep the images its agents push.** An image is pushed into the
+/// daemon's Store on a provider, and this tool is who pushes it, so
+/// that it knows whose each is:
+///
+/// 1. Over images, on any provider: to push one, to ask whether one is
+///    there, to delete one, and to merge.
+/// 2. Over providers: to list them, and to ask of one whether it is
+///    there to be asked.
 fn permissions(arguments: &Arguments) -> Vec<Grant> {
     let identity = dependency_tools::Key { template: identity::asks(&arguments.namespace).to_string(), owner: dependency_tools::Owner::Template };
     let (tagged, tag) = (Tags { all_tags: vec![TAG.to_string()], any_tags: Vec::new() }, vec![TAG.to_string()]);
@@ -78,13 +88,15 @@ fn permissions(arguments: &Arguments) -> Vec<Grant> {
         Grant::StandaloneToolsTemplates(templates::Permission::Over { actions: vec![templates::Over::Get, templates::Over::Delete], within: templates::Within::Only(tagged.clone()) }),
         Grant::StandaloneTools(standalone_tools::Permission::Make(vec![standalone_tools::Make::Create])),
         Grant::StandaloneTools(standalone_tools::Permission::Tags { actions: vec![Tagging::Tag], within: standalone_tools::Within::Any, tags: permission::Within::Only(tag) }),
-        Grant::StandaloneTools(standalone_tools::Permission::Over { actions: vec![standalone_tools::Over::Get, standalone_tools::Over::List, standalone_tools::Over::Attach, standalone_tools::Over::Detach, standalone_tools::Over::Delete], within: standalone_tools::Within::Only(tagged) }),
+        Grant::StandaloneTools(standalone_tools::Permission::Over { actions: vec![standalone_tools::Over::Get, standalone_tools::Over::List, standalone_tools::Over::Attach, standalone_tools::Over::Detach, standalone_tools::Over::Delete, standalone_tools::Over::Api], within: standalone_tools::Within::Only(tagged) }),
         Grant::Agents(agents::Permission::Over { actions: vec![agents::Over::Edit], within: agents::Within::Attached }),
         Grant::DependencyTools(dependency_tools::Permission::Over { actions: vec![dependency_tools::Over::Api], within: dependency_tools::Within::Tools(vec![identity]) }),
         Grant::Accounts(accounts::Permission::Over { actions: vec![accounts::Over::Request], within: Reach::Any }),
         Grant::Agents(agents::Permission::Over { actions: vec![agents::Over::Request], within: agents::Within::Any }),
         Grant::StandaloneTools(standalone_tools::Permission::Over { actions: vec![standalone_tools::Over::Request], within: standalone_tools::Within::Any }),
         Grant::DependencyTools(dependency_tools::Permission::Over { actions: vec![dependency_tools::Over::Request], within: dependency_tools::Within::Any }),
+        Grant::Images(images::Permission::Over { actions: vec![images::Action::Push, images::Action::Get, images::Action::Delete, images::Action::Merge], within: Reach::Any }),
+        Grant::Providers(providers::Permission::Over { actions: vec![providers::Over::List, providers::Over::Get], within: Reach::Any }),
     ]
 }
 
@@ -125,14 +137,17 @@ mod tests {
             json!({ "standalone_tools_templates": { "actions": ["get", "delete"], "within": tagged } }),
             json!({ "standalone_tools": ["create"] }),
             json!({ "standalone_tools": { "actions": ["tag"], "within": "any", "tags": [TAG] } }),
-            json!({ "standalone_tools": { "actions": ["get", "list", "attach", "detach", "delete"], "within": tagged } }),
+            json!({ "standalone_tools": { "actions": ["get", "list", "attach", "detach", "delete", "api"], "within": tagged } }),
             json!({ "agents": { "actions": ["edit"], "within": "attached" } }),
             // The identity tool of its own namespace, and no other.
             json!({ "dependency_tools": { "actions": ["api"], "within": { "tools": [{ "template": identity::id_of("my-team"), "owner": "template" }] } } }),
+            // The images its agents push, on any provider, and the providers themselves.
+            json!({ "images": { "actions": ["push", "get", "delete", "merge"], "within": "any" } }),
+            json!({ "providers": { "actions": ["list", "get"], "within": "any" } }),
         ] {
             assert!(asked.as_array().is_some_and(|asked| asked.contains(&grant)), "{grant} is not among {asked}");
         }
         // Nothing reaches a tool for anything but a request, a tag, or by the tag.
-        assert_eq!(asked.as_array().map(Vec::len), Some(12));
+        assert_eq!(asked.as_array().map(Vec::len), Some(14));
     }
 }

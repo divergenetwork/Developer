@@ -36,6 +36,7 @@ mod github;
 mod identity;
 mod mcp;
 mod page;
+mod providers;
 mod reaper;
 mod register;
 mod registry;

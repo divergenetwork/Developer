@@ -83,6 +83,7 @@ it.
 | `deploy_sandbox` | makes a sandbox, and attaches it to the agent that asks |
 | `list_sandboxes` | the sandboxes the calling agent deployed |
 | `delete_sandbox` | detaches one, and deletes it |
+| `list_providers` | the providers an image can be pushed to |
 | `list_registry_accounts` | the accounts the registry tools may act as |
 | `list_registry_repositories` | the repositories an account has at the registry |
 | `create_registry_repository` | makes a repository at the registry, in an account's namespace |
@@ -177,6 +178,43 @@ cannot be undone. It answers:
   where this tool's container stops. While something is owed, the
   container is kept from stopping as idle. Stopped anyway, as when the
   daemon restarts, it tries again when the tool is next used.
+
+## Images
+
+An image built in a sandbox is pushed into the daemon's Store on a
+**provider**, where Diverge runs it from. This tool is who pushes it.
+
+### `list_providers`
+
+The providers an image can be pushed to, in alphabetical order by
+subject, a page at a time. A provider a push would not work on is not
+listed: one the daemon is not connected to, one that is disabled, one
+that keeps no Store.
+
+```json
+{ "after": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" }, "count": 20 }
+```
+
+- **`count`:** how many to answer at most. Absent, 50.
+- **`after`:** only the providers after this one. The last `provider`
+  of one answer, to have the next page.
+- **`before`:** only the providers before this one. Alone, it asks
+  for the page that ends just before it.
+
+It answers `providers`, and `more_before` and `more_after`: whether
+there are providers before the page and after it.
+
+```json
+{ "providers": [
+  { "provider": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" },
+    "description": "the big one", "tags": ["gpu"], "store_free_bytes": 53687091200 }
+], "more_before": false, "more_after": false }
+```
+
+- **`provider`** is the identity `push_image` takes, as it is.
+- **`description`** and **`tags`** are there where the provider's
+  record has them.
+- **`store_free_bytes`** is the room left in its Store.
 
 ## The registry
 
@@ -450,6 +488,11 @@ Of the daemon:
   - over the templates that carry it: `get` and `delete`;
   - over the tools that carry it: `get`, `list`, `attach`, `detach`
     and `delete`.
+  - over the tools that carry it also `api`, which is how it has an
+    image out of a sandbox.
+- **To keep the images its agents push:** over images, on any
+  provider, `push`, `get`, `delete` and `merge`; over providers,
+  `list` and `get`.
 - **To change the agents it is attached to**, `edit`, which is what
   attaching a tool to an agent is.
 - **To use the API of the identity tool of its own namespace:** `api`
