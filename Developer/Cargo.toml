@@ -30,7 +30,7 @@ reqwest = { workspace = true }
 # daemon names it.
 sha2 = { version = "=0.11.1" }
 # The answers to a request the tool puts, read as they come.
-futures-util = { workspace = true }
+futures-util = { workspace = true, features = ["sink"] }
 # A layer's bytes, carried from a sandbox to a provider a piece at a
 # time, without copying a piece that is passed on as it came.
 bytes = { version = "1.12.2", default-features = false }
@@ -39,4 +39,8 @@ bytes = { version = "1.12.2", default-features = false }
 base64 = { version = "=0.23.1" }
 # `sync`: the pool, made once. `time` and `macros`: a sign-in is waited
 # for beside its timeout.
-tokio = { workspace = true, features = ["sync", "time", "macros"] }
+tokio = { workspace = true, features = ["sync", "time", "macros", "io-util"] }
+# Postgres's own protocol, spoken over a connection the daemon carries
+# into a database of something an agent owns: `query_database`. `sqlx`
+# dials its own sockets, and cannot be handed one.
+tokio-postgres = { version = "0.7.13", default-features = false }
