@@ -67,7 +67,11 @@ pub fn all() -> Vec<Tool> {
         ),
         tool::<providers::List>(
             "list_providers",
-            "The providers an image can be pushed to, in alphabetical order by subject: each with `provider`, its identity as `push_image` takes it;              its `description` and its `tags`, where it has them; and `store_free_bytes`, the room left in its Store.              A provider a push would not work on is not listed: one the daemon is not connected to, one that is disabled, one that keeps no Store.              `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `provider` answered.              `before` asks for the page that ends just before a provider.",
+            "The providers an image can be pushed to, in alphabetical order by subject: each with `provider`, its identity as `push_image` takes it; \
+             its `description` and its `tags`, where it has them; and `store_free_bytes`, the room left in its Store. \
+             A provider a push would not work on is not listed: one the daemon is not connected to, one that is disabled, one that keeps no Store. \
+             `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `provider` answered. \
+             `before` asks for the page that ends just before a provider.",
         ),
         tool::<registry::Accounts>(
             "list_registry_accounts",
