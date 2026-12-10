@@ -60,9 +60,9 @@ It does five things:
   [identity tool](#the-identity-tool-it-asks) of its namespace keeps.
   An image is published by that workflow, and not from a sandbox.
 
-**Not yet:** the sandbox's image has not been released, and this tool
-names it by its digest. Until a release of this tool that does,
-`deploy_sandbox` answers that it has no image to deploy.
+The sandbox it deploys is Developer-Sandbox 1.0.0, named here by its
+digest: a new release of the sandbox is deployed by a new release of
+this tool.
 
 **Not run yet:** no tool of [What an agent develops](#what-an-agent-develops)
 has been run against a daemon. Each is tested here as far as it can be

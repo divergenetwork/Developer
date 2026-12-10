@@ -28,15 +28,17 @@ use serde_json::json;
 
 use crate::state::Shared;
 
-/// The digest that stands where the sandbox's image is not released
-/// yet: no image has it.
+/// The digest that stood where the sandbox's image was not released
+/// yet: no image has it. A test fails where it stands again.
 const PLACEHOLDER: &str = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
 
-/// The sandbox's image, by its digest: rule 1.
+/// The sandbox's image, by its digest: rule 1. Developer-Sandbox
+/// 1.0.0, as `registry.diverge.network/diverge/developer-sandbox`
+/// has it.
 ///
-/// PLACEHOLDER: Developer-Sandbox has never been released. When it
-/// is, its digest goes here, and this tool is released after it.
-pub const DIGEST: &str = PLACEHOLDER;
+/// A new release of the sandbox has a new digest, which goes here,
+/// and this tool is released after it.
+pub const DIGEST: &str = "sha256:566eabfd47032229c7f56fdddf2143441c8d0c4c9af2e0d8f462f0d258d7690f";
 
 /// The registry the sandbox's image is fetched from.
 pub const REGISTRY: &str = "registry.diverge.network";
@@ -235,6 +237,12 @@ pub async fn delete_template(state: &Shared, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sandbox_it_deploys_is_a_released_one() {
+        assert!(released(), "the sandbox's digest is the placeholder: release Developer-Sandbox, and put its digest here");
+        assert!(DIGEST.strip_prefix("sha256:").is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))));
+    }
 
     #[test]
     fn a_sandbox_is_made_with_this_tools_own_template_and_number() {
