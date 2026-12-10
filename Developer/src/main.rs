@@ -34,6 +34,7 @@ mod daemon;
 mod deploy;
 mod github;
 mod identity;
+mod images;
 mod mcp;
 mod owned;
 mod page;
@@ -46,6 +47,7 @@ mod sandboxes;
 mod sign_in;
 mod state;
 mod store;
+mod sync;
 
 use std::io::Write as _;
 use std::sync::Arc;

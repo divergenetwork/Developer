@@ -251,6 +251,13 @@ pub async fn forget(connection: &mut PgConnection, seq: i64) -> Result<(), Strin
     Ok(())
 }
 
+/// The image numbered `seq` is its owner's no longer, where its last
+/// push is at least `settled` seconds ago: one pushed again since is
+/// kept. Whether it was deleted.
+pub async fn forget_settled(connection: &mut PgConnection, seq: i64, settled: i64) -> Result<bool, String> {
+    sqlx::query("delete from images where seq = $1 and pushed <= now() - make_interval(secs => $2)").bind(seq).bind(settled as f64).execute(connection).await.map(|done| done.rows_affected() > 0).map_err(failed)
+}
+
 /// The image numbered `seq` has `platforms` now, and is `bytes` large
 /// where that is known: what its provider says of it, kept.
 pub async fn say(connection: &mut PgConnection, seq: i64, platforms: &[String], bytes: Option<u64>) -> Result<(), String> {
@@ -347,6 +354,12 @@ mod tests {
             say(&mut connection, again.seq, &["linux/arm64".to_string()], Some(40)).await.expect("said");
             let said = held(&pool, mine, &here, &first).await.expect("read").expect("the image");
             assert_eq!((said.platforms, said.bytes), (vec!["linux/arm64".to_string()], Some(40)));
+            // One just pushed is not forgotten as settled; one as old as asked is.
+            assert_eq!(forget_settled(&mut connection, again.seq, 60).await, Ok(false));
+            assert!(held(&pool, mine, &here, &first).await.expect("read").is_some());
+            let third = held(&pool, mine, &here, &second).await.expect("read").expect("the image");
+            assert_eq!(forget_settled(&mut connection, third.seq, 0).await, Ok(true));
+            assert!(held(&pool, mine, &here, &second).await.expect("read").is_none());
             forget(&mut connection, again.seq).await.expect("forgotten");
             assert!(held(&pool, mine, &here, &first).await.expect("read").is_none());
             assert_eq!(others(&mut connection, theirs, &here, &first).await, Ok(0));

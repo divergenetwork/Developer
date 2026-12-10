@@ -84,6 +84,7 @@ it.
 | `list_sandboxes` | the sandboxes the calling agent deployed |
 | `delete_sandbox` | detaches one, and deletes it |
 | `list_providers` | the providers an image can be pushed to |
+| `list_images` | the images the calling agent owns, each checked against its provider |
 | `list_registry_accounts` | the accounts the registry tools may act as |
 | `list_registry_repositories` | the repositories an account has at the registry |
 | `create_registry_repository` | makes a repository at the registry, in an account's namespace |
@@ -215,6 +216,37 @@ there are providers before the page and after it.
 - **`description`** and **`tags`** are there where the provider's
   record has them.
 - **`store_free_bytes`** is the room left in its Store.
+
+### `list_images`
+
+The images the calling agent **owns**, the newest first, a page at a
+time. An agent owns an image on a provider where it pushed it there
+through this tool. No agent lists another's.
+
+```json
+{ "images": [
+  { "seq": 12, "provider": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" },
+    "digest": "sha256:9f2c…", "platforms": ["linux/amd64"], "manifest_platforms": ["linux/amd64"],
+    "bytes": 48211968, "pushed": 1796240003, "origin": { "sandbox": "main" }, "state": "accessible" }
+], "more_before": false, "more_after": false }
+```
+
+- **`provider`** and **`digest`** list only the images on that
+  provider, or of that digest.
+- **`count`** is how many to answer at most, 50 where absent.
+  **`after`** and **`before`** are each a `seq`.
+
+**Every image is asked of its provider as it is listed**, and `state`
+says what was found:
+
+| `state` | what it means |
+|---|---|
+| `accessible` | It is there. `platforms` and `bytes` are what the provider has now, and `manifest_platforms` every platform its manifest names. |
+| `settling` | It was pushed within the last minute, and its provider does not list it yet. |
+| `inaccessible` | Its provider cannot be asked now: it is down, disabled, keeps no Store, or the daemon has no record of it. `why` says which. It is still the agent's, and is listed with what was last known of it. |
+
+An image that is **gone** from a provider that is there to be asked is
+the agent's no longer: it is forgotten then, and is not listed.
 
 ## The registry
 

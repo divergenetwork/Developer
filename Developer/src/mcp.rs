@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::page::{self, Asked};
 use crate::state::Shared;
-use crate::{NAME, caller, deploy, providers, register, registry, sign_in};
+use crate::{NAME, caller, deploy, images, providers, register, registry, sign_in};
 
 /// `list_github_accounts`' parameters.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -44,7 +44,7 @@ pub struct Remove {
 }
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 12] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account"];
+pub const NAMES: [&str; 13] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "list_images", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -72,6 +72,15 @@ pub fn all() -> Vec<Tool> {
              A provider a push would not work on is not listed: one the daemon is not connected to, one that is disabled, one that keeps no Store. \
              `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `provider` answered. \
              `before` asks for the page that ends just before a provider.",
+        ),
+        tool::<images::List>(
+            "list_images",
+            "The images the calling agent owns, and no other agent's, as `images`, the newest first: an agent owns an image on a provider where it pushed it there with `push_image`, or made it there with `merge_images`. \
+             Each has `seq`, its number here; `provider`, the provider it is on; `digest`; `platforms`, the ones the provider holds; `bytes`; `pushed`, when; and `origin`, where it came from. \
+             Every image is asked of its provider as it is listed, and `state` says what was found: `accessible` for one that is there, which also has `manifest_platforms`, every platform its manifest names; \
+             `settling` for one pushed a moment ago that its provider does not list yet; and `inaccessible`, with `why`, for one whose provider cannot be asked now, because it is down, disabled or gone from the daemon. An inaccessible image is still the agent's, and is listed with what was last known of it. \
+             One that is gone from a provider that is there to be asked is the agent's no longer: it is forgotten then, and not listed. \
+             `provider` and `digest` list only the images on that provider, or of that digest. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `seq` answered. `before` asks for the page that ends just before a `seq`.",
         ),
         tool::<registry::Accounts>(
             "list_registry_accounts",
@@ -130,6 +139,7 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObje
             "list_sandboxes" => deploy::list(state, caller::agent(meta)?, parameters(arguments)?).await?,
             "delete_sandbox" => deploy::delete(state, caller::agent(meta)?, parameters(arguments)?).await?,
             "list_providers" => providers::list(state, parameters(arguments)?).await?,
+            "list_images" => images::list(state, caller::agent(meta)?, parameters(arguments)?).await?,
             "list_registry_accounts" => registry::accounts(state, parameters(arguments)?).await?,
             "list_registry_repositories" => registry::repositories(state, parameters(arguments)?).await?,
             "create_registry_repository" => registry::create_registry_repository(state, parameters(arguments)?).await?,
