@@ -35,6 +35,7 @@ mod deploy;
 mod github;
 mod identity;
 mod mcp;
+mod owned;
 mod page;
 mod providers;
 mod reaper;
