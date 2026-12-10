@@ -27,6 +27,8 @@ of it.
 | `get_dependency_tool` | One dependency tool |
 | `list_dependency_tools` | The dependency tools, a page at a time |
 | `exec` | Runs a command in a container, and answers its result |
+| `api_request` | One HTTP request to a tool's API |
+| `frontend_request` | One HTTP request to a tool's frontend |
 
 - Every list is paged with `after`, `before` and `count`.
 - Standalone tools and dependency tools are separate. A dependency tool is not made here and
@@ -40,3 +42,8 @@ of it.
 - `exec` names where the command runs: an agent, by its template and index; a standalone tool,
   by its template and index; or a dependency tool, by its template and, optionally, its owner.
   It runs the command and answers the result, and that is all it does.
+- `api_request` and `frontend_request` name the tool, a standalone tool by its template and
+  index or a dependency tool by its template and its owner, and then the request as curl would:
+  `method`, `path`, `headers`, `body`. Each answers the status, the headers and the body.
+- They are plain HTTP. A WebSocket is not supported yet, and gRPC cannot be: the daemon carries
+  a status, headers and a body to a tool, and no trailers.
