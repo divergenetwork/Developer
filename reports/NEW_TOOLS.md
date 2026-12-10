@@ -27,3 +27,7 @@ of it.
 - Standalone tools and dependency tools are separate. A dependency tool is not made here and
   has no template or instance of its own to make: an agent declares it, and the daemon runs it.
   It is named by its template's id and its owner.
+- `list_dependency_tools` may name an agent, which the caller must own. It then lists only that
+  agent's dependency tools: its own, and the shared ones it declares, though other agents share
+  them. With no agent named, it lists every dependency tool once: a shared one is not repeated
+  for each agent that declares it.
