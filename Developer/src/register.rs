@@ -7,6 +7,7 @@ use axum::Json;
 use axum::http::StatusCode;
 use diverge_sdk::container_proxy::inside::register::request::Request;
 use diverge_sdk::container_proxy::inside::register::response::Response;
+use diverge_sdk::daemon::creator::{Creator, Tool as Maker};
 use diverge_sdk::shared::containers::request::Which;
 use diverge_sdk::shared::permission::{self, Grant, Reach, Tagging, Tags, accounts, agents, agents_templates, dependency_tools, images, postgres_compartments, providers, standalone_tools, standalone_tools_templates as templates};
 use serde_json::{Value, json};
@@ -46,6 +47,23 @@ pub fn tag() -> Result<String, String> {
 /// is, and by what it is known.
 pub fn registered() -> Result<&'static Request, String> {
     REGISTERED.get().map(|(request, _)| request).ok_or_else(|| "the tool is not registered yet".to_string())
+}
+
+/// Whether `creator` is the tool of the template `template` that
+/// `which` says: the standalone tool of that number, or the dependency
+/// tool of that owner.
+fn same(creator: &Creator, template: &str, which: &Which) -> bool {
+    match (creator, which) {
+        (Creator::Tool(Maker::Record { template: made, index, .. }), Which::Index(own)) => made == template && index == own,
+        (Creator::Tool(Maker::Dependency { template: made, owner }), Which::Owner(own)) => made == template && owner == own,
+        _ => false,
+    }
+}
+
+/// Whether `creator`, who made a record on the daemon, is this tool
+/// itself.
+pub fn is_this_tool(creator: &Creator) -> bool {
+    registered().is_ok_and(|request| same(creator, &request.template, &request.which))
 }
 
 /// This tool's own template, by id, and its own number among the
@@ -193,6 +211,25 @@ pub async fn register(Json(request): Json<Request>) -> Result<(StatusCode, Json<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_record_is_this_tools_where_this_tool_made_it() {
+        let made_by = |creator: serde_json::Value| serde_json::from_value::<Creator>(creator).expect("a creator");
+        let agent = diverge_sdk::daemon::key::Owner::Agent(serde_json::from_value(json!({ "template": "ab", "index": 2 })).expect("an agent"));
+        // As a standalone tool: the tool of its own template and number, and no other.
+        let standalone = Which::Index(3);
+        assert!(same(&made_by(json!({ "type": "tool", "record": { "template": "dev", "index": 3, "name": "developer" } })), "dev", &standalone));
+        assert!(!same(&made_by(json!({ "type": "tool", "record": { "template": "dev", "index": 4 } })), "dev", &standalone));
+        assert!(!same(&made_by(json!({ "type": "tool", "record": { "template": "other", "index": 3 } })), "dev", &standalone));
+        assert!(!same(&made_by(json!({ "type": "agent", "template": "dev", "index": 3 })), "dev", &standalone));
+        assert!(!same(&made_by(json!({ "type": "tool", "dependency": { "template": "dev", "owner": "template" } })), "dev", &standalone));
+        // As a dependency tool: the one of its own template and owner.
+        let own = Which::Owner(agent);
+        assert!(same(&made_by(json!({ "type": "tool", "dependency": { "template": "dev", "owner": { "agent": { "template": "ab", "index": 2 } } } })), "dev", &own));
+        assert!(!same(&made_by(json!({ "type": "tool", "dependency": { "template": "dev", "owner": { "agent": { "template": "ab", "index": 5 } } } })), "dev", &own));
+        assert!(!same(&made_by(json!({ "type": "tool", "dependency": { "template": "dev", "owner": "template" } })), "dev", &own));
+        assert!(same(&made_by(json!({ "type": "tool", "dependency": { "template": "dev", "owner": "template" } })), "dev", &Which::Owner(diverge_sdk::daemon::key::Owner::Template)));
+    }
 
     #[test]
     fn the_tool_asks_for_what_carries_its_tag_and_no_other_tool() {

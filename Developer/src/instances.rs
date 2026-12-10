@@ -19,7 +19,10 @@
 //!    row is kept from before the first: see [`made`](crate::made).
 //!    One left with no number for longer than a making takes is cleaned
 //!    up when instances are next listed: tagged, since it may have been
-//!    made and not yet tagged, then deleted, then forgotten.
+//!    made and not yet tagged, then deleted, then forgotten. Only what
+//!    this tool itself made is deleted: a making may have died before
+//!    the daemon refused its name, and the thing of that name is then
+//!    another's, and is left.
 //! 4. **An agent is not deleted while it is in a run**, nor a
 //!    standalone tool while a container is working for it: the daemon
 //!    refuses, and that is the tool's error. A standalone tool is
@@ -275,10 +278,21 @@ macro_rules! family {
                 let Ok(namespace) = register::namespace() else { return };
                 let Ok(pool) = state.store.pool(&state.client).await else { return };
                 for left in made::abandoned(pool, namespace, KIND).await.unwrap_or_default() {
-                    let _ = tag(state, &left.name).await;
-                    if remove(state, named(&left.name)).await == Ok(Deleted::Gone) {
-                        let _ = made::forget(pool, KIND, &left.name).await;
+                    let Ok(tagged) = tag(state, &left.name).await else { continue };
+                    if tagged {
+                        match read(state, named(&left.name)).await {
+                            // What this tool made, and never took up.
+                            Ok(Some(record)) if register::is_this_tool(&record.creator) => {
+                                if remove(state, named(&left.name)).await != Ok(Deleted::Gone) {
+                                    continue;
+                                }
+                            }
+                            // Another's, of the same name: it is left.
+                            Ok(_) => {}
+                            Err(_) => continue,
+                        }
                     }
+                    let _ = made::forget(pool, KIND, &left.name).await;
                 }
             }
 
