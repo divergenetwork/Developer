@@ -135,6 +135,12 @@ impl Layout {
         &self.platform
     }
 
+    /// How many bytes the config or a layer is, by its digest. `None`
+    /// for any other digest, and for one whose file cannot be asked.
+    pub async fn size_of(&self, digest: &str) -> Option<u64> {
+        tokio::fs::metadata(self.blob_file(digest)?).await.ok().map(|file| file.len())
+    }
+
     /// The file of the config or of a layer, by its digest. `None` for
     /// any other digest: nothing but the image's own blobs is served.
     fn blob_file(&self, digest: &str) -> Option<PathBuf> {
@@ -217,7 +223,7 @@ impl OciStore for Layout {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use futures_util::StreamExt as _;
     use serde_json::json;
 
@@ -226,13 +232,13 @@ mod tests {
     /// A digest for a test: `number`, written 32 times. Nothing here
     /// checks a blob against its digest, as a provider does, so a
     /// test's digests only have to agree with its file names.
-    fn named(number: u8) -> String {
+    pub(crate) fn named(number: u8) -> String {
         format!("sha256:{}", format!("{number:02x}").repeat(32))
     }
 
     /// A layout of one image with two layers, in a directory of its
     /// own, and the image's digest.
-    fn written(config: &Value, name: &str) -> (PathBuf, String) {
+    pub(crate) fn written(config: &Value, name: &str) -> (PathBuf, String) {
         let directory = std::env::temp_dir().join(format!("developer-sandbox-layout-test-{}-{name}", std::process::id()));
         let blobs = directory.join("blobs").join("sha256");
         std::fs::create_dir_all(&blobs).expect("the directory is made");
@@ -268,6 +274,7 @@ mod tests {
         assert_eq!(pieces.iter().map(Bytes::len).sum::<usize>(), PIECE + 5);
         assert!(pieces.len() >= 2);
         // Nothing but the image's own blobs, and nothing of another image.
+        assert_eq!((layout.size_of(&named(3)).await, layout.size_of(&named(4)).await, layout.size_of(&named(9)).await), (Some(11), Some(PIECE as u64 + 5), None));
         assert!(layout.blob(&image, &named(9)).await.is_none());
         assert!(layout.blob(&image, "sha256:../../index.json").await.is_none());
         let other = Image { digest: named(9), references: Vec::new() };

@@ -12,12 +12,14 @@
 //! accounts of the Developer tool the sandbox was made with: see
 //! [`github`].
 
+mod api;
 mod archive;
 mod bash;
 mod build;
 mod buildah;
 mod cache;
 mod developer;
+mod export;
 mod github;
 mod images;
 mod layout;
@@ -136,7 +138,7 @@ async fn serve() {
     sessions.session_config.keep_alive = None;
     sessions.session_config.init_timeout = None;
     let mcp = StreamableHttpService::new(|| Ok(Server), Arc::new(sessions), StreamableHttpServerConfig::default());
-    let app = axum::Router::new().route("/register", axum::routing::post(register)).nest_service("/mcp", mcp);
+    let app = axum::Router::new().route("/register", axum::routing::post(register)).nest_service("/mcp", mcp).merge(api::routes(Arc::new(export::Exports::default())));
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", diverge_sdk::container_proxy::inside::port())).await.expect("the port could not be bound");
     axum::serve(listener, app).await.expect("the server stopped unexpectedly");
 }
@@ -214,6 +216,8 @@ mod tests {
         let document = serde_json::to_value(&document).expect("the document is JSON");
         assert_eq!(document["type"], "tool");
         assert_eq!(document["name"], NAME);
+        // It serves an API: the Developer tool it was made with pushes its images over it.
+        assert_eq!(document["api"], true);
         assert_eq!(document["schema"], serde_json::to_value(schemars::schema_for!(Arguments)).expect("the schema is JSON"));
     }
 

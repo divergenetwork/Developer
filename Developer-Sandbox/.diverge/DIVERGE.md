@@ -32,7 +32,8 @@
   "memory": 134217728,
   "disk": 1073741824,
   "mode": "lazy",
-  "scope": "instance"
+  "scope": "instance",
+  "api": true
 }
 ---
 # Developer-Sandbox
@@ -486,6 +487,31 @@ the filesystem is the agent's to work in.
 
 A project has a `.diverge` folder of its own, inside the project,
 which holds its image's `DIVERGE.md`. That is another folder.
+
+## Its API
+
+The sandbox serves an API to **the Developer tool it was made with,
+and to nobody else**: the daemon states who is calling, and anyone
+but that tool is refused, `403`. A sandbox made with no
+`developer_template` refuses everyone.
+
+It is how that Developer tool pushes an image built here. A provider
+asks whoever pushes for the image's manifest, the layers it lacks and
+a proof, the Developer tool passes each ask on, and the sandbox
+answers from the image as buildah wrote it out.
+
+| route | what it answers |
+|---|---|
+| `POST /api/exports` | an export of the image whose `digest` the body names: one line, its `export`, `digest` and `platform`, and then nothing, with the request left open |
+| `GET /api/exports/{export}/manifests/{digest}` | the image's manifest, or its config, whole |
+| `GET /api/exports/{export}/blobs/{digest}` | its config or one of its layers, streamed, with its length |
+| `POST /api/exports/{export}/proof` | the proof a provider asked for, as `proof` |
+
+- **An export lives exactly as long as the request that made it.**
+  When that request ends, or its caller is gone, the image written
+  out is removed. Nothing is deleted by hand, and nothing is left.
+- An export takes as much of the sandbox's disk as its image is, for
+  as long as it is held.
 
 ## What it needs
 
