@@ -246,6 +246,19 @@ digest its `build_image` answered.
 - A layer passes through this tool a piece at a time, at the
   provider's pace: never more than one piece of it is held here.
 
+**From another provider**, `{"provider": …, "digest": …}`: an image
+the calling agent already owns on that provider, as `list_images`
+lists it. This is how an image is mirrored.
+
+- **The daemon copies it itself**, provider to provider. No byte of it
+  passes through this tool.
+- **The daemon picks where it reads the bytes from**, among every
+  place that holds that digest. The provider named is where the agent
+  owns the image, and cannot be made the one it is read from. They are
+  the same bytes: an image is named by its digest.
+- An image that is gone from the provider named is the agent's there
+  no longer, and is not pushed.
+
 It answers where the image is:
 
 ```json

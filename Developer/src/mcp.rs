@@ -77,6 +77,7 @@ pub fn all() -> Vec<Tool> {
             "push_image",
             "Push an image into the daemon's Store on a provider, where Diverge runs it from, and keep it as the calling agent's: an agent or a tool is then made from a template that names its digest, with no registry. `provider` is the provider's identity, as `list_providers` gives it. \
              `source` is where the image is pushed from: `{\"sandbox\": <name>, \"digest\": <digest>}` is an image built in a sandbox the calling agent deployed, by the sandbox's name and the digest its `build_image` answered. The sandbox writes the image out, and this tool passes on what the provider asks for: only what the provider lacks moves, so a push after a small change is small. \
+             Or `{\"provider\": <a provider's identity>, \"digest\": <digest>}` is an image the calling agent already owns on another provider, as `list_images` lists it: the daemon copies it from provider to provider itself, and picks where it reads the bytes from among every place that holds that digest. \
              Answers `digest`, the digest the image is held under, which is the one a template names and may differ from the one named where writing the image out changed it; `provider`; `platforms`; `pushed`, false where the provider held it already; and `bytes`, where anything moved. \
              The image is the calling agent's on that provider from then: `list_images` lists it.",
         ),

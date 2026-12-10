@@ -14,14 +14,20 @@
 //!    passes each ask on. The digest pushed is the digest of the image
 //!    as the sandbox wrote it out, which is the one named unless
 //!    writing it out changed its manifest.
-//! 3. **A push that ends with the image on the provider makes it the
+//! 3. **From another provider, the daemon copies the image itself**,
+//!    provider to provider, and no byte of it passes through this
+//!    tool. The daemon picks where the bytes come from, among every
+//!    place that holds that digest: the provider named is where the
+//!    agent owns the image, and cannot be made the one it is read from.
+//!    They are the same bytes, since an image is named by its digest.
+//! 4. **A push that ends with the image on the provider makes it the
 //!    agent's there**: see [`owned`](crate::owned). So does one that
 //!    found it there already, where nothing moved.
-//! 4. **This tool brought an image onto a provider only where the
+//! 5. **This tool brought an image onto a provider only where the
 //!    daemon said it was not there before the push**, and the push then
 //!    put it there. Where the daemon could not say, it is taken to have
 //!    been there: this tool never removes what it may not have brought.
-//! 5. **Any other end is the tool's error, in words**, and nothing is
+//! 6. **Any other end is the tool's error, in words**, and nothing is
 //!    kept. Where a layer did not arrive whole, that is what is said,
 //!    and not only that the provider found the image malformed.
 
@@ -30,7 +36,8 @@ use std::sync::Arc;
 use diverge_sdk::daemon::endpoints::images::push::client::execute::execute;
 use diverge_sdk::daemon::endpoints::images::push::client::request::{Frame as Request, Source as From};
 use diverge_sdk::daemon::endpoints::images::push::server::response::Frame as Answer;
-use diverge_sdk::provider::client::OciStore;
+use diverge_sdk::provider::client::{Manifest, OciStore};
+use diverge_sdk::shared::containers::oci::prove::request::Request as Proving;
 use diverge_sdk::shared::containers::request::Image;
 use futures_util::StreamExt as _;
 use serde::Deserialize;
@@ -43,7 +50,7 @@ use crate::relay::{self, Relay, Sandbox};
 use crate::sandboxes::{ATTACHED, Owner, Which};
 use crate::state::Shared;
 use crate::store::failed;
-use crate::sync::{self, Seen};
+use crate::sync::{self, Seen, Verdict};
 
 /// `push_image`'s parameters.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -58,7 +65,7 @@ pub struct Push {
 
 /// Where an image is pushed from: rule 1.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum Source {
     /// A sandbox of the calling agent's, where the image was built.
     Sandbox {
@@ -68,6 +75,37 @@ pub enum Source {
         /// `build_image` answered, or one its `list_images` lists.
         digest: String,
     },
+    /// Another provider, where the calling agent owns the image.
+    Provider {
+        /// That provider, by its identity.
+        provider: Provider,
+        /// The image, by its digest, as `list_images` gives it.
+        digest: String,
+    },
+}
+
+/// Nobody's images: what answers a provider where the daemon is the
+/// source, and so nothing is asked of whoever pushes.
+struct Nobody;
+
+impl OciStore for Nobody {
+    type Blob = futures_util::stream::Empty<bytes::Bytes>;
+
+    async fn holds(&self, _image: &Image) -> Option<String> {
+        None
+    }
+
+    async fn manifest(&self, _image: &Image, _digest: &str) -> Option<Manifest> {
+        None
+    }
+
+    async fn blob(&self, _image: &Image, _digest: &str) -> Option<Self::Blob> {
+        None
+    }
+
+    async fn prove(&self, _image: &Image, _request: &Proving) -> Option<[u8; 32]> {
+        None
+    }
 }
 
 /// What is wrong with `digest` as it is written, if anything.
@@ -81,7 +119,7 @@ pub fn unnamed(provider: &Provider) -> Option<String> {
     (provider.issuer.is_empty() || provider.subject.is_empty()).then(|| "`provider` is a provider's identity: its `issuer` and its `subject`, neither empty".to_string())
 }
 
-/// How a push ended well: rule 3.
+/// How a push ended well: rule 4.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Landed {
     /// The digest the image is held under.
@@ -95,7 +133,7 @@ pub struct Landed {
     pub pushed: bool,
 }
 
-/// Why a push did not end with the image on the provider: rule 5, in
+/// Why a push did not end with the image on the provider: rule 6, in
 /// the daemon's word for it.
 fn why(answer: Option<Result<Answer, String>>, platforms: &[String]) -> String {
     match answer {
@@ -116,7 +154,7 @@ fn why(answer: Option<Result<Answer, String>>, platforms: &[String]) -> String {
 
 /// Push the image `digest`, of `platforms`, to `provider`, with `store`
 /// answering what the provider asks where `from` is the client: the
-/// daemon's `images::push`, read to its end. Rules 3 and 5.
+/// daemon's `images::push`, read to its end. Rules 4 and 6.
 pub async fn pushed<O: OciStore + 'static>(state: &Shared, provider: &Provider, digest: &str, platforms: &[String], from: From, store: Arc<O>) -> Result<Landed, String> {
     let request = &Request { provider: sync::identity(provider), image: Image { digest: digest.to_string(), references: Vec::new() }, source: from, platforms: platforms.to_vec(), relay: None };
     let mut answers = state
@@ -137,13 +175,13 @@ pub async fn pushed<O: OciStore + 'static>(state: &Shared, provider: &Provider, 
     }
 }
 
-/// The image that landed is `whose`, on `provider`: rules 3 and 4.
+/// The image that landed is `whose`, on `provider`: rules 4 and 5.
 /// `was_there` is whether the daemon said it was there before the push.
 pub async fn kept(state: &Shared, whose: Whose<'_>, provider: &Provider, landed: &Landed, was_there: bool, origin: &Value) -> Result<(), String> {
     let mut transaction = state.store.pool(&state.client).await?.begin().await.map_err(failed)?;
     owned::lock(&mut transaction, provider, &landed.digest).await?;
     owned::keep(&mut transaction, whose, provider, &landed.digest, &landed.platforms, landed.bytes, origin).await?;
-    // Rule 4.
+    // Rule 5.
     if landed.pushed && !was_there {
         owned::bring(&mut transaction, provider, &landed.digest).await?;
     }
@@ -176,11 +214,11 @@ async fn from_sandbox(state: &Shared, owner: &Owner, provider: &Provider, name: 
     // The export is held until this ends, however it ends: dropped, the sandbox removes it.
     let export = relay::open(&*sandbox, digest).await.map_err(|why| format!("the sandbox {name} did not write the image out: {why}"))?;
     let stated = &export.stated;
-    // Rule 4, before anything moves.
+    // Rule 5, before anything moves.
     let was_there = !matches!(sync::seen(state, provider, &stated.digest).await, Seen::NotFound);
     let relay = Relay::new(sandbox, stated);
     let landed = pushed(state, provider, &stated.digest, std::slice::from_ref(&stated.platform), From::Client, relay.clone()).await.map_err(|why| {
-        // Rule 5.
+        // Rule 6.
         match relay.failure() {
             Some(first) => format!("the image {} was not pushed: {first}. The provider then said: {why}", stated.digest),
             None => format!("the image {} was not pushed: {why}", stated.digest),
@@ -191,7 +229,36 @@ async fn from_sandbox(state: &Shared, owner: &Owner, provider: &Provider, name: 
     Ok(answered(provider, &landed))
 }
 
-/// `push_image`: rules 1 to 5.
+/// Rule 3: the image `digest`, which `owner` has on the provider
+/// `from`, copied to `provider` and kept as `owner`'s there too.
+async fn from_provider(state: &Shared, owner: &Owner, provider: &Provider, from: &Provider, digest: &str) -> Result<Value, String> {
+    let whose = Whose { namespace: register::namespace()?, owner };
+    if from == provider {
+        return Err("the image is pushed from one provider to another, and `source` names the provider it is pushed to".to_string());
+    }
+    // Rule 1.
+    let unowned = || format!("this agent owns no image {digest} on the provider {} of {}: `list_images` lists the ones it owns", from.subject, from.issuer);
+    let image = owned::held(state.store.pool(&state.client).await?, whose, from, digest).await?.ok_or_else(unowned)?;
+    // One that is gone from there is the agent's no longer.
+    let Some((image, verdict)) = sync::synchronize(state, vec![image]).await?.into_iter().next() else {
+        return Err(format!("the image {digest} is gone from the provider {} of {}, and is this agent's there no longer", from.subject, from.issuer));
+    };
+    // What its provider holds of it now, or what was last known where it cannot be asked.
+    let platforms = match verdict {
+        Verdict::Live(facts) => facts.platforms,
+        _ => image.platforms,
+    };
+    if platforms.is_empty() {
+        return Err(format!("nothing is known of which platforms the image {digest} has, so there is nothing to ask the daemon to copy: its provider cannot be asked now"));
+    }
+    // Rule 5, before anything moves.
+    let was_there = !matches!(sync::seen(state, provider, digest).await, Seen::NotFound);
+    let landed = pushed(state, provider, digest, &platforms, From::Daemon, Arc::new(Nobody)).await.map_err(|why| format!("the image {digest} was not pushed: {why}"))?;
+    kept(state, whose, provider, &landed, was_there, &json!({ "provider": { "issuer": from.issuer, "subject": from.subject } })).await?;
+    Ok(answered(provider, &landed))
+}
+
+/// `push_image`: rules 1 to 6.
 pub async fn push(state: &Shared, owner: Owner, parameters: Push) -> Result<Value, String> {
     if let Some(why) = unnamed(&parameters.provider) {
         return Err(why);
@@ -202,6 +269,12 @@ pub async fn push(state: &Shared, owner: Owner, parameters: Push) -> Result<Valu
                 return Err(why);
             }
             from_sandbox(state, &owner, &parameters.provider, sandbox, digest).await
+        }
+        Source::Provider { provider, digest } => {
+            if let Some(why) = unnamed(provider).or_else(|| refused(digest)) {
+                return Err(why);
+            }
+            from_provider(state, &owner, &parameters.provider, provider, digest).await
         }
     }
 }
@@ -219,8 +292,10 @@ mod tests {
         let provider = json!({ "issuer": "https://identity.diverge.network", "subject": "ronald.provider" });
         let push: Push = serde_json::from_value(json!({ "provider": provider, "source": { "sandbox": "main", "digest": digest() } })).expect("a push");
         assert!(matches!(&push.source, Source::Sandbox { sandbox, .. } if sandbox == "main"));
-        // A source is one thing, named whole.
-        for source in [json!({}), json!({ "sandbox": "main" }), json!({ "digest": digest() }), json!("main")] {
+        let mirrored: Push = serde_json::from_value(json!({ "provider": provider, "source": { "provider": { "issuer": "i", "subject": "other" }, "digest": digest() } })).expect("a push");
+        assert!(matches!(&mirrored.source, Source::Provider { provider, .. } if provider.subject == "other"));
+        // A source is one thing, named whole, and one kind of thing.
+        for source in [json!({}), json!({ "sandbox": "main" }), json!({ "digest": digest() }), json!("main"), json!({ "sandbox": "main", "provider": provider, "digest": digest() }), json!({ "provider": "other", "digest": digest() })] {
             assert!(serde_json::from_value::<Push>(json!({ "provider": provider, "source": source })).is_err(), "{source}");
         }
         assert!(serde_json::from_value::<Push>(json!({ "source": { "sandbox": "main", "digest": digest() } })).is_err());
