@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::page::{self, Asked};
 use crate::state::Shared;
-use crate::{NAME, caller, databases, delete, dependencies, deploy, exec, http, image, images, instances, logs, merge, message, providers, push, register, registry, requests, sign_in, templates};
+use crate::{NAME, caller, databases, delete, dependencies, deploy, exec, http, image, images, instances, logs, merge, message, providers, push, register, registry, requests, sign_in, templates, usage};
 
 /// `list_github_accounts`' parameters.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -44,7 +44,7 @@ pub struct Remove {
 }
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 52] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account", "create_agent_template", "get_agent_template", "list_agent_templates", "delete_agent_template", "create_standalone_tool_template", "get_standalone_tool_template", "list_standalone_tool_templates", "delete_standalone_tool_template", "create_agent_instance", "get_agent_instance", "list_agent_instances", "delete_agent_instance", "get_agent_instance_self", "create_standalone_tool_instance", "get_standalone_tool_instance", "list_standalone_tool_instances", "delete_standalone_tool_instance", "attach_standalone_tool_instance", "detach_standalone_tool_instance", "get_tool_instance_developer", "get_dependency_tool", "list_dependency_tools", "exec", "api_request", "frontend_request", "logs", "get_image_info", "get_image_readme", "get_image_schema", "message_agent_chat", "message_agent_structured_decision", "list_databases", "query_database", "delete_database", "list_requests", "answer_request"];
+pub const NAMES: [&str; 57] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account", "create_agent_template", "get_agent_template", "list_agent_templates", "delete_agent_template", "create_standalone_tool_template", "get_standalone_tool_template", "list_standalone_tool_templates", "delete_standalone_tool_template", "create_agent_instance", "get_agent_instance", "list_agent_instances", "delete_agent_instance", "get_agent_instance_self", "create_standalone_tool_instance", "get_standalone_tool_instance", "list_standalone_tool_instances", "delete_standalone_tool_instance", "attach_standalone_tool_instance", "detach_standalone_tool_instance", "get_tool_instance_developer", "get_dependency_tool", "list_dependency_tools", "exec", "api_request", "frontend_request", "logs", "get_image_info", "get_image_readme", "get_image_schema", "message_agent_chat", "message_agent_structured_decision", "list_databases", "query_database", "delete_database", "list_requests", "answer_request", "start_usage_tracker", "stop_usage_tracker", "get_usage_tracker", "list_usage_trackers", "list_usage_samples"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -309,6 +309,29 @@ pub fn all() -> Vec<Tool> {
             "answer_request",
             "Answer one pending request that something the calling agent owns made of this Developer tool: `id`, as `list_requests` lists it. The answer is `text`, where it is only text, or `content`, content blocks; not both. The maker's program receives it as the request's one answer. A request has one answer: one that was answered or withdrawn first is not answered again, and that is this tool's error. A request whose maker the calling agent does not own is answered as though it were not there. Answers `answered`, true, and `from`, who made it.",
         ),
+        tool::<usage::Start>(
+            "start_usage_tracker",
+            "Start tracking the memory and the disk that something the calling agent owns is using. `of` names it: `{\"type\": \"agent\", \"template\", \"index\"}`, an agent the calling agent made; `{\"type\": \"standalone_tool\", \"template\", \"index\"}`, a standalone tool it made; or `{\"type\": \"dependency_tool\", \"template\", \"owner\"}`, a dependency tool that an agent it made declares. `duration_seconds` is how long the tracker runs, from 1 to 3600. `interval_seconds` is how often it asks, from 1 to 60, 5 where absent. \
+             The daemon answers what a container is using at the instant it is asked, and keeps nothing of it: the tracker asks again and again, and keeps each answer as a sample. Asking starts nothing and keeps nothing running: a container that is not up is a sample that says so, with no count, so a lazy tool is counted only while it is up. One thing has one running tracker of an agent's: starting another stops the first, and `replaced` says which. An agent has at most 16 running at once. \
+             Answers the tracker: `tracker`, its number; `of`; `state`, `running`; `started` and `ends`. `stop_usage_tracker` stops it sooner, `get_usage_tracker` reads its statistics while it runs and after, and `list_usage_samples` reads the samples themselves.",
+        ),
+        tool::<usage::One>(
+            "stop_usage_tracker",
+            "Stop a usage tracker the calling agent started, by `tracker`, its number, before its time runs out, and answer it with its statistics, as `get_usage_tracker` answers one. One that ended already is answered as it ended. What it kept stays, and is still read.",
+        ),
+        tool::<usage::One>(
+            "get_usage_tracker",
+            "One usage tracker the calling agent started, by `tracker`, its number, running or ended, with the statistics of what it has kept so far. It says `of`, what it tracks; `state`, `running` or `ended`; `started`, and `ends` or `ended` with `ended_because`; `interval_seconds`; `polls`, how many times it asked; and `not_deployed_polls`, how many of those found no container running. \
+             `memory` and `disk` are the statistics of each count, in bytes: `samples`, how many times it was counted; `min`, `max` and `max_at`, when the most was counted; `mean`, `p50` and `p95`; `first` and `last`, so that growth over the run is seen; `allotted`, what the thing may use, which is what its image asks for and what its template adds; and `peak_of_allotted`, the most counted as a part of that, from 0. A count the provider does not take is `unsupported`. Memory is what the provider counts the container as holding, and disk what the container wrote to its own writable layer: not its image, and not a volume.",
+        ),
+        tool::<usage::List>(
+            "list_usage_trackers",
+            "The usage trackers the calling agent started, and no other agent's, as `trackers`, oldest first, each as `get_usage_tracker` answers one without its statistics. An agent keeps its last 100 ended trackers: an older one is forgotten, with its samples, when a new one is started. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `tracker` answered. `before` asks for the page that ends just before one.",
+        ),
+        tool::<usage::Samples>(
+            "list_usage_samples",
+            "The samples of a usage tracker the calling agent started, by `tracker`, its number, as `samples`, in the order they were taken: each with `n`, its number from 1; `at`, when; `deployed`, whether a container was running; and `memory` and `disk`, in bytes, each where it was counted. `count` is how many to answer at most, from 1 to 1000, 1000 where absent. `more_after` says there are more: ask again with `after` the last `n` answered. `before` asks for the page that ends just before one, so `before` alone, past the last, asks for the newest.",
+        ),
     ]
 }
 
@@ -382,6 +405,11 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObje
             "delete_database" => databases::delete(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             "list_requests" => requests::list(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             "answer_request" => requests::answer(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "start_usage_tracker" => usage::start(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "stop_usage_tracker" => usage::halt(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "get_usage_tracker" => usage::get(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "list_usage_trackers" => usage::list(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "list_usage_samples" => usage::list_samples(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             _ => return Err(format!("there is no tool named {name}")),
         })
     }

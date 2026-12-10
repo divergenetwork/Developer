@@ -66,6 +66,7 @@ mod store;
 mod sync;
 mod target;
 mod templates;
+mod usage;
 
 use std::io::Write as _;
 use std::sync::Arc;
@@ -130,6 +131,8 @@ async fn serve() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         reaper::wake(&owed);
+        // The usage trackers that were running go on.
+        usage::resume(&owed);
     });
     let mcp = StreamableHttpService::new(move || Ok(mcp::Server(state.clone())), Arc::new(sessions), StreamableHttpServerConfig::default());
     let app = axum::Router::new().route("/register", axum::routing::post(register::register)).nest_service("/mcp", mcp).merge(api);

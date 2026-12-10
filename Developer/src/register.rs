@@ -60,6 +60,13 @@ fn same(creator: &Creator, template: &str, which: &Which) -> bool {
     }
 }
 
+/// What names this tool among every Developer tool that shares its
+/// database: its template, and which tool of that template it is.
+pub fn this_tool() -> Result<String, String> {
+    let request = registered()?;
+    Ok(format!("{}\n{}", request.template, serde_json::to_string(&request.which).unwrap_or_default()))
+}
+
 /// Whether `creator`, who made a record on the daemon, is this tool
 /// itself.
 pub fn is_this_tool(creator: &Creator) -> bool {
@@ -165,18 +172,18 @@ fn permissions(arguments: &Arguments, template: &str) -> Vec<Grant> {
         Grant::AgentsTemplates(agents_templates::Permission::Over { actions: vec![agents_templates::Over::Get, agents_templates::Over::Arguments, agents_templates::Over::List, agents_templates::Over::Delete], within: agents_templates::Within::Only(own.clone()) }),
         Grant::Agents(agents::Permission::Make(vec![agents::Make::Create])),
         Grant::Agents(agents::Permission::Tags { actions: vec![Tagging::Tag], within: agents::Within::Any, tags: permission::Within::Only(mine.clone()) }),
-        Grant::Agents(agents::Permission::Over { actions: vec![agents::Over::Get, agents::Over::List, agents::Over::Edit, agents::Over::Delete, agents::Over::Message, agents::Over::Logs, agents::Over::Exec], within: agents::Within::Only(own.clone()) }),
+        Grant::Agents(agents::Permission::Over { actions: vec![agents::Over::Get, agents::Over::List, agents::Over::Edit, agents::Over::Delete, agents::Over::Message, agents::Over::Logs, agents::Over::Exec, agents::Over::Usage], within: agents::Within::Only(own.clone()) }),
         Grant::StandaloneToolsTemplates(templates::Permission::Tags { actions: vec![Tagging::Tag], within: templates::Within::Any, tags: permission::Within::Only(mine.clone()) }),
         Grant::StandaloneToolsTemplates(templates::Permission::Over { actions: vec![templates::Over::Get, templates::Over::Arguments, templates::Over::List, templates::Over::Delete], within: templates::Within::Only(own.clone()) }),
         Grant::StandaloneTools(standalone_tools::Permission::Tags { actions: vec![Tagging::Tag], within: standalone_tools::Within::Any, tags: permission::Within::Only(mine.clone()) }),
         Grant::StandaloneTools(standalone_tools::Permission::Over {
-            actions: vec![standalone_tools::Over::Get, standalone_tools::Over::List, standalone_tools::Over::Attach, standalone_tools::Over::Detach, standalone_tools::Over::Delete, standalone_tools::Over::Exec, standalone_tools::Over::Api, standalone_tools::Over::Frontend, standalone_tools::Over::Logs],
+            actions: vec![standalone_tools::Over::Get, standalone_tools::Over::List, standalone_tools::Over::Attach, standalone_tools::Over::Detach, standalone_tools::Over::Delete, standalone_tools::Over::Exec, standalone_tools::Over::Api, standalone_tools::Over::Frontend, standalone_tools::Over::Logs, standalone_tools::Over::Usage],
             within: standalone_tools::Within::Only(own.clone()),
         }),
         Grant::StandaloneTools(standalone_tools::Permission::Over { actions: vec![standalone_tools::Over::Get], within: standalone_tools::Within::Itself }),
         Grant::DependencyTools(dependency_tools::Permission::Tags { actions: vec![Tagging::Tag], within: dependency_tools::Within::Any, tags: permission::Within::Only(mine.clone()) }),
         Grant::DependencyTools(dependency_tools::Permission::Over {
-            actions: vec![dependency_tools::Over::Get, dependency_tools::Over::List, dependency_tools::Over::Arguments, dependency_tools::Over::Exec, dependency_tools::Over::Api, dependency_tools::Over::Frontend, dependency_tools::Over::Logs],
+            actions: vec![dependency_tools::Over::Get, dependency_tools::Over::List, dependency_tools::Over::Arguments, dependency_tools::Over::Exec, dependency_tools::Over::Api, dependency_tools::Over::Frontend, dependency_tools::Over::Logs, dependency_tools::Over::Usage],
             within: dependency_tools::Within::Only(own.clone()),
         }),
         Grant::DependencyTools(dependency_tools::Permission::Over { actions: vec![dependency_tools::Over::Get], within: dependency_tools::Within::Itself }),
@@ -260,14 +267,14 @@ mod tests {
             json!({ "agents_templates": { "actions": ["get", "arguments", "list", "delete"], "within": mine } }),
             json!({ "agents": ["create"] }),
             json!({ "agents": { "actions": ["tag"], "within": "any", "tags": [own] } }),
-            json!({ "agents": { "actions": ["get", "list", "edit", "delete", "message", "logs", "exec"], "within": mine } }),
+            json!({ "agents": { "actions": ["get", "list", "edit", "delete", "message", "logs", "exec", "usage"], "within": mine } }),
             json!({ "standalone_tools_templates": { "actions": ["tag"], "within": "any", "tags": [own] } }),
             json!({ "standalone_tools_templates": { "actions": ["get", "arguments", "list", "delete"], "within": mine } }),
             json!({ "standalone_tools": { "actions": ["tag"], "within": "any", "tags": [own] } }),
-            json!({ "standalone_tools": { "actions": ["get", "list", "attach", "detach", "delete", "exec", "api", "frontend", "logs"], "within": mine } }),
+            json!({ "standalone_tools": { "actions": ["get", "list", "attach", "detach", "delete", "exec", "api", "frontend", "logs", "usage"], "within": mine } }),
             json!({ "standalone_tools": { "actions": ["get"], "within": "self" } }),
             json!({ "dependency_tools": { "actions": ["tag"], "within": "any", "tags": [own] } }),
-            json!({ "dependency_tools": { "actions": ["get", "list", "arguments", "exec", "api", "frontend", "logs"], "within": mine } }),
+            json!({ "dependency_tools": { "actions": ["get", "list", "arguments", "exec", "api", "frontend", "logs", "usage"], "within": mine } }),
             json!({ "dependency_tools": { "actions": ["get"], "within": "self" } }),
             json!({ "postgres_compartments": { "actions": ["tag"], "within": "any", "tags": [own] } }),
             json!({ "postgres_compartments": { "actions": ["get", "list", "connect", "delete"], "within": mine } }),

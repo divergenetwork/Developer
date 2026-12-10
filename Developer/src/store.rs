@@ -38,7 +38,7 @@ use crate::page::{self, Asked};
 
 /// Every statement that makes the table, in order; each `if not
 /// exists`, so ensuring it again changes nothing.
-const STATEMENTS: [&str; 8] = [
+const STATEMENTS: [&str; 11] = [
     "create table if not exists github_accounts (
         namespace text not null,
         id bigint not null,
@@ -58,6 +58,11 @@ const STATEMENTS: [&str; 8] = [
     crate::made::TEMPLATES,
     crate::made::NAMES,
     crate::made::CREATED,
+    // The usage trackers its agents started, and their samples: see
+    // `usage`.
+    crate::usage::TRACKERS,
+    crate::usage::OWNERS,
+    crate::usage::SAMPLES,
 ];
 
 /// How many connections the pool has at most.

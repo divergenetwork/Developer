@@ -73,13 +73,10 @@ fn answered(part: Part, mut document: Value, digest: &str, platforms: &[String])
     }
 }
 
-/// One of the three tools: rules 1 to 4.
-pub async fn get(state: &Shared, part: Part, parameters: One) -> Result<Value, String> {
-    let digest = parameters.digest.trim().to_string();
-    if let Some(why) = refused(&digest) {
-        return Err(why);
-    }
-    let request = &Request { image: Image { digest: digest.clone(), references: parameters.references }, platforms: None, ignore: Vec::new(), relay: None };
+/// The document of the image `digest`, whole, as JSON, and the
+/// platforms it was found for: rules 3 and 4.
+pub async fn document(state: &Shared, digest: &str, references: Vec<Reference>) -> Result<(Value, Vec<String>), String> {
+    let request = &Request { image: Image { digest: digest.to_string(), references }, platforms: None, ignore: Vec::new(), relay: None };
     // A refusal is an answer, and is not asked for twice.
     let reading = state
         .daemon
@@ -99,12 +96,22 @@ pub async fn get(state: &Shared, part: Part, parameters: One) -> Result<Value, S
     let info = reading.info_frame().await;
     let _ = reading.cancel().await;
     match info.map_err(|error| format!("the document of the image {digest} was not read: {error}"))? {
-        Info::Info(document) => Ok(answered(part, serde_json::to_value(&document).unwrap_or_default(), &digest, &platforms)),
+        Info::Info(document) => Ok((serde_json::to_value(&document).unwrap_or_default(), platforms)),
         // Rule 4.
         Info::Missing => Err(format!("the image {digest} has no `/.diverge/DIVERGE.md`: it is no agent and no tool")),
         Info::TooLarge => Err(format!("the `/.diverge/DIVERGE.md` of the image {digest} is larger than a document may be")),
         Info::Error(error) => Err(format!("the document of the image {digest} was not read: {}", error.0)),
     }
+}
+
+/// One of the three tools: rules 1 to 4.
+pub async fn get(state: &Shared, part: Part, parameters: One) -> Result<Value, String> {
+    let digest = parameters.digest.trim().to_string();
+    if let Some(why) = refused(&digest) {
+        return Err(why);
+    }
+    let (document, platforms) = document(state, &digest, parameters.references).await?;
+    Ok(answered(part, document, &digest, &platforms))
 }
 
 #[cfg(test)]

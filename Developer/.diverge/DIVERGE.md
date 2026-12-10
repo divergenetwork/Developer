@@ -47,8 +47,8 @@ It does five things:
 - **It makes what was built, and acts on it.** An agent makes agent
   templates, agents, standalone tool templates and standalone tools
   from its images. It then runs commands in them, asks their APIs,
-  messages them, reads their logs and their databases, and answers the
-  questions they ask. See
+  messages them, reads their logs and their databases, answers the
+  questions they ask, and tracks the memory and the disk they use. See
   [What an agent develops](#what-an-agent-develops).
 - **It keeps GitHub accounts**, for one **namespace**: each signed in
   by a person the tool asks. They are what a sandbox clones, pushes and
@@ -136,6 +136,11 @@ it.
 | `delete_database` | deletes one, where the daemon lets it be deleted |
 | `list_requests` | the pending requests that what the calling agent owns has made of this tool |
 | `answer_request` | answers one of them |
+| `start_usage_tracker` | starts tracking the memory and the disk that something the calling agent owns is using |
+| `stop_usage_tracker` | stops one before its time runs out, and answers its statistics |
+| `get_usage_tracker` | one tracker, running or ended, with the statistics of what it kept |
+| `list_usage_trackers` | the trackers the calling agent started |
+| `list_usage_samples` | the samples of one, in the order they were taken |
 | `list_registry_accounts` | the accounts the registry tools may act as |
 | `list_registry_repositories` | the repositories an account has at the registry |
 | `create_registry_repository` | makes a repository at the registry, in an account's namespace |
@@ -484,8 +489,8 @@ image.
   the agent whose own it is, by that agent's `template` and `index`.
   `owner` is absent for one that agents share.
 
-`exec`, `logs`, the two request tools and the database tools take any
-of the three, written as the daemon's own `logs` writes one:
+`exec`, `logs`, `start_usage_tracker`, the two request tools and the
+database tools take any of the three, written as the daemon's own `logs` writes one:
 
 ```json
 { "type": "agent", "template": "…", "index": 0 }
@@ -663,6 +668,44 @@ the agent that develops it.
 - **Each call listens anew**, for up to 5 seconds, and answers what
   was pending then: the daemon keeps no list to read.
 - **A request has one answer.**
+
+### Usage trackers
+
+`start_usage_tracker`, `stop_usage_tracker`, `get_usage_tracker`,
+`list_usage_trackers` and `list_usage_samples`. The daemon answers how
+much memory and disk a container is using at the instant it is asked,
+and keeps nothing of it. A tracker asks again and again for a while,
+keeps each answer, and is read back as statistics: an agent starts
+one, runs what it is testing, and reads what that cost.
+
+- **A tracker is of one thing the calling agent owns**, named by `of`,
+  and is the agent's that started it.
+- **It runs for `duration_seconds`**, at most 3600, and asks every
+  `interval_seconds`, from 1 to 60, 5 where absent. Its agent stops it
+  sooner.
+- **One thing has one running tracker of an agent's.** Starting
+  another stops the first. An agent has at most 16 running at once.
+- **Asking is no use of the container.** It starts nothing, and keeps
+  nothing from being stopped as idle. A container that is not running
+  is a sample that says so, with no count: a lazy tool is counted only
+  while it is up.
+- **The statistics**, of `memory` and of `disk`, in bytes: `samples`,
+  `min`, `max` and `max_at`, `mean`, `p50` and `p95`, `first` and
+  `last`; `allotted`, what the thing may use, which is what its image
+  asks for and what its template adds; and `peak_of_allotted`, the
+  most counted as a part of that.
+- **What is counted is the provider's measure.** Memory is what the
+  provider counts the container as holding. Disk is what the container
+  wrote to its own writable layer: not its image, and not a volume. A
+  count the provider does not take is `unsupported`.
+- **A thing that is gone ends its tracker**, which says why. What was
+  kept is still read.
+- **A tracker outlives this tool's container.** It is kept in the
+  database, and one that was running when the container stopped goes
+  on when it next starts, with no samples of the time between. While
+  one runs, this tool holds a list open on the daemon, which keeps its
+  own container from being stopped as idle.
+- **An agent keeps its last 100 ended trackers.**
 
 ## The registry
 
@@ -929,6 +972,9 @@ template, agent, standalone tool template and standalone tool, the
 agent that owns it; and, apart, which templates this tool itself
 created on the daemon.
 
+**The usage trackers its agents started**, in the same database, each
+with its samples.
+
 - **A new release of this tool owns nothing.** The database is the
   image's, so a Developer tool of another digest has another, empty
   one. Images pushed through an older release stay on their providers,
@@ -979,11 +1025,11 @@ Of the daemon:
   - over the agent templates and the standalone tool templates that
     carry it: `get`, `arguments`, `list` and `delete`;
   - over the agents that carry it: `get`, `list`, `edit`, `delete`,
-    `message`, `logs` and `exec`;
+    `message`, `logs`, `exec` and `usage`;
   - over the standalone tools that carry it: `get`, `list`, `attach`,
-    `detach`, `delete`, `exec`, `api`, `frontend` and `logs`;
+    `detach`, `delete`, `exec`, `api`, `frontend`, `logs` and `usage`;
   - over the dependency tools that carry it: `get`, `list`,
-    `arguments`, `exec`, `api`, `frontend` and `logs`;
+    `arguments`, `exec`, `api`, `frontend`, `logs` and `usage`;
   - over the databases that carry it: `get`, `list`, `connect` and
     `delete`.
 - **To read itself:** `get` over the standalone tool, or the

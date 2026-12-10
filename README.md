@@ -35,7 +35,11 @@ lists, queries and deletes the Postgres databases with
 result may be put into a table of another database, which is how data
 is moved from one version to the next. `list_requests` and
 `answer_request` answer the questions that what it owns asks of
-Developer. `get_image_info`, `get_image_readme` and
+Developer. `start_usage_tracker` asks the daemon, every few seconds
+for up to an hour, how much memory and disk one of them is using, and
+`get_usage_tracker` answers the statistics of that: the peak, the
+mean, the percentiles, and the peak as a part of what the thing was
+allotted. `get_image_info`, `get_image_readme` and
 `get_image_schema` read any image's document. An agent owns what it
 made through Developer, and the dependency tools that agents it made
 declare; every tool but the three image tools acts on what the caller
