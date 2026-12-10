@@ -5,6 +5,11 @@ develop all four images and test every behaviour that `TOOLS.md` does not itself
 A person signs a GitHub account in after each rebuild of Developer, signs a registry account in once,
 and holds the rights a release needs.
 
+**Out of date in one part.** After this was written, pushing moved: `push_image`, `list_providers`,
+`list_images`, `merge_images` and `delete_image` are Developer's, the sandbox serves an API for
+them, and the sandbox's `publish_image` and Developer's `/api/registry-credentials` are gone. The
+steps below that name those as the sandbox's describe the source as it was.
+
 Nothing was run: this is from reading the source on 2026-12-09. Nothing marked `new` or `changed` in
 `TOOLS.md` is built. P1 and P2 are eager puppets in a run (`create_puppet`, `start_autonomous_run`).
 

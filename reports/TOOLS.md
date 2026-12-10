@@ -52,12 +52,14 @@ tool, reads the answer, and decides the next call.
 | `persist_path`, `list_persisted_paths`, `delete_persisted_path` | exists | Keeps a directory across restarts of the sandbox. |
 | `build_image` | exists | Builds an image from a Containerfile, with `build_args`, and answers its digest. |
 | `run_in_image` | new | Runs a command in the files of any image, a base image or one built here, with directories of the sandbox mounted. It is how unit tests, a compile check and `--schema` are run: the sandbox has no toolchain, and no Containerfile here has a test stage. It is no container of its own: the command shares the sandbox's network. An image with a toolchain is large, and is asked for with `extra_disk` at `deploy_sandbox`. `timeout_seconds` is required. |
-| `list_images` | exists | Lists what was built. |
-| `list_providers` | exists | The providers an image can be pushed to, each as the `issuer` and `subject` that `push_image` takes. |
-| `push_image` | changed | Pushes a built image into a provider's Store. It answers the digest the image is held under there: that one, and not `build_image`'s, is what is deployed and what is pinned in another image's source. **New:** the sandbox tells its Developer each digest it built and pushed. A sandbox made with no Developer tells nobody. |
-| `publish_image` | exists | Publishes a pushed image to the registry. |
+| `list_images` | exists | Lists what was built, a page at a time. |
 | `image_cache_size`, `clear_image_cache` | exists | Measures and empties the build cache. |
 | `buildah_version`, `buildah_info` | exists | What buildah is there. |
+
+**The sandbox pushes and publishes nothing.** Pushing is Developer's,
+below, and an image is published by its repository's GitHub workflow.
+The sandbox serves an API to the Developer tool it was made with,
+which is how that tool has an image out of it (exists).
 
 **The sandbox's image becomes eager** (changed), so that it runs for as
 long as it is attached to its agent. Today it is lazy, and is stopped
@@ -76,8 +78,18 @@ what carries work across a restart.
 | `delete_registry_repository` | new: deletes a repository a test made at the registry. |
 | `whoami` | new: Developer's own `template` and `index`, the calling agent's, and Developer's tags. They are what an image under test is given where it names who to ask or which Developer to use. |
 
-Developer's API gains one route (changed): the one a sandbox tells its
-pushes to.
+### In Developer: images (all exist)
+
+Developer pushes, and so knows whose each image is: **an agent owns an
+image on a provider where it pushed it there through Developer.**
+
+| Tool | What it does |
+|---|---|
+| `list_providers` | The providers an image can be pushed to, each as the `issuer` and `subject` that `push_image` takes. |
+| `push_image` | Pushes an image to a provider and keeps it as the calling agent's. Its `source` is a sandbox the agent deployed, by name and the digest a build answered, or another provider where the agent owns the image. It answers the digest the image is held under: that one, and not `build_image`'s, is what is deployed and what is pinned in another image's source. |
+| `list_images` | The calling agent's images, each asked of its provider as it is listed: accessible, settling, or inaccessible with why. One that is gone is forgotten then. |
+| `merge_images` | One image of the platforms of several the agent owns. One entry that takes some of an image's platforms splits them off. |
+| `delete_image` | Deletes an image the agent owns, or drops platforms from it. It leaves a provider only where the agent is its last owner and Developer brought it there. |
 
 ### In Developer: what is under test (all new)
 
@@ -90,7 +102,8 @@ A **target** is one of:
 
 A target is **the caller's own** where any of these is so:
 1. the caller deployed it here;
-2. its image is one a sandbox of the caller's built and pushed;
+2. its image is one the caller owns: one it pushed through Developer,
+   from a sandbox of its own;
 3. an agent that is the caller's own declares it as a dependency;
 4. something that is the caller's own created it, as the daemon records;
 5. it was the caller's own before, by any of these: Developer's tag
@@ -331,3 +344,8 @@ daemon's API.
 | 2 | Messenger, Python-Agent, the three model agents and the Grok Bot passed. Developer, the network tools, Objective-Superintelligence and Puppeteer failed narrowly. Two claims could not be built as written. | A dependency is never given a provider: rule 7. A puppet is said not to be the caller's own, and what was own stays own. `delete_deployment` reaches any own target. `ask_person` may name a tool. Developer listens only while it is asked to. `deploy_sandbox` takes a provider. The restart of an agent's dependency tool. A second tag for messaging. Grants to see anything and who created it. More fixtures, and more said under what no toolset does. |
 | 3 | The network tools, Objective-Superintelligence and Puppeteer passed. Developer failed by one behaviour that was neither tested nor listed. Two claims about restarts were wrong. | A provider that cannot take a push is listed as not testable. The restart of an agent's dependency tool says what is kept and what is new. A sandbox is not restarted by its own `bash`. `answer_next_request` answers at once; `list_requests` has `listen_seconds`. |
 | 4 | All ten repositories that have source pass, each confirmed against this text, and every tool is buildable as written. Demo and Sorcerer have no source to check. | Nothing. The reports were written from this version. |
+
+After round 4, the image tools were built: `push_image`,
+`list_providers`, `list_images`, `merge_images` and `delete_image` are
+Developer's, and the sandbox's own `push_image`, `list_providers` and
+`publish_image` are gone. That was not checked by the readers above.

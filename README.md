@@ -9,7 +9,11 @@ optimized for developing Diverge agents and tools.
 | [`registry.diverge.network/diverge/developer-sandbox`](https://diverge.network/registry/diverge/developer-sandbox) | [`Developer-Sandbox`](Developer-Sandbox) | the sandbox tools and agents are developed in, and their images built in |
 
 Developer deploys a sandbox for the agent that asks, with
-`deploy_sandbox`, and deletes it again; it makes a repository at the
+`deploy_sandbox`, and deletes it again; it pushes an image built in
+one into the daemon's Store on a provider, with `push_image`, and
+keeps it as that agent's, so that `list_images` lists an agent's own
+images, `merge_images` makes one of several, and `delete_image`
+deletes one, with `list_providers` for where to push; it makes a repository at the
 registry, and names its trusted publisher, with `create_registry_repository`
 and `add_registry_publisher`, as an account `list_registry_accounts` lists; and it keeps the GitHub
 accounts a sandbox works as, for one namespace, and serves them to it
@@ -28,11 +32,11 @@ keeps a directory in the sandbox's database, so that it is put back at
 every start of its container, which is otherwise new each time;
 `build_image` builds an image from a Containerfile, with its layers
 cached, and answers the image's digest; `list_images` lists what was
-built; `list_providers` lists the providers one can be pushed to;
-`push_image` pushes an image built there into the daemon's Store on
-one of them; `image_cache_size` and `clear_image_cache` measure and
-empty the cache. An image is published to the registry by its
-repository's GitHub workflow, and not from a sandbox.
+built; `image_cache_size` and `clear_image_cache` measure and empty
+the cache. A sandbox pushes nothing itself: the Developer tool it was
+made with pushes its images, and has each from the sandbox's API. An
+image is published to the registry by its repository's GitHub
+workflow, and not from a sandbox.
 
 ## Scaffolds
 
