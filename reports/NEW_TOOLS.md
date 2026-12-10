@@ -29,6 +29,9 @@ of it.
 | `exec` | Runs a command in a container, and answers its result |
 | `api_request` | One HTTP request to a tool's API |
 | `frontend_request` | One HTTP request to a tool's frontend |
+| `get_image_info` | What an image's `DIVERGE.md` states of it, but for its schema and its text |
+| `get_image_readme` | The text of an image's `DIVERGE.md` |
+| `get_image_schema` | The schema of the arguments an image takes |
 
 - Every list is paged with `after`, `before` and `count`.
 - Standalone tools and dependency tools are separate. A dependency tool is not made here and
@@ -47,3 +50,7 @@ of it.
   `method`, `path`, `headers`, `body`. Each answers the status, the headers and the body.
 - They are plain HTTP. A WebSocket is not supported yet, and gRPC cannot be: the daemon carries
   a status, headers and a body to a tool, and no trailers.
+- The three `get_image_` tools read one image's `DIVERGE.md`, by its digest. It is three tools
+  because the schema and the text are long: `get_image_info` answers everything else it states.
+- They are for any image, and not only one the calling agent owns. Everything else here is for
+  what the caller owns.
