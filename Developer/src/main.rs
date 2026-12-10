@@ -32,6 +32,7 @@ mod arguments;
 mod caller;
 mod daemon;
 mod delete;
+mod dependencies;
 mod deploy;
 mod github;
 mod identity;
@@ -55,6 +56,7 @@ mod sign_in;
 mod state;
 mod store;
 mod sync;
+mod target;
 mod templates;
 
 use std::io::Write as _;

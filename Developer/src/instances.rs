@@ -159,7 +159,7 @@ fn unowned(kind: Kind, at: &At) -> String {
 
 /// How the daemon's deletion of an instance ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Deleted {
+pub enum Deleted {
     /// It is gone, or was gone already.
     Gone,
     /// It is working, or attached, and was not deleted.
@@ -173,7 +173,7 @@ enum Deleted {
 /// a deletion that was refused for what the instance is doing.
 macro_rules! family {
     ($name:ident, $family:ident, $kind:expr, $reference:ident, $member:ident, $record:ty, $keys:ident, $key:ty, $held:ident) => {
-        mod $name {
+        pub mod $name {
             use super::*;
 
             pub const KIND: Kind = $kind;

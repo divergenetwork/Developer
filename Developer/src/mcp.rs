@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::page::{self, Asked};
 use crate::state::Shared;
-use crate::{NAME, caller, delete, deploy, images, instances, merge, providers, push, register, registry, sign_in, templates};
+use crate::{NAME, caller, delete, dependencies, deploy, images, instances, merge, providers, push, register, registry, sign_in, templates};
 
 /// `list_github_accounts`' parameters.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -44,7 +44,7 @@ pub struct Remove {
 }
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 36] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account", "create_agent_template", "get_agent_template", "list_agent_templates", "delete_agent_template", "create_standalone_tool_template", "get_standalone_tool_template", "list_standalone_tool_templates", "delete_standalone_tool_template", "create_agent_instance", "get_agent_instance", "list_agent_instances", "delete_agent_instance", "get_agent_instance_self", "create_standalone_tool_instance", "get_standalone_tool_instance", "list_standalone_tool_instances", "delete_standalone_tool_instance", "attach_standalone_tool_instance", "detach_standalone_tool_instance", "get_tool_instance_developer"];
+pub const NAMES: [&str; 38] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account", "create_agent_template", "get_agent_template", "list_agent_templates", "delete_agent_template", "create_standalone_tool_template", "get_standalone_tool_template", "list_standalone_tool_templates", "delete_standalone_tool_template", "create_agent_instance", "get_agent_instance", "list_agent_instances", "delete_agent_instance", "get_agent_instance_self", "create_standalone_tool_instance", "get_standalone_tool_instance", "list_standalone_tool_instances", "delete_standalone_tool_instance", "attach_standalone_tool_instance", "detach_standalone_tool_instance", "get_tool_instance_developer", "get_dependency_tool", "list_dependency_tools"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -233,6 +233,14 @@ pub fn all() -> Vec<Tool> {
             "get_tool_instance_developer",
             "This Developer tool, the one the calling agent is using, as the daemon has it, whichever way the agent has it: `kind` is `standalone_tool`, one attached to the agent, or `dependency_tool`, one the agent's image declares. It takes no parameters.",
         ),
+        tool::<dependencies::One>(
+            "get_dependency_tool",
+            "One dependency tool, as the daemon has it: a tool that an agent's image declares, which the daemon makes and runs for it. It is named by `template`, its template's id, and `owner`, the agent whose own it is, by its `template` and `index`; `owner` is absent for one that agents share. It is the calling agent's to read where an agent the calling agent made declares it, whenever that tool was first started. Answers its image, its `arguments`, its `mode` and `scope`, `agents`, the agents that declare it, whether it is deployed and active, and its `run` where its container runs. An agent that has never started has declared nothing yet.",
+        ),
+        tool::<dependencies::List>(
+            "list_dependency_tools",
+            "The dependency tools that the agents the calling agent made declare, as `dependency_tools`, each as `get_dependency_tool` answers one, without its arguments. With no `agent`, each is listed once: one that several agents share is not repeated. `agent`, an agent the calling agent made, by its `template` and `index`, lists only what that agent declares, the shared ones among them. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the `template` and `owner` of the last answered. `before` asks for the page that ends just before one.",
+        ),
     ]
 }
 
@@ -290,6 +298,8 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObje
             "attach_standalone_tool_instance" => instances::attach(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             "detach_standalone_tool_instance" => instances::detach(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             "get_tool_instance_developer" => { parameters::<instances::Nothing>(arguments)?; caller::agent(meta)?; instances::developer(state).await? },
+            "get_dependency_tool" => dependencies::get(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "list_dependency_tools" => dependencies::list(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             _ => return Err(format!("there is no tool named {name}")),
         })
     }
