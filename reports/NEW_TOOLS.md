@@ -1,7 +1,7 @@
 # New tools
 
 The running list of the tools Developer is to gain, as each is decided. Where it started from
-is [`NEW_TOOLS_INIT.md`](NEW_TOOLS_INIT.md). None of these is built.
+is [`NEW_TOOLS_INIT.md`](NEW_TOOLS_INIT.md). None of these is built, but `list_providers`.
 
 A template and what is made from it are made separately: first the template, then an instance
 of it.
@@ -16,6 +16,7 @@ of it.
 | `list_agent_instances` | The agents, a page at a time |
 | `delete_agent_template` | Deletes an agent template |
 | `delete_agent_instance` | Deletes an agent |
+| `get_agent_instance_self` | The calling agent itself, as `get_agent_instance` answers one |
 | `create_standalone_tool_template` | Makes a standalone tool template |
 | `create_standalone_tool_instance` | Makes a standalone tool from a standalone tool template |
 | `get_standalone_tool_template` | One standalone tool template |
@@ -24,6 +25,9 @@ of it.
 | `list_standalone_tool_instances` | The standalone tools, a page at a time |
 | `delete_standalone_tool_template` | Deletes a standalone tool template |
 | `delete_standalone_tool_instance` | Deletes a standalone tool |
+| `attach_standalone_tool_instance` | Attaches a standalone tool to an agent |
+| `detach_standalone_tool_instance` | Detaches a standalone tool from an agent |
+| `get_tool_instance_developer` | The Developer tool the calling agent is using |
 | `get_dependency_tool` | One dependency tool |
 | `list_dependency_tools` | The dependency tools, a page at a time |
 | `exec` | Runs a command in a container, and answers its result |
@@ -40,6 +44,7 @@ of it.
 | `delete_database` | Deletes one of them |
 | `list_requests` | The requests made by what the caller owns, a page at a time |
 | `answer_request` | Answers one of them |
+| `list_providers` | The providers, a page at a time |
 
 - Every list is paged with `after`, `before` and `count`.
 - Standalone tools and dependency tools are separate. A dependency tool is not made here and
@@ -82,3 +87,8 @@ of it.
   can answer, a request of an owned thing only where that thing made it of Developer too, among
   whom it asked. One made of a person alone is seen in its maker's log, and is not Developer's
   to answer.
+- `attach_standalone_tool_instance` and `detach_standalone_tool_instance` take an agent the
+  caller made, or the caller itself, and no other agent.
+- `get_tool_instance_developer` answers this Developer tool whichever way the agent has it: as a
+  standalone tool attached to it, or as a dependency tool it declares.
+- `list_providers` is the one Developer has, paged with `after`, `before` and `count`.
