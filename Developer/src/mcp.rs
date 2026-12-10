@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::page::{self, Asked};
 use crate::state::Shared;
-use crate::{NAME, caller, delete, dependencies, deploy, exec, http, image, images, instances, logs, merge, providers, push, register, registry, sign_in, templates};
+use crate::{NAME, caller, delete, dependencies, deploy, exec, http, image, images, instances, logs, merge, message, providers, push, register, registry, sign_in, templates};
 
 /// `list_github_accounts`' parameters.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -44,7 +44,7 @@ pub struct Remove {
 }
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 45] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account", "create_agent_template", "get_agent_template", "list_agent_templates", "delete_agent_template", "create_standalone_tool_template", "get_standalone_tool_template", "list_standalone_tool_templates", "delete_standalone_tool_template", "create_agent_instance", "get_agent_instance", "list_agent_instances", "delete_agent_instance", "get_agent_instance_self", "create_standalone_tool_instance", "get_standalone_tool_instance", "list_standalone_tool_instances", "delete_standalone_tool_instance", "attach_standalone_tool_instance", "detach_standalone_tool_instance", "get_tool_instance_developer", "get_dependency_tool", "list_dependency_tools", "exec", "api_request", "frontend_request", "logs", "get_image_info", "get_image_readme", "get_image_schema"];
+pub const NAMES: [&str; 47] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account", "create_agent_template", "get_agent_template", "list_agent_templates", "delete_agent_template", "create_standalone_tool_template", "get_standalone_tool_template", "list_standalone_tool_templates", "delete_standalone_tool_template", "create_agent_instance", "get_agent_instance", "list_agent_instances", "delete_agent_instance", "get_agent_instance_self", "create_standalone_tool_instance", "get_standalone_tool_instance", "list_standalone_tool_instances", "delete_standalone_tool_instance", "attach_standalone_tool_instance", "detach_standalone_tool_instance", "get_tool_instance_developer", "get_dependency_tool", "list_dependency_tools", "exec", "api_request", "frontend_request", "logs", "get_image_info", "get_image_readme", "get_image_schema", "message_agent_chat", "message_agent_structured_decision"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -275,6 +275,14 @@ pub fn all() -> Vec<Tool> {
             "get_image_schema",
             "The schema of the arguments an image takes, a JSON Schema, as `schema`: what the `arguments` of a template of that image are held to. `digest` names the image; `references` names registries that hold it, where no provider does. It is for any image.",
         ),
+        tool::<message::Chat>(
+            "message_agent_chat",
+            "Send a chat message to an agent the calling agent made: `agent`, by its `template` and `index`. The message is `text`, where it is only text, or `content`, content blocks as MCP writes them; not both. It sends, and that is all: the answer is `delivered`, true, once the agent has the message, and a lazy agent is started for it. What the agent then says and does is in its log, which `logs` reads. An agent whose image takes no chat, or not the kinds of content sent, refuses it: that is this tool's error, and says which.",
+        ),
+        tool::<message::Decision>(
+            "message_agent_structured_decision",
+            "Send a structured decision to an agent the calling agent made: `agent`, by its `template` and `index`. What the questions are asked about is `text`, or `content`, content blocks; not both. `questions` are the questions, in order, each with an `id` no other has and `instructions`, content blocks: `{\"type\": \"noul\"}`, answered with a single number; `{\"type\": \"choice\", \"options\"}`, with a probability for each option; `{\"type\": \"score\", \"levels\"}`, with a probability for each level. It sends, and that is all: the answer is `delivered`, true. The agent's answers are in its log, as an item of the type `structured_decisions_response`, which `logs` reads. An agent whose image takes no structured decisions refuses it: that is this tool's error.",
+        ),
     ]
 }
 
@@ -341,6 +349,8 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObje
             "get_image_info" => { caller::agent(meta)?; image::get(state, image::Part::Info, parameters(arguments)?).await? },
             "get_image_readme" => { caller::agent(meta)?; image::get(state, image::Part::Readme, parameters(arguments)?).await? },
             "get_image_schema" => { caller::agent(meta)?; image::get(state, image::Part::Schema, parameters(arguments)?).await? },
+            "message_agent_chat" => message::chat(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "message_agent_structured_decision" => message::decision(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             _ => return Err(format!("there is no tool named {name}")),
         })
     }

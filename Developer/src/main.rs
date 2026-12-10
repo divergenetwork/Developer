@@ -45,6 +45,7 @@ mod logs;
 mod made;
 mod mcp;
 mod merge;
+mod message;
 mod owned;
 mod page;
 mod pipe;

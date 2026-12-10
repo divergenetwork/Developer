@@ -108,6 +108,8 @@ it.
 | `get_image_info` | what any image's `DIVERGE.md` states of it, but for its schema and its text |
 | `get_image_readme` | the text of any image's `DIVERGE.md` |
 | `get_image_schema` | the schema of the arguments any image takes |
+| `message_agent_chat` | sends a chat message to an agent the calling agent made |
+| `message_agent_structured_decision` | sends such an agent a structured decision: questions answered with numbers |
 |---|---|
 | `deploy_sandbox` | makes a sandbox, and attaches it to the agent that asks |
 | `list_sandboxes` | the sandboxes the calling agent deployed |
