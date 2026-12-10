@@ -65,6 +65,16 @@ pub enum Reached {
 }
 
 impl Reached {
+    /// How a caller names it: what a [`Target`] of it is written as.
+    pub fn named(&self) -> serde_json::Value {
+        match self {
+            Reached::Agent { template, index } => serde_json::json!({ "type": "agent", "template": template, "index": index }),
+            Reached::Tool { template, index } => serde_json::json!({ "type": "standalone_tool", "template": template, "index": index }),
+            Reached::Dependency { template, owner: Some((agent, index)) } => serde_json::json!({ "type": "dependency_tool", "template": template, "owner": { "template": agent, "index": index } }),
+            Reached::Dependency { template, owner: None } => serde_json::json!({ "type": "dependency_tool", "template": template }),
+        }
+    }
+
     /// What it is called, in an answer.
     pub fn called(&self) -> String {
         match self {
@@ -143,5 +153,9 @@ mod tests {
         let own = Reached::Dependency { template: "cd".to_string(), owner: Some(("ab".to_string(), 2)) };
         assert!(own.called().contains("cd") && own.called().contains("the agent 2"));
         assert!(Reached::Agent { template: "ab".to_string(), index: 2 }.called().starts_with("the agent 2 "));
+        // What it is named as is what names it.
+        for reached in [own, Reached::Dependency { template: "cd".to_string(), owner: None }, Reached::Agent { template: "ab".to_string(), index: 2 }, Reached::Tool { template: "ef".to_string(), index: 0 }] {
+            assert!(serde_json::from_value::<Target>(reached.named()).is_ok(), "{reached:?}");
+        }
     }
 }

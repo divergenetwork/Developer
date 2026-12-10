@@ -41,7 +41,7 @@ use crate::state::Shared;
 use crate::target::{self, Reached};
 
 /// The record the daemon answers of one.
-type Listed = daemon::list::server::response::Listed;
+pub type Listed = daemon::list::server::response::Listed;
 
 /// A dependency tool, as a caller names it: rule 1.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
@@ -79,7 +79,7 @@ pub struct List {
 
 /// A dependency tool, by what names it: its template, and the agent
 /// whose own it is, or `None` for a shared one.
-type Named = (String, Option<(String, u64)>);
+pub type Named = (String, Option<(String, u64)>);
 
 /// Where one stands in the order they are listed in: by template, a
 /// shared one before the agents' own, and those by agent.
@@ -111,7 +111,7 @@ fn reference(named: &Named) -> reference::Dependency {
 }
 
 /// The one `named`, as the daemon has it, with its arguments.
-async fn read(state: &Shared, named: &Named) -> Result<Option<Listed>, String> {
+pub async fn read(state: &Shared, named: &Named) -> Result<Option<Listed>, String> {
     use daemon::get::client::execute::execute;
     use daemon::get::client::request::Frame as Request;
     use daemon::get::server::response::Frame as Answer;
@@ -126,7 +126,7 @@ async fn read(state: &Shared, named: &Named) -> Result<Option<Listed>, String> {
 
 /// The ones `named`, as the daemon lists them, without their
 /// arguments: the ones it has, in no order.
-async fn listed(state: &Shared, named: &[Named]) -> Result<Vec<Listed>, String> {
+pub async fn listed(state: &Shared, named: &[Named]) -> Result<Vec<Listed>, String> {
     use daemon::list::client::execute::execute;
     use daemon::list::client::request::{Filter, Frame as Request};
     use daemon::list::server::response::Frame as Answer;
@@ -166,7 +166,7 @@ async fn listed(state: &Shared, named: &[Named]) -> Result<Vec<Listed>, String> 
 }
 
 /// What names the one a record is of.
-fn named(listed: &Listed) -> Named {
+pub fn named(listed: &Listed) -> Named {
     let owner = match &listed.owner {
         diverge_sdk::daemon::key::Owner::Agent(agent) => Some((agent.template.clone(), agent.index)),
         diverge_sdk::daemon::key::Owner::Template => None,
@@ -253,7 +253,27 @@ pub async fn get(state: &Shared, owner: &Owner, parameters: One) -> Result<Value
 /// `dependency_tools`, with `more_before` and `more_after`. Rule 5.
 pub async fn list(state: &Shared, owner: &Owner, parameters: List) -> Result<Value, String> {
     let whose = Whose { namespace: register::namespace()?, owner };
-    let declaring = match &parameters.agent {
+    let all = declared(state, whose, parameters.agent.as_ref()).await?;
+    let cursor = |one: &Option<One>| one.as_ref().map(|one| place(&(one.template.trim().to_string(), one.owner.as_ref().map(|at| (at.template.trim().to_string(), at.index)))));
+    let (after, before) = (cursor(&parameters.after), cursor(&parameters.before));
+    let asked = Asked { after: after.as_deref(), before: before.as_deref(), count: parameters.count };
+    let (page, more_before, more_after) = page::cut(all, asked, |sorted, cursor| page::by_key(sorted, cursor, |(place, _)| place.as_str()))?;
+    let page: Vec<Named> = page.into_iter().map(|(_, named)| named).collect();
+    let mut found = listed(state, &page).await?;
+    let mut stating = Vec::with_capacity(page.len());
+    for one in &page {
+        if let Some(at) = found.iter().position(|listed| named(listed) == *one) {
+            stating.push(stated(&found.swap_remove(at)));
+        }
+    }
+    Ok(page::answered("dependency_tools", stating, more_before, more_after))
+}
+
+/// Every dependency tool that the agents of `whose` declare, or that
+/// the one agent `of` declares, each once, tagged, in the order they
+/// are listed in, each with its place in it: rules 2 to 5.
+pub async fn declared(state: &Shared, whose: Whose<'_>, of: Option<&At>) -> Result<Vec<(String, Named)>, String> {
+    let declaring = match of {
         Some(at) => {
             let kept = instances::agent::owned(state, whose, at).await?;
             instances::agent::read(state, target::agent(&kept.template, at.index)).await?.into_iter().collect()
@@ -278,19 +298,7 @@ pub async fn list(state: &Shared, owner: &Owner, parameters: List) -> Result<Val
             }
         }
     }
-    let cursor = |one: &Option<One>| one.as_ref().map(|one| place(&(one.template.trim().to_string(), one.owner.as_ref().map(|at| (at.template.trim().to_string(), at.index)))));
-    let (after, before) = (cursor(&parameters.after), cursor(&parameters.before));
-    let asked = Asked { after: after.as_deref(), before: before.as_deref(), count: parameters.count };
-    let (page, more_before, more_after) = page::cut(all.into_iter().collect(), asked, |sorted, cursor| page::by_key(sorted, cursor, |(place, _)| place.as_str()))?;
-    let page: Vec<Named> = page.into_iter().map(|(_, named)| named).collect();
-    let mut found = listed(state, &page).await?;
-    let mut stating = Vec::with_capacity(page.len());
-    for one in &page {
-        if let Some(at) = found.iter().position(|listed| named(listed) == *one) {
-            stating.push(stated(&found.swap_remove(at)));
-        }
-    }
-    Ok(page::answered("dependency_tools", stating, more_before, more_after))
+    Ok(all.into_iter().collect())
 }
 
 #[cfg(test)]

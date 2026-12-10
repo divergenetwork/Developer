@@ -28,8 +28,6 @@
 //!    The table and its rows are one transaction: a carrying that
 //!    fails leaves no table.
 
-#![allow(dead_code)] // Until the database tools are here: the next commit.
-
 use std::pin::pin;
 use std::sync::{Arc, Mutex};
 

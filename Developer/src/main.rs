@@ -31,6 +31,7 @@ mod api;
 mod arguments;
 mod caller;
 mod daemon;
+mod databases;
 mod delete;
 mod dependencies;
 mod deploy;

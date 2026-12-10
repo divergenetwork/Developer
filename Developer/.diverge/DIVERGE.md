@@ -110,6 +110,9 @@ it.
 | `get_image_schema` | the schema of the arguments any image takes |
 | `message_agent_chat` | sends a chat message to an agent the calling agent made |
 | `message_agent_structured_decision` | sends such an agent a structured decision: questions answered with numbers |
+| `list_databases` | the Postgres databases of what the calling agent owns, and whether each is made |
+| `query_database` | runs SQL in one, and answers the rows or puts them into a new table of another |
+| `delete_database` | deletes one, where the daemon lets it be deleted |
 |---|---|
 | `deploy_sandbox` | makes a sandbox, and attaches it to the agent that asks |
 | `list_sandboxes` | the sandboxes the calling agent deployed |
