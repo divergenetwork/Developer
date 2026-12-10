@@ -34,6 +34,9 @@ futures-util = { workspace = true }
 # A layer's bytes, carried from a sandbox to a provider a piece at a
 # time, without copying a piece that is passed on as it came.
 bytes = { version = "1.12.2", default-features = false }
+# A body that is not text, in a request to a tool's API and in its
+# answer.
+base64 = { version = "=0.23.1" }
 # `sync`: the pool, made once. `time` and `macros`: a sign-in is waited
 # for beside its timeout.
 tokio = { workspace = true, features = ["sync", "time", "macros"] }

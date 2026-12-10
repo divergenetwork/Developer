@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::page::{self, Asked};
 use crate::state::Shared;
-use crate::{NAME, caller, delete, dependencies, deploy, exec, images, instances, merge, providers, push, register, registry, sign_in, templates};
+use crate::{NAME, caller, delete, dependencies, deploy, exec, http, images, instances, merge, providers, push, register, registry, sign_in, templates};
 
 /// `list_github_accounts`' parameters.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -44,7 +44,7 @@ pub struct Remove {
 }
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 39] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account", "create_agent_template", "get_agent_template", "list_agent_templates", "delete_agent_template", "create_standalone_tool_template", "get_standalone_tool_template", "list_standalone_tool_templates", "delete_standalone_tool_template", "create_agent_instance", "get_agent_instance", "list_agent_instances", "delete_agent_instance", "get_agent_instance_self", "create_standalone_tool_instance", "get_standalone_tool_instance", "list_standalone_tool_instances", "delete_standalone_tool_instance", "attach_standalone_tool_instance", "detach_standalone_tool_instance", "get_tool_instance_developer", "get_dependency_tool", "list_dependency_tools", "exec"];
+pub const NAMES: [&str; 41] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account", "create_agent_template", "get_agent_template", "list_agent_templates", "delete_agent_template", "create_standalone_tool_template", "get_standalone_tool_template", "list_standalone_tool_templates", "delete_standalone_tool_template", "create_agent_instance", "get_agent_instance", "list_agent_instances", "delete_agent_instance", "get_agent_instance_self", "create_standalone_tool_instance", "get_standalone_tool_instance", "list_standalone_tool_instances", "delete_standalone_tool_instance", "attach_standalone_tool_instance", "detach_standalone_tool_instance", "get_tool_instance_developer", "get_dependency_tool", "list_dependency_tools", "exec", "api_request", "frontend_request"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -247,6 +247,16 @@ pub fn all() -> Vec<Tool> {
              `argv` is the command and its arguments, run as they are with no shell between: a shell is asked for by name, as `[\"sh\", \"-c\", \"...\"]`. `cwd` is the directory it runs in, an absolute path, the container's own working directory where absent. `env` sets variables for it. `timeout_seconds` is how long it may take: at the limit it is cancelled and what it wrote is answered with `timed_out`; absent, the call waits for the command. \
              Answers `exit_code`, or `signal` where a signal ended it, with `stdout` and `stderr` as text, each up to 1 MiB: `stdout_truncated` or `stderr_truncated` says one was cut. A command that fails is no error of this tool; one that never ran is. A command that ends the container's own program restarts the container.",
         ),
+        tool::<http::Ask>(
+            "api_request",
+            "Send one HTTP request to the API of a tool the calling agent owns, and answer what it answered. `tool` is `{\"type\": \"standalone_tool\", \"template\", \"index\"}`, a standalone tool the calling agent made, or `{\"type\": \"dependency_tool\", \"template\", \"owner\"}`, a dependency tool that an agent it made declares, `owner` being that agent and absent for one that agents share. \
+             The request is written as curl would: `method`, `GET` where absent; `path`, with its query, which is `/api` or beneath it; `headers`, an object of names and values, or a list of `[name, value]` pairs; and a body, as `body`, text, or as `body_base64`. `content-length` is set to the body's own length. The tool's program sees the request as coming from this Developer tool. \
+             Answers `status`, `headers`, as a list of `[name, value]` pairs, and the body: `body` where it is text, `body_base64` where it is not, up to 1 MiB, with `body_truncated` where it was cut. A status is an answer, whatever it is: the tool's `404` is no error of this tool. It is plain HTTP: a WebSocket and gRPC are not carried.",
+        ),
+        tool::<http::Ask>(
+            "frontend_request",
+            "Send one HTTP request to the frontend of a tool the calling agent owns, the website it serves to people, and answer what it answered. It is `api_request` in every member and in its answer, but for the door: `path` is `/frontend` or beneath it. It reads a page or an asset as the tool serves it; it runs no script and draws nothing.",
+        ),
     ]
 }
 
@@ -307,6 +317,8 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObje
             "get_dependency_tool" => dependencies::get(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             "list_dependency_tools" => dependencies::list(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             "exec" => exec::exec(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "api_request" => http::ask(state, &caller::agent(meta)?, http::Door::Api, parameters(arguments)?).await?,
+            "frontend_request" => http::ask(state, &caller::agent(meta)?, http::Door::Frontend, parameters(arguments)?).await?,
             _ => return Err(format!("there is no tool named {name}")),
         })
     }

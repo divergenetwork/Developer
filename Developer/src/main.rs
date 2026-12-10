@@ -36,6 +36,7 @@ mod dependencies;
 mod deploy;
 mod exec;
 mod github;
+mod http;
 mod identity;
 mod images;
 mod instances;
