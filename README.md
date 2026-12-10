@@ -20,7 +20,28 @@ accounts a sandbox works as, for one namespace, and serves them to it
 over its API:
 `add_github_account` has a person sign one in, by a request that
 gives the page and the code; `list_github_accounts` and
-`remove_github_account` are the rest. The sandbox has
+`remove_github_account` are the rest.
+
+Developer also makes what was built, and acts on it. An agent makes a
+template and then an instance of it, for agents and for standalone
+tools, each with its `create_`, `get_`, `list_` and `delete_` tool;
+attaches a standalone tool to an agent it made, or to itself; and
+reads the dependency tools its agents declare. On what it owns it runs
+a command with `exec`, sends a request with `api_request` and
+`frontend_request`, sends a message with `message_agent_chat` and
+`message_agent_structured_decision`, reads a log with `logs`, and
+lists, queries and deletes the Postgres databases with
+`list_databases`, `query_database` and `delete_database`: a query's
+result may be put into a table of another database, which is how data
+is moved from one version to the next. `list_requests` and
+`answer_request` answer the questions that what it owns asks of
+Developer. `get_image_info`, `get_image_readme` and
+`get_image_schema` read any image's document. An agent owns what it
+made through Developer, and the dependency tools that agents it made
+declare; every tool but the three image tools acts on what the caller
+owns, and on nothing else.
+
+The sandbox has
 bash, [buildah](https://buildah.io), `git`, `gh` and the scaffolds in its image:
 `bash` runs any command in it, on a numbered channel that is a shell of
 its own, and keeps each channel's working directory and exported

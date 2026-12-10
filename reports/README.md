@@ -5,7 +5,8 @@ that has the toolset in [`TOOLS.md`](TOOLS.md) and Puppeteer develop that reposi
 every behaviour of it, and what is left to a person?
 
 Written 2026-12-09, from reading each repository's source. **Nothing was run.** The toolset is a
-proposal: most of it is not built. It replaces the first set of reports, of 2026-12-08, which
+proposal: it was written before any of it was built. What was built since is in
+[`NEW_TOOLS.md`](NEW_TOOLS.md). It replaces the first set of reports, of 2026-12-08, which
 were written before Puppeteer existed and leaned on a scripted driver agent.
 
 ## The reports

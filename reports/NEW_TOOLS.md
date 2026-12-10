@@ -1,7 +1,10 @@
 # New tools
 
-The running list of the tools Developer is to gain, as each is decided. Where it started from
-is [`NEW_TOOLS_INIT.md`](NEW_TOOLS_INIT.md). None of these is built, but `list_providers`.
+The running list of the tools Developer was to gain, as each was decided. Where it started from
+is [`NEW_TOOLS_INIT.md`](NEW_TOOLS_INIT.md).
+
+**All 37 are built**: see [As built](#as-built) for what was settled in the
+building. None has been run against a daemon.
 
 A template and what is made from it are made separately: first the template, then an instance
 of it.
@@ -92,3 +95,73 @@ of it.
 - `get_tool_instance_developer` answers this Developer tool whichever way the agent has it: as a
   standalone tool attached to it, or as a dependency tool it declares.
 - `list_providers` is the one Developer has, paged with `after`, `before` and `count`.
+
+## As built
+
+What the building settled, beyond the decisions above. The tool's own document,
+[`Developer/.diverge/DIVERGE.md`](../Developer/.diverge/DIVERGE.md), is the reference.
+
+**How Developer reaches what it acts on**
+
+- A grant cannot say "what I made". Developer puts one tag of its own on what it acts on,
+  `developer-` and the first sixteen characters of its own template's id, and holds its grants
+  over that tag.
+- To tag a dependency tool or a database, which it never made, it holds leave to put that tag on
+  any agent, tool, template, dependency tool and database on the daemon. That is wide. Its own
+  check of whose a thing is, made before every tagging, is what stands between a caller and what
+  is not the caller's.
+
+**Ownership**
+
+- Kept in one table, `made`, in the image's database, beside `sandboxes` and `images`.
+- A template is named by its content, so two agents may own the same one. It is deleted from the
+  daemon only by its last owner, and only where Developer created it.
+- An instance always has a name: the one given, or one Developer makes up. The daemon answers a
+  creation with no index, so each is made under its name, tagged, and read back by it.
+- A making that died part way is deleted at the next list.
+- The caller owns itself for `attach_`, `detach_` and `get_agent_instance_self` only.
+- A sandbox is not among the standalone tools listed. A puppet is not the caller's.
+
+**How a thing is named**
+
+- `exec`, `logs`, the request tools and the database tools name a thing as the daemon's `logs`
+  does: `{"type": "agent" | "standalone_tool" | "dependency_tool", "template", …}`, with `index`,
+  or with `owner` for a dependency tool.
+- The member that carries it is `in` for `exec`, `tool` for the two HTTP tools, and `of` for
+  `logs` and for a database.
+
+**Limits that were not discussed, and were set**
+
+| Tool | Limit |
+|---|---|
+| `exec` | `timeout_seconds` is optional; each output is answered up to 1 MiB |
+| `api_request`, `frontend_request` | the body answered is up to 1 MiB; a body sent may be text or base64 |
+| `logs` | none added: `last` and `count` bound it |
+| `query_database` | no parameters; 500 rows where `max_rows` is absent, and 1 MiB of values |
+| `list_requests`, `answer_request` | each call listens until nothing has come for 750 ms, and for 5 s at most |
+
+**Messages**
+
+- Both tools send only. `text` is a shorthand for one text content block.
+
+**Databases**
+
+- A database is named by `of` and `scope`: `instance`, `template` or `image`.
+- One never opened is listed with `made` false. It is not made from here.
+- A query's `target` is `{database, table}`. The table is made from the query's own column
+  names and types, and the rows cross in Postgres's binary copy form, in one transaction with
+  the making of the table.
+- A column of a type that is the source database's own is refused, and the error says to cast
+  it. The table made is an ordinary one, and the caller drops it.
+
+**Requests**
+
+- A request has one answer, and one listen is open at a time: a second call waits for the first.
+
+**What is tested, and what is not**
+
+- Unit tests cover every tool's parameters, whose a thing is, the delete rules, the answers'
+  shapes and paging.
+- SQL tests run against a throwaway Postgres: the `made` table, and `query_database` with a
+  target between two real databases, over the same stream adapter the daemon's connection uses.
+- **No tool here has been run against a daemon.** Every daemon request they make is unrun.

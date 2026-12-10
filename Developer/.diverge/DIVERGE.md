@@ -2,7 +2,7 @@
 {
   "type": "tool",
   "name": "developer",
-  "description": "A tool for developing Diverge tools and agents: it deploys sandboxes for an agent, and keeps the GitHub accounts they work as.",
+  "description": "A tool for developing Diverge tools and agents: sandboxes to build in, and what was built made, run, asked and read.",
   "schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Arguments",
@@ -34,18 +34,26 @@
 The tool an agent develops Diverge tools and agents with. Source:
 [github.com/divergenetwork/Developer](https://github.com/divergenetwork/Developer).
 
-It does two things:
+It does five things:
 
 - **It deploys sandboxes.** A
   [Developer-Sandbox](https://diverge.network/registry/diverge/developer-sandbox)
   is a container to develop in, with bash, git, gh and buildah. An
   agent asks this tool for one, and has it attached at once; it asks
   again to have it deleted.
+- **It keeps the images its agents push.** An image built in a sandbox
+  is pushed through this tool onto a provider, and is that agent's
+  from then, to list, to merge and to delete.
+- **It makes what was built, and acts on it.** An agent makes agent
+  templates, agents, standalone tool templates and standalone tools
+  from its images. It then runs commands in them, asks their APIs,
+  messages them, reads their logs and their databases, and answers the
+  questions they ask. See
+  [What an agent develops](#what-an-agent-develops).
 - **It keeps GitHub accounts**, for one **namespace**: each signed in
   by a person the tool asks. They are what a sandbox clones, pushes and
   makes repositories as: a sandbox this tool deploys has them from
   this tool's [API](#the-api), and runs `gh` and `git` as them.
-
 - **It sets up a release.** It makes a repository at
   `registry.diverge.network`, and names the GitHub repository whose
   workflow may publish to it, as an account the
@@ -55,6 +63,10 @@ It does two things:
 **Not yet:** the sandbox's image has not been released, and this tool
 names it by its digest. Until a release of this tool that does,
 `deploy_sandbox` answers that it has no image to deploy.
+
+**Not run yet:** no tool of [What an agent develops](#what-an-agent-develops)
+has been run against a daemon. Each is tested here as far as it can be
+without one.
 
 ## Arguments
 
@@ -79,6 +91,15 @@ it.
 ## Tools
 
 | tool | what it does |
+|---|---|
+| `deploy_sandbox` | makes a sandbox, and attaches it to the agent that asks |
+| `list_sandboxes` | the sandboxes the calling agent deployed |
+| `delete_sandbox` | detaches one, and deletes it |
+| `list_providers` | the providers an image can be pushed to |
+| `push_image` | pushes an image to a provider, and keeps it as the calling agent's |
+| `list_images` | the images the calling agent owns, each checked against its provider |
+| `merge_images` | makes one image of the platforms of several, or splits platforms off one |
+| `delete_image` | deletes an image the calling agent owns, or drops platforms from it |
 | `create_agent_template` | makes an agent template: what an agent is made from |
 | `get_agent_template` | one agent template the calling agent made, with its arguments |
 | `list_agent_templates` | the agent templates the calling agent made |
@@ -115,15 +136,6 @@ it.
 | `delete_database` | deletes one, where the daemon lets it be deleted |
 | `list_requests` | the pending requests that what the calling agent owns has made of this tool |
 | `answer_request` | answers one of them |
-|---|---|
-| `deploy_sandbox` | makes a sandbox, and attaches it to the agent that asks |
-| `list_sandboxes` | the sandboxes the calling agent deployed |
-| `delete_sandbox` | detaches one, and deletes it |
-| `list_providers` | the providers an image can be pushed to |
-| `push_image` | pushes an image to a provider, and keeps it as the calling agent's |
-| `list_images` | the images the calling agent owns, each checked against its provider |
-| `merge_images` | makes one image of the platforms of several, or splits platforms off one |
-| `delete_image` | deletes an image the calling agent owns, or drops platforms from it |
 | `list_registry_accounts` | the accounts the registry tools may act as |
 | `list_registry_repositories` | the repositories an account has at the registry |
 | `create_registry_repository` | makes a repository at the registry, in an account's namespace |
@@ -434,6 +446,224 @@ image was left, `left_because` says which of the two it was.
   this tool's error and nothing is done.
 - Every platform it holds, named, is the whole image.
 
+## What an agent develops
+
+An agent makes an agent or a standalone tool from an image it pushed,
+in two steps: a **template**, which says what one is made from, and
+then an **instance** of it, the agent or the tool itself. It then acts
+on what it made. Only an agent calls these tools.
+
+### Whose a thing is
+
+Every tool here acts on what the calling agent **owns**, and on
+nothing else:
+
+- **What it made through this tool** is its own: an agent template, an
+  agent, a standalone tool template, a standalone tool.
+- **A dependency tool is its own where an agent it made declares it**,
+  whenever and by whomever that tool was first started. A dependency
+  tool that agents share may so be several agents' at once.
+- **A database is its own where it is the database of something it
+  owns.**
+- **It does not own itself**, nor what its own image declares, nor a
+  sandbox, nor anything else on the daemon. Three tools take the
+  calling agent itself: `attach_standalone_tool_instance`,
+  `detach_standalone_tool_instance` and `get_agent_instance_self`.
+- **What is not its own is answered as though it were not there.**
+
+The three `get_image_` tools are the exception: they are for any
+image.
+
+### How a thing is named
+
+- **A template** is named by its id, a hash of what it says.
+- **An agent or a standalone tool** is named by its `template`, the
+  template's id, and its `index`, its number among the things of that
+  template.
+- **A dependency tool** is named by its `template` and its `owner`,
+  the agent whose own it is, by that agent's `template` and `index`.
+  `owner` is absent for one that agents share.
+
+`exec`, `logs`, the two request tools and the database tools take any
+of the three, written as the daemon's own `logs` writes one:
+
+```json
+{ "type": "agent", "template": "…", "index": 0 }
+{ "type": "standalone_tool", "template": "…", "index": 0 }
+{ "type": "dependency_tool", "template": "…", "owner": { "template": "…", "index": 0 } }
+```
+
+Every list is paged with `after`, `before` and `count`, and answers
+`more_before` and `more_after`.
+
+### Templates
+
+`create_agent_template`, `get_agent_template`, `list_agent_templates`
+and `delete_agent_template`, and the same four of
+`standalone_tool_template`.
+
+- **A template says** its `image`, by digest; `extra_memory` and
+  `extra_disk`, in bytes beyond the image's own; and `arguments`, as
+  the image's schema says. A standalone tool template may say what it
+  exposes.
+- **Making one that is there already makes nothing new.** A template's
+  id is a hash of what it says, so the same template is the same id.
+  `created` says whether it was new. Either way it is the calling
+  agent's from then, and two agents may own the same one.
+- **One is deleted from the daemon only by its last owner, and only
+  where this tool created it.** Otherwise only the calling agent's
+  ownership ends, and the answer says why the template was left.
+- **One that things were made from is not deleted while they are
+  there.**
+
+### Agents and standalone tools
+
+`create_agent_instance`, `get_agent_instance`, `list_agent_instances`
+and `delete_agent_instance`; the same four of
+`standalone_tool_instance`; `attach_standalone_tool_instance` and
+`detach_standalone_tool_instance`; `get_agent_instance_self` and
+`get_tool_instance_developer`.
+
+- **One is made from a template the calling agent owns**, and answers
+  its `template`, its `index` and its `name`.
+- **Every one has a name**, which no other on the daemon has: the one
+  given, or one this tool makes up.
+- **A making that died part way is cleaned up at the next list**: what
+  was made of it is found by its name and deleted.
+- **An agent is not deleted while it is in a run.** A standalone tool
+  is detached from every agent first, and then deleted.
+- **A standalone tool is attached to an agent the calling agent made,
+  or to the calling agent itself**, and to no other; and detached from
+  no other.
+- **`get_agent_instance_self`** answers the calling agent as
+  `get_agent_instance` answers one. **`get_tool_instance_developer`**
+  answers this tool, whichever way the agent has it: `kind` is
+  `standalone_tool` or `dependency_tool`.
+- **A sandbox is not among them.** `list_sandboxes` lists sandboxes.
+
+### Dependency tools
+
+`get_dependency_tool` and `list_dependency_tools`. Nothing here makes
+a dependency tool or deletes one: an agent's image declares it, the
+daemon makes and runs it, and it goes when no agent declares it.
+
+- **What an agent declares is what its last registration declared.**
+  An agent that has never started has declared nothing yet, and so has
+  no dependency tools.
+- **A list with no `agent` lists each once.** A shared one is not
+  repeated for each agent that declares it.
+- **A list with an `agent`**, one the calling agent made, lists what
+  that agent declares, the shared ones among them.
+
+### `exec`
+
+Runs one command in the container of something the calling agent
+owns, named by `in`, and answers its result.
+
+- **The command is `argv`, run as written**, with no shell between. A
+  shell is asked for by name: `["sh", "-c", "…"]`.
+- **`cwd`** is an absolute path, and **`env`** sets variables.
+- **`timeout_seconds`** is the caller's to set. At the limit the
+  command is cancelled and what it wrote is answered, with
+  `timed_out`. Absent, the call waits for the command.
+- **The answer** is `exit_code`, or `signal`, with `stdout` and
+  `stderr` as text, each up to 1 MiB; `stdout_truncated` or
+  `stderr_truncated` says one was cut.
+- **A command that fails is no error of this tool.** One that never
+  ran is.
+
+The daemon has no request that restarts a container. A command that
+ends the container's own program does: the program is the container's
+first process.
+
+### `api_request` and `frontend_request`
+
+One HTTP request to the API, or to the frontend, of a tool the calling
+agent owns, named by `tool`: a standalone tool or a dependency tool.
+
+- **The request is written as curl would write it**: `method`, `path`,
+  `headers`, and a body as `body`, text, or as `body_base64`.
+- **The path is beneath the door it goes through**: `/api`, or
+  `/frontend`.
+- **`content-length` is set to the body's own length.**
+- **The answer** is `status`, `headers`, and the body, as `body` where
+  it is text and as `body_base64` where it is not, up to 1 MiB;
+  `body_truncated` says it was cut.
+- **A status is an answer, whatever it is.**
+- **It is plain HTTP.** A WebSocket is not carried, and gRPC cannot
+  be: the daemon carries a status, headers and a body, and no
+  trailers.
+- **The tool's program sees this Developer tool as who asks.**
+
+### `logs`
+
+The daemon's own `logs` request, member for member, without `watch`:
+`of`, `logs_index_from`, `logs_index_to`, `created_from`,
+`created_to`, `include` or `exclude`, `last` and `count`. `of` is
+required. Nothing is cut here: `last` and `count` bound an answer.
+
+### `message_agent_chat` and `message_agent_structured_decision`
+
+One message to an agent the calling agent made. They send, and that is
+all: the answer is `delivered`, or why the message was not. What the
+agent then says and does is in its log.
+
+### `get_image_info`, `get_image_readme` and `get_image_schema`
+
+One read of an image's `/.diverge/DIVERGE.md`, by `digest`, answered
+in three parts because two are long: the schema of its arguments, its
+text, and everything else it states. They are for any image.
+
+### Databases
+
+`list_databases`, `query_database` and `delete_database`. Every
+container reaches three Postgres databases, by `scope`: `instance`,
+its own; `template`, the one every container of its template shares;
+and `image`, the one every container of its image shares.
+
+- **A database is named by `of`**, what it is a database of, **and
+  `scope`.** One that several things share is the same database,
+  whichever of them it is named by, and is listed once.
+- **A shared dependency tool has no `instance` database.**
+- **A database is there only once its program has opened it.** One
+  never opened is listed with `made` false, and is neither queried nor
+  deleted.
+- **A query runs as the database's owner.** `sql` may be several
+  statements, and has no parameters. Every value is answered as text,
+  up to `max_rows` rows, 500 where absent, and 1 MiB of values;
+  `truncated` says rows were dropped.
+- **A query may name a `target`**: another database the calling agent
+  owns, and a `table`. The result is then put into a new table of that
+  name there, made from the query's own columns and types, and none of
+  it is answered. A table of that name already there is an error, and
+  nothing is done. This is how data is carried from one version's
+  database to the next: the result is put beside the new tables, and a
+  second query moves it into them.
+- **A column of a type that is the source database's own**, an enum
+  say, is cast in the query, as `kind::text`.
+- **The daemon deletes what it lets be deleted**: a dependency tool's
+  `template` database once no agent declares that tool, and an `image`
+  database once no template uses that image. Every other goes with
+  what it is of.
+
+### Requests
+
+`list_requests` and `answer_request`. A program asks a question of
+accounts and of tools with the daemon's `requests`, and waits for one
+answer. Something under development that asks one is answered here, by
+the agent that develops it.
+
+- **Only a request made of this tool is heard.** The daemon tells a
+  request to whom it was made of. So the maker names this Developer
+  tool among whom it asks: `get_tool_instance_developer` says what
+  names it. A request made of a person alone is seen in its maker's
+  log, and is not this tool's to answer.
+- **Only a request whose maker the calling agent owns is its own**, to
+  list or to answer.
+- **Each call listens anew**, for up to 5 seconds, and answers what
+  was pending then: the daemon keeps no list to read.
+- **A request has one answer.**
+
 ## The registry
 
 An image is released into a **repository** at
@@ -694,10 +924,16 @@ the agent that owns it, the provider it is on and its digest, with
 what was last known of it; and, apart, which images this tool itself
 brought onto a provider.
 
+**What its agents made**, in the same database: for each agent
+template, agent, standalone tool template and standalone tool, the
+agent that owns it; and, apart, which templates this tool itself
+created on the daemon.
+
 - **A new release of this tool owns nothing.** The database is the
   image's, so a Developer tool of another digest has another, empty
   one. Images pushed through an older release stay on their providers,
-  owned by nobody here.
+  and what was made through it stays on the daemon, owned by nobody
+  here.
 - **Two agents, one digest, one provider, at the same instant can
   cross:** a push told the image is there already, just as its other
   owner's deletion removes it. The next `list_images` finds it gone.
@@ -724,7 +960,34 @@ Of the daemon:
 - **To keep the images its agents push:** over images, on any
   provider, `push`, `get`, `delete` and `merge`; over providers,
   `list` and `get`.
-- **To change the agents it is attached to**, `edit`, which is what
-  attaching a tool to an agent is.
+- **To read and change the agents it is attached to**, `get` and
+  `edit`: `edit` is what attaching a tool to an agent is.
+- **To make what its agents develop, and to act on it.** A grant
+  cannot say "what I made", so this tool puts one tag of its own on
+  what it acts on, `developer-` and the first sixteen characters of
+  its own template's id, and asks for leave over what carries that
+  tag:
+  - to make an agent template and an agent, beside the standalone
+    tool template and the standalone tool it makes already;
+  - **to put that one tag on any agent, any standalone tool, any
+    template of either, any dependency tool and any database.** This
+    is wide. What was just made has no tag to be reached by; and a
+    dependency tool, or a database, this tool never made at all. So
+    the leave is over any of them, and what stands between a caller
+    and what is not its own is this tool's own check of
+    [whose a thing is](#whose-a-thing-is), made before every tagging;
+  - over the agent templates and the standalone tool templates that
+    carry it: `get`, `arguments`, `list` and `delete`;
+  - over the agents that carry it: `get`, `list`, `edit`, `delete`,
+    `message`, `logs` and `exec`;
+  - over the standalone tools that carry it: `get`, `list`, `attach`,
+    `detach`, `delete`, `exec`, `api`, `frontend` and `logs`;
+  - over the dependency tools that carry it: `get`, `list`,
+    `arguments`, `exec`, `api`, `frontend` and `logs`;
+  - over the databases that carry it: `get`, `list`, `connect` and
+    `delete`.
+- **To read itself:** `get` over the standalone tool, or the
+  dependency tool, that it is.
+- **To read any image's document:** `read` over providers.
 - **To use the API of the identity tool of its own namespace:** `api`
   over that one dependency tool, and no other.
