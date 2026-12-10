@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::page::{self, Asked};
 use crate::state::Shared;
-use crate::{NAME, caller, delete, dependencies, deploy, exec, http, images, instances, logs, merge, providers, push, register, registry, sign_in, templates};
+use crate::{NAME, caller, delete, dependencies, deploy, exec, http, image, images, instances, logs, merge, providers, push, register, registry, sign_in, templates};
 
 /// `list_github_accounts`' parameters.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -44,7 +44,7 @@ pub struct Remove {
 }
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 42] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account", "create_agent_template", "get_agent_template", "list_agent_templates", "delete_agent_template", "create_standalone_tool_template", "get_standalone_tool_template", "list_standalone_tool_templates", "delete_standalone_tool_template", "create_agent_instance", "get_agent_instance", "list_agent_instances", "delete_agent_instance", "get_agent_instance_self", "create_standalone_tool_instance", "get_standalone_tool_instance", "list_standalone_tool_instances", "delete_standalone_tool_instance", "attach_standalone_tool_instance", "detach_standalone_tool_instance", "get_tool_instance_developer", "get_dependency_tool", "list_dependency_tools", "exec", "api_request", "frontend_request", "logs"];
+pub const NAMES: [&str; 45] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account", "create_agent_template", "get_agent_template", "list_agent_templates", "delete_agent_template", "create_standalone_tool_template", "get_standalone_tool_template", "list_standalone_tool_templates", "delete_standalone_tool_template", "create_agent_instance", "get_agent_instance", "list_agent_instances", "delete_agent_instance", "get_agent_instance_self", "create_standalone_tool_instance", "get_standalone_tool_instance", "list_standalone_tool_instances", "delete_standalone_tool_instance", "attach_standalone_tool_instance", "detach_standalone_tool_instance", "get_tool_instance_developer", "get_dependency_tool", "list_dependency_tools", "exec", "api_request", "frontend_request", "logs", "get_image_info", "get_image_readme", "get_image_schema"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -263,6 +263,18 @@ pub fn all() -> Vec<Tool> {
              The rest is the daemon's own `logs` request, member for member. `logs_index_from` and `logs_index_to` bound it by an item's `logs_index`, inclusive, and `created_from` and `created_to` by its time, as RFC 3339. `include` reads only items of the listed kinds, by their `type`, and `exclude` every kind but those listed; not both. `last` begins at the last that many items the filter lets through, and `count` is how many to answer at most. \
              Answers `items`, oldest first, each as the daemon has it, with its `logs_index`, its `created` and its `type`. Nothing is cut here: `last` and `count` are what bound an answer. It does not watch: what is in the log now is answered. To follow a log, ask again with `logs_index_from` one past the last `logs_index` answered.",
         ),
+        tool::<image::One>(
+            "get_image_info",
+            "What an image's `/.diverge/DIVERGE.md` states of it, but for its schema and its text: its `type`, `agent` or `tool`; its `name` and `description`; the `memory` and `disk` it asks for, in bytes; its `mode`, `lazy` or `eager`; for an agent, whether it takes `chat` and `structured_decisions`; for a tool, its `scope` and whether it has a `frontend` and an `api`; and `platforms`, the platforms it was found for. `digest` names the image, as `push_image` answered it; `references` names registries that hold it, where no provider does. It is for any image, and not only one the calling agent owns. `get_image_schema` answers its schema, and `get_image_readme` its text.",
+        ),
+        tool::<image::One>(
+            "get_image_readme",
+            "The text of an image's `/.diverge/DIVERGE.md`, what its author wrote for whoever uses it, as `readme`. `digest` names the image; `references` names registries that hold it, where no provider does. It is for any image.",
+        ),
+        tool::<image::One>(
+            "get_image_schema",
+            "The schema of the arguments an image takes, a JSON Schema, as `schema`: what the `arguments` of a template of that image are held to. `digest` names the image; `references` names registries that hold it, where no provider does. It is for any image.",
+        ),
     ]
 }
 
@@ -326,6 +338,9 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObje
             "api_request" => http::ask(state, &caller::agent(meta)?, http::Door::Api, parameters(arguments)?).await?,
             "frontend_request" => http::ask(state, &caller::agent(meta)?, http::Door::Frontend, parameters(arguments)?).await?,
             "logs" => logs::logs(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "get_image_info" => { caller::agent(meta)?; image::get(state, image::Part::Info, parameters(arguments)?).await? },
+            "get_image_readme" => { caller::agent(meta)?; image::get(state, image::Part::Readme, parameters(arguments)?).await? },
+            "get_image_schema" => { caller::agent(meta)?; image::get(state, image::Part::Schema, parameters(arguments)?).await? },
             _ => return Err(format!("there is no tool named {name}")),
         })
     }

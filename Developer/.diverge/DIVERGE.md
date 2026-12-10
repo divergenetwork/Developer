@@ -105,6 +105,9 @@ it.
 | `api_request` | one HTTP request to the API of a tool the calling agent owns, and its answer |
 | `frontend_request` | one HTTP request to such a tool's frontend, and its answer |
 | `logs` | reads the log of something the calling agent owns, as the daemon's own `logs` does, without watching |
+| `get_image_info` | what any image's `DIVERGE.md` states of it, but for its schema and its text |
+| `get_image_readme` | the text of any image's `DIVERGE.md` |
+| `get_image_schema` | the schema of the arguments any image takes |
 |---|---|
 | `deploy_sandbox` | makes a sandbox, and attaches it to the agent that asks |
 | `list_sandboxes` | the sandboxes the calling agent deployed |

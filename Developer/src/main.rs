@@ -38,6 +38,7 @@ mod exec;
 mod github;
 mod http;
 mod identity;
+mod image;
 mod images;
 mod instances;
 mod logs;
