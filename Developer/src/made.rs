@@ -32,9 +32,6 @@
 //! 6. **Every row has a number**, `seq`, that counts up and is never
 //!    used twice.
 
-// Until the tools that make things are here, this has no caller.
-#![allow(dead_code)]
-
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row as _};
 

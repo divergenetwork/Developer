@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::page::{self, Asked};
 use crate::state::Shared;
-use crate::{NAME, caller, delete, deploy, images, merge, providers, push, register, registry, sign_in, templates};
+use crate::{NAME, caller, delete, deploy, images, instances, merge, providers, push, register, registry, sign_in, templates};
 
 /// `list_github_accounts`' parameters.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -44,7 +44,7 @@ pub struct Remove {
 }
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 24] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account", "create_agent_template", "get_agent_template", "list_agent_templates", "delete_agent_template", "create_standalone_tool_template", "get_standalone_tool_template", "list_standalone_tool_templates", "delete_standalone_tool_template"];
+pub const NAMES: [&str; 36] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account", "create_agent_template", "get_agent_template", "list_agent_templates", "delete_agent_template", "create_standalone_tool_template", "get_standalone_tool_template", "list_standalone_tool_templates", "delete_standalone_tool_template", "create_agent_instance", "get_agent_instance", "list_agent_instances", "delete_agent_instance", "get_agent_instance_self", "create_standalone_tool_instance", "get_standalone_tool_instance", "list_standalone_tool_instances", "delete_standalone_tool_instance", "attach_standalone_tool_instance", "detach_standalone_tool_instance", "get_tool_instance_developer"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -185,6 +185,54 @@ pub fn all() -> Vec<Tool> {
             "delete_standalone_tool_template",
             "Delete a standalone tool template the calling agent made, by `template`, its id. It is deleted from the daemon only where the calling agent is its last owner and this tool created it: `removed_from_daemon` says whether it was. Where other agents own it too, or it was on the daemon before this tool made it, it stays there and only the calling agent's ownership ends: `left_because` says which. One that tools were made from is not deleted while they are there: that is this tool's error, and the tools are deleted first. Answers `deleted`, true.",
         ),
+        tool::<instances::Create>(
+            "create_agent_instance",
+            "Make an agent from an agent template the calling agent made, named by `template`, its id. `name` is the name it has on the daemon, which no other agent has: 1 to 64 of letters, digits, `-`, `_` and `.`; one is made up where absent. `provider` is the provider it runs on, by its identity, where its template names none: `list_providers` answers them. Answers `template`, `index`, its number among the agents of that template, and `name`. The agent is the calling agent's from then: an agent whose image is eager starts at once, and a lazy one at its first message.",
+        ),
+        tool::<instances::At>(
+            "get_agent_instance",
+            "One agent the calling agent made, by `template` and `index`, as the daemon has it: whether it is deployed and active, its error if it has one, its tools, its dependency tools, its tags and its usage. An agent reads only the ones it made.",
+        ),
+        tool::<instances::List>(
+            "list_agent_instances",
+            "The agents the calling agent made, and no other agent's, as `agents`, by template and by number in each, each as `get_agent_instance` answers one. `template` lists only the ones of one template. One the daemon no longer has is forgotten, and not listed. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the `template` and `index` of the last answered. `before` asks for the page that ends just before one.",
+        ),
+        tool::<instances::At>(
+            "delete_agent_instance",
+            "Delete an agent the calling agent made, by `template` and `index`, with its container and what is its alone. One that is in a run is not deleted: that is this tool's error, and nothing is done. Answers `deleted`, true.",
+        ),
+        tool::<instances::Nothing>(
+            "get_agent_instance_self",
+            "The calling agent itself, as `get_agent_instance` answers one: its `template` and `index`, its name, its tools and its dependency tools. It takes no parameters.",
+        ),
+        tool::<instances::Create>(
+            "create_standalone_tool_instance",
+            "Make a standalone tool from a standalone tool template the calling agent made, named by `template`, its id. `name` is the name it has on the daemon, which no other tool has: 1 to 64 of letters, digits, `-`, `_` and `.`; one is made up where absent. `provider` is the provider it runs on, by its identity, where its template names none. Answers `template`, `index`, its number among the tools of that template, and `name`. The tool is the calling agent's from then, and is attached to no agent: `attach_standalone_tool_instance` attaches it.",
+        ),
+        tool::<instances::At>(
+            "get_standalone_tool_instance",
+            "One standalone tool the calling agent made, by `template` and `index`, as the daemon has it: whether it is deployed and active, its error if it has one, the agents it is attached to, its tags and its usage. An agent reads only the ones it made.",
+        ),
+        tool::<instances::List>(
+            "list_standalone_tool_instances",
+            "The standalone tools the calling agent made, and no other agent's, as `tools`, by template and by number in each, each as `get_standalone_tool_instance` answers one. Sandboxes are not among them: `list_sandboxes` answers those. `template` lists only the ones of one template. One the daemon no longer has is forgotten, and not listed. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the `template` and `index` of the last answered. `before` asks for the page that ends just before one.",
+        ),
+        tool::<instances::At>(
+            "delete_standalone_tool_instance",
+            "Delete a standalone tool the calling agent made, by `template` and `index`, with its container and what is its alone. It is detached first from every agent it is attached to. Answers `deleted`, true.",
+        ),
+        tool::<instances::Attach>(
+            "attach_standalone_tool_instance",
+            "Attach a standalone tool the calling agent made, `tool`, by its `template` and `index`, to an agent: `agent`, one the calling agent made, by its `template` and `index`, or the calling agent itself where `agent` is absent. It is attached to no other agent. The agent has the tool's MCP tools from its next run. Answers `attached`, true, and the `agent`.",
+        ),
+        tool::<instances::Attach>(
+            "detach_standalone_tool_instance",
+            "Detach a standalone tool the calling agent made, `tool`, by its `template` and `index`, from an agent: `agent`, one the calling agent made, or the calling agent itself where `agent` is absent. One that was not attached is detached. Answers `detached`, true, and the `agent`.",
+        ),
+        tool::<instances::Nothing>(
+            "get_tool_instance_developer",
+            "This Developer tool, the one the calling agent is using, as the daemon has it, whichever way the agent has it: `kind` is `standalone_tool`, one attached to the agent, or `dependency_tool`, one the agent's image declares. It takes no parameters.",
+        ),
     ]
 }
 
@@ -230,6 +278,18 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObje
             "get_standalone_tool_template" => templates::tool::get(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             "list_standalone_tool_templates" => templates::tool::list(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             "delete_standalone_tool_template" => templates::tool::delete(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "create_agent_instance" => instances::create_agent(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "get_agent_instance" => instances::get_agent(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "list_agent_instances" => instances::list_agents(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "delete_agent_instance" => instances::delete_agent(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "get_agent_instance_self" => { parameters::<instances::Nothing>(arguments)?; instances::itself(state, &caller::agent(meta)?).await? },
+            "create_standalone_tool_instance" => instances::create_tool(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "get_standalone_tool_instance" => instances::get_tool(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "list_standalone_tool_instances" => instances::list_tools(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "delete_standalone_tool_instance" => instances::delete_tool(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "attach_standalone_tool_instance" => instances::attach(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "detach_standalone_tool_instance" => instances::detach(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "get_tool_instance_developer" => { parameters::<instances::Nothing>(arguments)?; caller::agent(meta)?; instances::developer(state).await? },
             _ => return Err(format!("there is no tool named {name}")),
         })
     }

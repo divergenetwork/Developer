@@ -44,7 +44,6 @@ pub fn tag() -> Result<String, String> {
 
 /// The registration, as the daemon made it: which kind of tool this
 /// is, and by what it is known.
-#[allow(dead_code)] // Until the tools that make things are here.
 pub fn registered() -> Result<&'static Request, String> {
     REGISTERED.get().map(|(request, _)| request).ok_or_else(|| "the tool is not registered yet".to_string())
 }

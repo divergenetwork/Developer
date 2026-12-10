@@ -87,6 +87,18 @@ it.
 | `get_standalone_tool_template` | one standalone tool template the calling agent made, with its arguments |
 | `list_standalone_tool_templates` | the standalone tool templates the calling agent made |
 | `delete_standalone_tool_template` | deletes one, where it is this tool's to delete |
+| `create_agent_instance` | makes an agent from an agent template |
+| `get_agent_instance` | one agent the calling agent made, as the daemon has it |
+| `list_agent_instances` | the agents the calling agent made |
+| `delete_agent_instance` | deletes one, while it is idle |
+| `get_agent_instance_self` | the calling agent itself |
+| `create_standalone_tool_instance` | makes a standalone tool from a standalone tool template |
+| `get_standalone_tool_instance` | one standalone tool the calling agent made, as the daemon has it |
+| `list_standalone_tool_instances` | the standalone tools the calling agent made |
+| `delete_standalone_tool_instance` | detaches one from every agent, and deletes it |
+| `attach_standalone_tool_instance` | attaches one to an agent the calling agent made, or to the calling agent |
+| `detach_standalone_tool_instance` | detaches one from such an agent |
+| `get_tool_instance_developer` | this Developer tool, as the daemon has it |
 |---|---|
 | `deploy_sandbox` | makes a sandbox, and attaches it to the agent that asks |
 | `list_sandboxes` | the sandboxes the calling agent deployed |
