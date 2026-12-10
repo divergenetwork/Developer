@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::page::{self, Asked};
 use crate::state::Shared;
-use crate::{NAME, caller, delete, deploy, images, merge, providers, push, register, registry, sign_in};
+use crate::{NAME, caller, delete, deploy, images, merge, providers, push, register, registry, sign_in, templates};
 
 /// `list_github_accounts`' parameters.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -44,7 +44,7 @@ pub struct Remove {
 }
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 16] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account"];
+pub const NAMES: [&str; 24] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account", "create_agent_template", "get_agent_template", "list_agent_templates", "delete_agent_template", "create_standalone_tool_template", "get_standalone_tool_template", "list_standalone_tool_templates", "delete_standalone_tool_template"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
@@ -149,6 +149,42 @@ pub fn all() -> Vec<Tool> {
             "Forget a GitHub account this tool keeps, by its `login` as `list_github_accounts` gives it. Answers `removed`, false where no such account was kept. \
              Its token is deleted here and revoked nowhere: at GitHub it is good until its owner revokes it there, under the applications they have authorized. It cannot be undone: the account is signed in again to have it back.",
         ),
+        tool::<templates::CreateAgent>(
+            "create_agent_template",
+            "Make an agent template for the calling agent: what an agent is made from. `image` is the image an agent of it runs, by its `digest` as `push_image` answered it, and optionally `references`, the registries that hold it. \
+             `arguments` is what an agent of it is made with, as the image's schema says, which `get_image_schema` answers: `{}` where absent. `extra_memory` and `extra_disk` are bytes beyond the image's own, 0 where absent. `provider`, with the volumes of it to mount, and the two kinds of FUSE mount, are as the daemon's own templates take them. \
+             A template is named by what it says: its id is a hash of it. Making one that is there already makes nothing new and answers the same id. Answers `template`, the id, and `created`, false where it was there already. Either way it is the calling agent's from then, and `create_agent_instance` makes an agent from it.",
+        ),
+        tool::<templates::One>(
+            "get_agent_template",
+            "One agent template the calling agent made, by `template`, its id: what it says, its `image`, `extra_memory`, `extra_disk` and `arguments`, with `created`, its `tags`, and `tools`, the tools attached to it. An agent reads only its own.",
+        ),
+        tool::<templates::List>(
+            "list_agent_templates",
+            "The agent templates the calling agent made, and no other agent's, as `templates`, by id: each with `template`, its id, and what it says, without its arguments, which `get_agent_template` answers. One the daemon no longer has is forgotten, and not listed. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `template` answered. `before` asks for the page that ends just before one.",
+        ),
+        tool::<templates::One>(
+            "delete_agent_template",
+            "Delete an agent template the calling agent made, by `template`, its id. It is deleted from the daemon only where the calling agent is its last owner and this tool created it: `removed_from_daemon` says whether it was. Where other agents own it too, or it was on the daemon before this tool made it, it stays there and only the calling agent's ownership ends: `left_because` says which. One that agents were made from is not deleted while they are there: that is this tool's error, and the agents are deleted first. Answers `deleted`, true.",
+        ),
+        tool::<templates::CreateTool>(
+            "create_standalone_tool_template",
+            "Make a standalone tool template for the calling agent: what a standalone tool is made from. `image` is the image a tool of it runs, by its `digest` as `push_image` answered it, and optionally `references`, the registries that hold it. \
+             `arguments` is what a tool of it is made with, as the image's schema says, which `get_image_schema` answers: `{}` where absent. `extra_memory` and `extra_disk` are bytes beyond the image's own, 0 where absent. `expose` is what a tool of it opens to the internet, its frontend, its API or both, on a provider that offers that: nothing where absent. `provider` and the two kinds of FUSE mount are as the daemon's own templates take them. \
+             A template is named by what it says: its id is a hash of it. Making one that is there already makes nothing new and answers the same id. Answers `template`, the id, and `created`, false where it was there already. Either way it is the calling agent's from then, and `create_standalone_tool_instance` makes a tool from it.",
+        ),
+        tool::<templates::One>(
+            "get_standalone_tool_template",
+            "One standalone tool template the calling agent made, by `template`, its id: what it says, its `image`, `extra_memory`, `extra_disk`, `arguments` and `expose`, with `created` and its `tags`. An agent reads only its own.",
+        ),
+        tool::<templates::List>(
+            "list_standalone_tool_templates",
+            "The standalone tool templates the calling agent made, and no other agent's, as `templates`, by id: each with `template`, its id, and what it says, without its arguments, which `get_standalone_tool_template` answers. One the daemon no longer has is forgotten, and not listed. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `template` answered. `before` asks for the page that ends just before one.",
+        ),
+        tool::<templates::One>(
+            "delete_standalone_tool_template",
+            "Delete a standalone tool template the calling agent made, by `template`, its id. It is deleted from the daemon only where the calling agent is its last owner and this tool created it: `removed_from_daemon` says whether it was. Where other agents own it too, or it was on the daemon before this tool made it, it stays there and only the calling agent's ownership ends: `left_because` says which. One that tools were made from is not deleted while they are there: that is this tool's error, and the tools are deleted first. Answers `deleted`, true.",
+        ),
     ]
 }
 
@@ -186,6 +222,14 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObje
                 }
                 json!({ "removed": state.store.remove(&state.client, register::namespace()?, remove.login.trim()).await? })
             }
+            "create_agent_template" => templates::agent::create(state, &caller::agent(meta)?, parameters::<templates::CreateAgent>(arguments)?.template()).await?,
+            "get_agent_template" => templates::agent::get(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "list_agent_templates" => templates::agent::list(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "delete_agent_template" => templates::agent::delete(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "create_standalone_tool_template" => templates::tool::create(state, &caller::agent(meta)?, parameters::<templates::CreateTool>(arguments)?.template()).await?,
+            "get_standalone_tool_template" => templates::tool::get(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "list_standalone_tool_templates" => templates::tool::list(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "delete_standalone_tool_template" => templates::tool::delete(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             _ => return Err(format!("there is no tool named {name}")),
         })
     }

@@ -54,6 +54,7 @@ mod sign_in;
 mod state;
 mod store;
 mod sync;
+mod templates;
 
 use std::io::Write as _;
 use std::sync::Arc;

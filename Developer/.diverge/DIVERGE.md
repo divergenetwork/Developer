@@ -79,6 +79,14 @@ it.
 ## Tools
 
 | tool | what it does |
+| `create_agent_template` | makes an agent template: what an agent is made from |
+| `get_agent_template` | one agent template the calling agent made, with its arguments |
+| `list_agent_templates` | the agent templates the calling agent made |
+| `delete_agent_template` | deletes one, where it is this tool's to delete |
+| `create_standalone_tool_template` | makes a standalone tool template |
+| `get_standalone_tool_template` | one standalone tool template the calling agent made, with its arguments |
+| `list_standalone_tool_templates` | the standalone tool templates the calling agent made |
+| `delete_standalone_tool_template` | deletes one, where it is this tool's to delete |
 |---|---|
 | `deploy_sandbox` | makes a sandbox, and attaches it to the agent that asks |
 | `list_sandboxes` | the sandboxes the calling agent deployed |

@@ -38,7 +38,6 @@ fn tag_of(template: &str) -> String {
 }
 
 /// This tool's tag: see [`tag_of`].
-#[allow(dead_code)] // Until the tools that make things are here.
 pub fn tag() -> Result<String, String> {
     REGISTERED.get().map(|(request, _)| tag_of(&request.template)).ok_or_else(|| "the tool is not registered yet".to_string())
 }
