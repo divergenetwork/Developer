@@ -9,18 +9,21 @@ of it.
 | Tool | What it does |
 |---|---|
 | `create_agent_template` | Makes an agent template |
-| `create_tool_template` | Makes a tool template |
 | `create_agent_instance` | Makes an agent from an agent template |
-| `create_tool_instance` | Makes a tool from a tool template |
 | `get_agent_template` | One agent template |
-| `get_tool_template` | One tool template |
 | `get_agent_instance` | One agent |
-| `get_tool_instance` | One tool |
 | `list_agent_templates` | The agent templates, a page at a time |
-| `list_tool_templates` | The tool templates, a page at a time |
 | `list_agent_instances` | The agents, a page at a time |
-| `list_tool_instances` | The tools, a page at a time |
+| `create_standalone_tool_template` | Makes a standalone tool template |
+| `create_standalone_tool_instance` | Makes a standalone tool from a standalone tool template |
+| `get_standalone_tool_template` | One standalone tool template |
+| `get_standalone_tool_instance` | One standalone tool |
+| `list_standalone_tool_templates` | The standalone tool templates, a page at a time |
+| `list_standalone_tool_instances` | The standalone tools, a page at a time |
+| `get_dependency_tool` | One dependency tool |
+| `list_dependency_tools` | The dependency tools, a page at a time |
 
 - Every list is paged with `after`, `before` and `count`.
-- `list_tool_instances` takes a filter for the kind of tool: standalone tools, dependency tools,
-  or both in one list.
+- Standalone tools and dependency tools are separate. A dependency tool is not made here and
+  has no template or instance of its own to make: an agent declares it, and the daemon runs it.
+  It is named by its template's id and its owner.
