@@ -103,18 +103,6 @@ pub async fn push(parameters: Push) -> Result<Value, String> {
 }
 
 /// The push, the image written to `directory` first.
-/// What a push answers, `answer`, once the push is kept as one this
-/// sandbox made: `publish_image` publishes only those. Where it could
-/// not be kept, the image is in the Store all the same, and the answer
-/// says what that leaves undone.
-async fn recorded(mut answer: Value, provider: &Provider) -> Value {
-    let digest = answer["digest"].as_str().unwrap_or_default().to_string();
-    if let Err(why) = crate::publish::record(&digest, provider).await {
-        answer["note"] = json!(format!("the image is in the Store, and could not be kept as pushed by this sandbox, so `publish_image` will refuse it until it is pushed again: {why}"));
-    }
-    answer
-}
-
 async fn written(parameters: &Push, directory: &str) -> Result<Value, String> {
     // Rule 1.
     let id = images::id_of(&parameters.digest).await?;
@@ -139,8 +127,8 @@ async fn written(parameters: &Push, directory: &str) -> Result<Value, String> {
             // Progress: a blob the provider took, platforms it now holds.
             Some(Ok(Answer::Blob(_) | Answer::Added(_))) => continue,
             // Rule 3.
-            Some(Ok(Answer::Pushed(pushed))) => return Ok(recorded(json!({ "digest": pushed.digest, "pushed": true, "platforms": pushed.platforms, "bytes": pushed.bytes }), &parameters.provider).await),
-            Some(Ok(Answer::Exists(exists))) => return Ok(recorded(json!({ "digest": exists.digest, "pushed": false, "platforms": [platform] }), &parameters.provider).await),
+            Some(Ok(Answer::Pushed(pushed))) => return Ok(json!({ "digest": pushed.digest, "pushed": true, "platforms": pushed.platforms, "bytes": pushed.bytes })),
+            Some(Ok(Answer::Exists(exists))) => return Ok(json!({ "digest": exists.digest, "pushed": false, "platforms": [platform] })),
             // Rule 4.
             Some(Ok(Answer::InsufficientCapacity)) => "the provider's Store has no room for it".to_string(),
             Some(Ok(Answer::Unavailable)) => "the provider asked for a part of the image and was not answered".to_string(),

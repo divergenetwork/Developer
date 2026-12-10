@@ -25,7 +25,6 @@ mod page;
 mod paths;
 mod persist;
 mod providers;
-mod publish;
 mod push;
 mod restore;
 mod scaffold;
@@ -145,16 +144,14 @@ async fn serve() {
 /// What the sandbox asks of the daemon, and nothing else:
 ///
 /// 1. `push` over images, into the daemon's Store on any provider,
-///    which is what `push_image` does, and `publish`, from there to
-///    the registry, which is what `publish_image` does. The program
-///    publishes only what it pushed.
+///    which is what `push_image` does.
 /// 2. `list` over providers, which is what `list_providers` does.
 /// 3. `api` over the one Developer tool it was made with, and no
 ///    other tool, which is how it has its GitHub accounts. A sandbox
 ///    made with none asks for no such thing.
 fn permissions(arguments: &Arguments) -> Vec<Grant> {
     let mut permissions = vec![
-        Grant::Images(permission::images::Permission::Over { actions: vec![permission::images::Action::Push, permission::images::Action::Publish], within: Reach::Any }),
+        Grant::Images(permission::images::Permission::Over { actions: vec![permission::images::Action::Push], within: Reach::Any }),
         Grant::Providers(permission::providers::Permission::Over { actions: vec![permission::providers::Over::List], within: Reach::Any }),
     ];
     if let Some((template, index)) = arguments.developer() {
@@ -246,7 +243,7 @@ mod tests {
         // With none, nothing of any tool is asked for.
         let none = asked(&Arguments::default());
         assert_eq!(none.as_array().map(Vec::len), Some(2));
-        assert_eq!(none[0], json!({ "images": { "actions": ["push", "publish"], "within": "any" } }));
+        assert_eq!(none[0], json!({ "images": { "actions": ["push"], "within": "any" } }));
         assert!(!none.to_string().contains("standalone_tools"), "{none}");
         // With one, `api` over exactly it.
         let one = asked(&Arguments { developer_template: Some(template.clone()), developer_index: Some(3) });

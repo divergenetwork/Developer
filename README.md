@@ -29,9 +29,10 @@ every start of its container, which is otherwise new each time;
 `build_image` builds an image from a Containerfile, with its layers
 cached, and answers the image's digest; `list_images` lists what was
 built; `list_providers` lists the providers one can be pushed to;
-`publish_image` publishes one it pushed to the registry; `push_image`
-pushes an image built there into the daemon's Store on one of them; `image_cache_size` and `clear_image_cache` measure and empty
-the cache.
+`push_image` pushes an image built there into the daemon's Store on
+one of them; `image_cache_size` and `clear_image_cache` measure and
+empty the cache. An image is published to the registry by its
+repository's GitHub workflow, and not from a sandbox.
 
 ## Scaffolds
 
