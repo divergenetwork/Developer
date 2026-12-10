@@ -31,6 +31,9 @@ reqwest = { workspace = true }
 sha2 = { version = "=0.11.1" }
 # The answers to a request the tool puts, read as they come.
 futures-util = { workspace = true }
+# A layer's bytes, carried from a sandbox to a provider a piece at a
+# time, without copying a piece that is passed on as it came.
+bytes = { version = "1.12.2", default-features = false }
 # `sync`: the pool, made once. `time` and `macros`: a sign-in is waited
 # for beside its timeout.
 tokio = { workspace = true, features = ["sync", "time", "macros"] }

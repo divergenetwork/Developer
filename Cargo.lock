@@ -517,6 +517,7 @@ name = "developer"
 version = "1.0.0"
 dependencies = [
  "axum",
+ "bytes",
  "diverge-sdk",
  "futures-util",
  "reqwest",

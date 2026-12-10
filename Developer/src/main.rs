@@ -38,6 +38,7 @@ mod images;
 mod mcp;
 mod owned;
 mod page;
+mod pipe;
 mod providers;
 mod reaper;
 mod register;
