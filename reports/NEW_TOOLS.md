@@ -32,6 +32,8 @@ of it.
 | `get_image_info` | What an image's `DIVERGE.md` states of it, but for its schema and its text |
 | `get_image_readme` | The text of an image's `DIVERGE.md` |
 | `get_image_schema` | The schema of the arguments an image takes |
+| `message_agent_chat` | Sends an agent a chat message |
+| `message_agent_structured_decision` | Sends an agent a structured decision |
 
 - Every list is paged with `after`, `before` and `count`.
 - Standalone tools and dependency tools are separate. A dependency tool is not made here and
