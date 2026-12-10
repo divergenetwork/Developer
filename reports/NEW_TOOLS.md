@@ -12,9 +12,15 @@ of it.
 | `create_tool_template` | Makes a tool template |
 | `create_agent_instance` | Makes an agent from an agent template |
 | `create_tool_instance` | Makes a tool from a tool template |
+| `get_agent_template` | One agent template |
+| `get_tool_template` | One tool template |
+| `get_agent_instance` | One agent |
+| `get_tool_instance` | One tool |
 | `list_agent_templates` | The agent templates, a page at a time |
 | `list_tool_templates` | The tool templates, a page at a time |
 | `list_agent_instances` | The agents, a page at a time |
 | `list_tool_instances` | The tools, a page at a time |
 
-Every list is paged with `after`, `before` and `count`.
+- Every list is paged with `after`, `before` and `count`.
+- `list_tool_instances` takes a filter for the kind of tool: standalone tools, dependency tools,
+  or both in one list.
