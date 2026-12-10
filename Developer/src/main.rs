@@ -43,6 +43,7 @@ mod providers;
 mod reaper;
 mod register;
 mod registry;
+mod relay;
 mod sandbox;
 mod sandboxes;
 mod sign_in;
