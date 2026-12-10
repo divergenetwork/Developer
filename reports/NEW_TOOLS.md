@@ -38,6 +38,8 @@ of it.
 | `list_databases` | The databases of what the caller owns, a page at a time |
 | `query_database` | Runs SQL in one of them, and answers the rows or puts them into a table of another |
 | `delete_database` | Deletes one of them |
+| `list_requests` | The requests made by what the caller owns, a page at a time |
+| `answer_request` | Answers one of them |
 
 - Every list is paged with `after`, `before` and `count`.
 - Standalone tools and dependency tools are separate. A dependency tool is not made here and
@@ -74,3 +76,9 @@ of it.
   in the target, and is not answered. A table of that name already there is an error, and
   nothing is done. It is how data is carried from one version's database to the next: the
   result is put beside the new tables, and a second query moves it into them.
+- `list_requests` and `answer_request` are for the requests made **by** something the caller
+  owns, by the same ownership as everything here, and for no other request.
+- As the daemon stands, a request is told only to whom it was made of. So Developer hears, and
+  can answer, a request of an owned thing only where that thing made it of Developer too, among
+  whom it asked. One made of a person alone is seen in its maker's log, and is not Developer's
+  to answer.
