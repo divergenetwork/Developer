@@ -2,7 +2,7 @@
 {
   "type": "tool",
   "name": "developer-sandbox",
-  "description": "A sandbox for developing Diverge tools and agents: bash, git and gh, a project started, kept, and its image built and pushed.",
+  "description": "A container an agent develops Diverge tools and agents in: a shell, git and gh, a project from a scaffold, and its image built.",
   "schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Arguments",
@@ -39,443 +39,119 @@
 ---
 # Developer-Sandbox
 
-A sandbox for developing Diverge tools and agents. An agent works in
-it with `bash`, which runs any command: `git`, `gh`, whatever the
-image has. Its other tools start a project from a scaffold, keep a
-directory from one start to the next, build its image with
-[buildah](https://buildah.io), and push what was built into Diverge.
-Source:
-[github.com/divergenetwork/Developer](https://github.com/divergenetwork/Developer).
+A container for an agent to develop Diverge tools and agents in. It
+has a shell, `git`, `gh`, and [buildah](https://buildah.io) to build
+images with, and it starts a project from a scaffold.
 
-## Arguments
+## Before you start
+
+**Do not set one up by hand.** An agent that has the
+[Developer](https://diverge.network/registry/diverge/developer) tool
+deploys its own sandboxes, with `deploy_sandbox`, and deletes them
+with `delete_sandbox`. That is the only way one is signed in to
+GitHub, and the only way its images are pushed. Give the agent the
+Developer tool, as its page says.
+
+## Setting it up
+
+The Developer tool does this. What it makes each sandbox with:
 
 ```json
-{ "developer_template": "<the Developer tool's template id>" }
+{ "name": "main", "developer_template": "<the Developer tool's template id>" }
 ```
 
-- **`developer_template`:** the template id of the
-  [Developer](https://diverge.network/registry/diverge/developer) tool
-  whose GitHub accounts this sandbox works as: 64 lowercase
-  hexadecimal characters. A Developer tool is made with a namespace,
-  and a template's id is made from its arguments, so this one id names
-  the tool and the namespace both.
-- **`developer_index`:** which tool of that template, by its number
-  among the tools made from it. Absent, `0`, the first.
+- **`name`:** the sandbox's name: 1 to 24 lowercase letters and
+  digits, with single dashes between them, as `main` or `api-v2`. The
+  agent chooses it.
+- **`developer_template`:** the agent's Developer tool, whose GitHub
+  accounts the sandbox works as. Without it the sandbox has no GitHub
+  account, and nothing pushes its images.
 
-Both are optional. A sandbox made with `{}` has no GitHub accounts, and
-everything else works as it does with them.
+The agent also chooses the memory and the disk. A sandbox has 128 MiB
+and 1 GiB unless more is asked for, which runs a shell and `git` and
+little more: compiling, or building an image, needs gigabytes of
+each. Neither is changed afterwards.
 
-## Tools
+## What an agent does with it
+
+An agent sees each tool as `sandbox-<name>_<tool>`: the sandbox named
+`main` has `sandbox-main_bash`. Two sandboxes are told apart by their
+names.
 
 | tool | what it does |
 |---|---|
 | `bash` | runs a command in the sandbox, and answers its output |
-| `deploy_scaffold` | starts a project: an agent or a tool that works as it is |
+| `deploy_scaffold` | starts a project: an agent or a tool, in Rust, that works as it is |
 | `persist_path` | keeps a directory, so that it is put back at every start |
 | `list_persisted_paths` | the directories kept, and their sizes |
 | `delete_persisted_path` | deletes what is kept of one |
 | `build_image` | builds an image from a Containerfile, and answers its digest |
 | `list_images` | the images in the sandbox, and what each was built from |
-| `image_cache_size` | how many bytes buildah's cache takes on the disk |
-| `clear_image_cache` | empties buildah's cache |
-| `buildah_version` | the version of buildah in the sandbox |
-| `buildah_info` | what buildah says of itself and of where it runs, as JSON |
+| `image_cache_size` | how much disk the build cache takes |
+| `clear_image_cache` | empties the build cache |
+| `buildah_version`, `buildah_info` | what buildah says of itself |
 
-A tool's call is never cut short for being quiet or for taking long: a
-build may say nothing for a long while.
+- **`bash` is how everything else is done**: files, `git`, `gh`, a
+  compiler, any program in the image. A command may run for up to an
+  hour.
+- **`git` and `gh` are signed in already**, as the GitHub accounts
+  the agent's Developer tool keeps. `gh auth status` lists them, and
+  `gh auth switch --user <login>` changes which one the sandbox works
+  as, from then on.
+- **A scaffold is a whole project**: the program, its `Containerfile`,
+  its `.diverge/DIVERGE.md`, and the GitHub workflow that releases
+  its image to the Diverge registry. Its README says how to make it
+  the agent's own.
+- **A sandbox pushes nothing itself.** The agent builds an image
+  here, and pushes it with the Developer tool's `push_image`, naming
+  this sandbox and the digest the build answered.
+- **An image is published to the registry by the project's GitHub
+  workflow**, not from a sandbox.
 
-## Running a command: `bash`
+## What it is allowed to do
 
-```json
-{ "command": "cd my-tool && cargo check", "channel": 0, "timeout_seconds": 600 }
-```
+It asks to use the API of the agent's Developer tool, and nothing
+else: that is where it has its GitHub accounts from. The Developer
+tool reads the images built here over the sandbox's own API; there
+is nothing in it for you to call.
 
-- **`command`:** the command, as bash reads it: pipes, `&&`,
-  redirections, several lines. Required.
-- **`channel`:** which shell it runs on, a number from 0 to 65535.
-  Required: see [Channels](#channels).
-- **`timeout_seconds`:** how long it may run before it and everything
-  it started are killed. Absent, 120. At most 3600.
-- **`lock_timeout_seconds`:** how long to wait for the channel, where
-  another command is running on it. Absent, 120. At most 3600.
+It reaches the network: a build pulls its base images, and `git` and
+`gh` reach GitHub.
 
-It answers the command's output as text: both streams together, in the
-order written. Beneath it, in brackets, is only what the output does
-not say:
+Whoever can run a command in the sandbox can read the sign-ins of the
+GitHub accounts it works as.
 
-```text
-error: could not find `Cargo.toml` in `/work`
-[exit code 101]
-[working directory: /work/my-tool]
-```
+## What it keeps
 
-- **A command that fails is not the tool's failure.** The answer is
-  its output and its exit code. The tool fails only where the command
-  could not be run at all.
-- **A long output has its middle cut.** Past 30000 characters, the
-  first 10000 and the last 20000 are answered, and the whole of it is
-  left in a file the answer names, to `grep` or `tail`.
-- **There is no terminal.** A command that asks a question gets no
-  answer: pass what it needs as arguments.
+**Everything in the sandbox is gone when its container stops**, and
+it stops a few seconds after nothing uses it. The next start is a new
+container. What survives:
 
-### What is kept between commands
+- **A directory kept with `persist_path`**, as it was when that was
+  last called. It is a snapshot, not a mount: the agent calls it again
+  to keep later changes. Keep source, not build output: everything
+  kept is put back at every start, and a large directory makes every
+  start slow.
+- **Each shell's working directory and exported environment.**
+- **Which GitHub account it works as.**
 
-| kept | not kept |
+Not kept: files outside a kept directory, the images built, the build
+cache, and a process left running.
+
+Deleting the sandbox loses all of it, the kept directories too. It
+cannot be undone.
+
+## If it does not work
+
+| what you see | why, and what to do |
 |---|---|
-| the working directory: a `cd` holds | a shell function, an alias |
-| the exported environment: an `export` holds, and an `unset` | a variable that is not exported |
-| | a process left running with `&`: it ends with the container |
-
-- **They are kept for each channel apart**, in the sandbox's database,
-  so they hold across the sandbox's restarts too.
-- **They are kept however the command ends**: in success, in failure,
-  or by `exit`. Not where it timed out: they are then as they were
-  before it.
-- **A channel's first command runs in `/work`.** A kept directory that is gone
-  at a later start, since it was not persisted, is `/work` again, and
-  the answer says so.
-- **The files are another matter**: what a command writes is gone at
-  the next start, unless it is in a directory kept with
-  [`persist_path`](#keeping-a-directory-persist_path).
-
-### Channels
-
-A channel is a shell of its own, named by a number from 0 to 65535.
-Any number may be named at any time: a channel is there when it is
-first used.
-
-- **Each channel keeps its own working directory and exported
-  environment.** A `cd` on channel 0 is not a `cd` on channel 1.
-- **A channel runs one command at a time.** A call on a channel that
-  is running another command waits its turn, and callers of one
-  channel are served in the order they asked.
-- **Channels run beside each other.** A build on one channel does not
-  hold up a `git status` on another.
-- **A call waits `lock_timeout_seconds` for its channel**, and is then
-  refused: the tool fails, and the command was not run. Wait longer,
-  or use another channel.
-- **A channel belongs to whoever names it.** Two agents that use one
-  sandbox and name one channel share that shell; two that name
-  different channels never wait for each other.
-- **The files are every channel's alike**, and so is the account `gh`
-  acts as: channels are shells in one container.
-
-## Starting a project: `deploy_scaffold`
-
-A scaffold is a whole project that works as it is: an agent or a tool
-written with the Diverge SDK, with its `Containerfile`, its
-`.diverge/DIVERGE.md`, its lockfile, a GitHub workflow that releases
-its image to the Diverge registry, and a README that says what each
-part is, how to make it the agent's own and how to release it. The
-folder is a GitHub repository as it is.
-
-```json
-{ "language": "rust", "type": "tool", "path": "/work/my-tool" }
-```
-
-- **`language`:** `rust`.
-- **`type`:** `agent` or `tool`.
-- **`path`:** the directory the project's files go into, as an
-  absolute path. They go into it itself, with no folder made for them:
-  the project's `Cargo.toml` is then `<path>/Cargo.toml`. A directory
-  that is not there is made.
-
-All three are required. It answers `path`, `language`, `type` and
-`files`, every file of the project.
-
-- **Nothing is written over.** `path` may hold other files, a clone
-  of a repository among them. Where one of the project's own files is
-  already there, the whole is refused, and nothing is unpacked.
-- **The project is named for its scaffold**, `scaffold-tool` or
-  `scaffold-agent`, until it is renamed. Its README says every place
-  the name is in.
-
-| scaffold | what it has |
-|---|---|
-| a tool | MCP tools, a frontend, an API, its own database, and the daemon asked through the proxy |
-| an agent | chat, messages taken mid-run, structured decisions, a run of its own, tool calls, two databases, and no model |
-
-The project builds as it is: `build_image` with `context` the same
-`path`.
-
-## Keeping a directory: `persist_path`
-
-**Everything in the sandbox is gone when its container stops**, and it
-stops with no warning, a few seconds after nothing uses it. The next
-start is a new container, from the image. What a directory holds
-survives that only where the directory is **persisted**: its contents
-are kept in the sandbox's database, and put back at every start,
-before any tool is served.
-
-```json
-{ "path": "/work/my-tool", "overwrite": false }
-```
-
-- **`path`:** the directory, as an absolute path. Required.
-- **`overwrite`:** replace what is kept of this exact path. Absent,
-  `false`.
-
-It answers `path`, as it is kept; `files`; `bytes`, what the files
-hold; `stored_bytes`, what it takes in the database; `skipped`, how
-many sockets, pipes and devices were left out; and `seconds`.
-
-- **It is a snapshot.** What is kept is the directory as it is at the
-  call. Nothing is saved when the container stops. To keep later
-  changes, call it again with `overwrite`, as often as the work is
-  worth keeping.
-- **`overwrite` only ever replaces the very path:**
-
-  | call | the exact path is persisted | it is not |
-  |---|---|---|
-  | without `overwrite` | refused | kept |
-  | with `overwrite` | replaced | refused |
-
-  The replacement is whole or not at all: a failure part way leaves
-  what was kept before.
-- **No two persisted paths overlap.** A path inside a persisted path,
-  or with one inside it, is refused, with or without `overwrite`. Two
-  beside each other, as `/work/a` and `/work/b` are, are both kept.
-- **Never persisted:** the root; the harness's folder `/.diverge`; and
-  anything mounted, such as a volume, which is kept by itself.
-- **Links are kept as links**, and a file's mode and owner with it.
-- **Persist source and small caches, not build output.** Everything
-  persisted is unpacked at every start of the sandbox, and a large
-  directory makes every start slow.
-
-### `list_persisted_paths`
-
-It answers `paths`, sorted by `path`, a page at a time:
-
-```json
-{ "paths": [
-  { "path": "/work/my-tool", "files": 23, "bytes": 184320, "stored_bytes": 41200, "saved": 1796240000, "restored": true }
-], "more_before": false, "more_after": false }
-```
-
-- **`bytes`** is what the files held, and **`stored_bytes`** what the
-  kept copy takes in the database.
-- **`restored`** is whether the path is on the disk as it was kept. A
-  path that could not be put back at this start is `false`, with
-  `error`, why.
-
-It takes `count`, 50 where absent, and `after` and `before`, each a
-`path`.
-
-### `delete_persisted_path`
-
-```json
-{ "path": "/work/my-tool" }
-```
-
-It answers `deleted`, false where the path was not persisted. Only
-what is kept is deleted: the directory on the disk is left as it is,
-and is gone at the next start. It cannot be undone.
-
-### At a start
-
-- **Every tool call waits** until what is persisted has been put back.
-- **A path that could not be put back** is tried again at each call.
-  Until it is there, every tool but `list_persisted_paths` and
-  `delete_persisted_path` fails, saying which path and why: the disk
-  is not as it was kept. Deleting what is kept of it ends that.
-- **What the sandbox cannot hold back** is whatever does not come
-  through its tools: a command run in its container from outside, or
-  a file read there, the moment the container is up. Such a caller may
-  find a persisted path not yet there.
-
-## GitHub: `git` and `gh`
-
-The sandbox has [`git`](https://git-scm.com) and the GitHub CLI,
-[`gh`](https://cli.github.com), which an agent runs itself, with
-`bash`. Both are **signed in already**, as the GitHub accounts the
-Developer tool keeps: no token is asked for, and none is to be typed.
-There is no tool for either: `gh` is the tool.
-
-- **`gh` is signed in as every account**, and acts as the **active**
-  one: `gh repo create`, `gh repo clone`, `gh pr create`, `gh release`.
-  `gh auth status` lists the accounts, and says which is active.
-- **`gh auth switch --user <login>` changes the active account.** The
-  sandbox notices after the command, and **keeps the choice**: it is
-  the active account at every later start.
-- **`git` pushes and pulls as the active account**, over HTTPS:
-  `gh` hands it the token. Clone by `https://github.com/…`, or with
-  `gh repo clone`.
-- **A commit is made as the active account**: its login as the name,
-  and `<id>+<login>@users.noreply.github.com` as the address, which
-  GitHub attributes to the account. After a switch, that holds **from
-  the next command on**: a `gh auth switch` and a `git commit` in one
-  command commit as the account before.
-- **It is done at every start** of the sandbox, before any tool is
-  served. The accounts are asked of the Developer tool then: one
-  added there, with `add_github_account`, is here at the next start.
-
-### Where it does not reach
-
-- **A sandbox made with no `developer_template`** has no accounts, and
-  `gh` is signed out.
-- **A Developer tool that cannot be asked** leaves `gh` signed out.
-  Nothing else in the sandbox waits on it or fails for it.
-- **The account kept as the choice, gone from the Developer tool** by
-  the next start, is forgotten: that start is as a first one, and the
-  first account by login is active.
-- **An account signed in by hand**, with `gh auth login`, is `gh`'s
-  until the next start, which signs in as the Developer tool's
-  accounts and no other.
-- **The tokens are in the sandbox's own folder**, which is never
-  persisted. Whoever may run a command in the sandbox may read them.
-
-## Building: `build_image`
-
-The agent writes the code and the Containerfile in the sandbox, and
-names them:
-
-```json
-{
-  "context": "/work/my-tool",
-  "containerfile": "/work/my-tool/Containerfile",
-  "mounts": [{ "source": "/cache/cargo", "target": "/usr/local/cargo/registry" }],
-  "build_args": { "PROFILE": "release" }
-}
-```
-
-- **`context`:** the directory `COPY` and `ADD` read from, as an
-  absolute path. The only one required.
-- **`containerfile`:** absent, `Containerfile` in the context.
-- **`mounts`:** directories of the sandbox mounted into every `RUN`
-  step, read and written: what a package manager or a compiler keeps
-  between builds. They are the agent's, to fill beforehand or to
-  empty, and are never part of the image.
-- **`build_args`:** a value for each `ARG`.
-
-It answers `digest`, the image's digest in the sandbox; `id`, its id
-in the sandbox's storage; and `output`, the end of what the build
-wrote. A build that fails answers how it ended and the end of what it
-wrote. The `digest` is what the Developer tool's `push_image` takes.
-
-Layers are cached: a step whose inputs have not changed is not run
-again.
-
-## What was built: `list_images`
-
-A page of the images in the sandbox, the newest first.
-
-```json
-{ "images": [
-  { "digest": "sha256:9f2c…", "id": "5d1e…", "created": 1796240000,
-    "context": "/work/my-tool", "containerfile": "/work/my-tool/Containerfile", "built": 1796240003 },
-  { "digest": "sha256:28bd…", "id": "a606…", "created": 1790000000, "names": ["docker.io/library/alpine:latest"] }
-], "more_before": false, "more_after": false }
-```
-
-- **`count`** is how many to answer at most, 50 where absent.
-- **`after`** is the `id` of an image: only those after it are
-  listed. `more_after` says there are more: ask again with `after`
-  the last `id` answered.
-- **`before`** is an `id` too. Alone, it asks for the page that ends
-  just before it.
-
-- **An image built here** has the `context` and the `containerfile`
-  it was built from, and `built`, when the build ended.
-- **Any other** was pulled by a build's `FROM`, and has its `names`.
-- The layers a build keeps for its cache are not listed.
-- Times are seconds since 1970. `size`, where it is there, is in
-  buildah's own words.
-
-## Pushing an image
-
-The sandbox builds an image and does not push it. **The Developer
-tool it was made with pushes it**, with its `push_image`, naming this
-sandbox as the source and the `digest` a build answered:
-
-```json
-{ "provider": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" },
-  "source": { "sandbox": "main", "digest": "sha256:9f2c…" } }
-```
-
-That tool lists the providers, with `list_providers`, and keeps what
-was pushed as the agent's own. The sandbox's part is to write the
-image out and answer what the provider asks for, over [its
-API](#its-api).
-
-- The digest an image is held under on a provider is the digest of
-  the image as it was written out. It is the one a build answered
-  unless writing it out changed its manifest, and `push_image` answers
-  it.
-- A sandbox made with no `developer_template` has no Developer tool to
-  push its images, and they stay in it.
-
-## The cache
-
-What buildah keeps between builds is its storage (every image, and
-the layers a build reuses) and what `RUN --mount=type=cache` steps
-keep. `image_cache_size` measures both; `clear_image_cache`
-empties both, the images built here included, so the next build runs
-every step again and `list_images` lists nothing. Neither touches the directories handed to a build as
-`mounts`.
-
-## Where the sandbox keeps its own
-
-Everything that is the sandbox's and not the agent's is in one folder,
-`/.diverge/sandbox`, and nowhere else:
-
-| in `/.diverge/sandbox` | what it is |
-|---|---|
-| `scaffolds/` | the scaffolds `deploy_scaffold` unpacks |
-| `buildah/` | buildah's storage: its images, the layers a build reuses, and what `RUN --mount=type=cache` steps keep |
-| `tmp/` | an image's id as it is built, and the copy of an image a push sends |
-| `builds.json` | the record of what was built here |
-| `bash/` | a running command's own files, and the whole output of a command whose answer was cut |
-| `gh/` | `gh`'s own files: the GitHub accounts it is signed in as, with their tokens |
-| `git/config` | git's global configuration: `gh` as what signs it in, and who a commit is made as |
-
-What is persisted is not in that folder, nor on the disk at all: it is
-in the sandbox's own database, which outlasts the container and is
-deleted with the sandbox. So are the directory and the environment
-`bash` keeps, and the GitHub account kept as the active one.
-
-Leave it alone: the tools read and write it. `image_cache_size` and
-`clear_image_cache` are how its size is read and emptied. The rest of
-the filesystem is the agent's to work in.
-
-A project has a `.diverge` folder of its own, inside the project,
-which holds its image's `DIVERGE.md`. That is another folder.
-
-## Its API
-
-The sandbox serves an API to **the Developer tool it was made with,
-and to nobody else**: the daemon states who is calling, and anyone
-but that tool is refused, `403`. A sandbox made with no
-`developer_template` refuses everyone.
-
-It is how that Developer tool pushes an image built here. A provider
-asks whoever pushes for the image's manifest, the layers it lacks and
-a proof, the Developer tool passes each ask on, and the sandbox
-answers from the image as buildah wrote it out.
-
-| route | what it answers |
-|---|---|
-| `POST /api/exports` | an export of the image whose `digest` the body names: one line, its `export`, `digest` and `platform`, and then nothing, with the request left open |
-| `GET /api/exports/{export}/manifests/{digest}` | the image's manifest, or its config, whole |
-| `GET /api/exports/{export}/blobs/{digest}` | its config or one of its layers, streamed, with its length |
-| `POST /api/exports/{export}/proof` | the proof a provider asked for, as `proof` |
-
-- **An export lives exactly as long as the request that made it.**
-  When that request ends, or its caller is gone, the image written
-  out is removed. Nothing is deleted by hand, and nothing is left.
-- An export takes as much of the sandbox's disk as its image is, for
-  as long as it is held.
-
-## What it needs
-
-Of the daemon: where it was made with a `developer_template`, `api`
-over that one Developer tool and no other. Nothing else: it asks for
-nothing over images or providers.
-
-The network: a build pulls its base images, and `git` and `gh` reach
-GitHub.
-
-128 MiB of memory and 1 GiB of disk, at least, which runs a shell and
-git and little more. A build's `RUN` steps run in the sandbox, and
-every layer is kept on its disk: whoever makes a sandbox to compile
-in, or to build an image in, asks for gigabytes more of each, as
-`extra_memory` and `extra_disk`.
+| `gh` is signed out | the Developer tool kept no account when the sandbox started. Sign one in with the Developer tool's `add_github_account`, leave the sandbox unused until it stops, and use it again |
+| a build is killed, or the sandbox stops during one | the sandbox is too small. Delete it and deploy one with more memory and disk |
+| the files are gone | the container stopped, and the directory was not kept. Keep it with `persist_path` after each piece of work |
+| every tool fails, naming a path | a kept directory could not be put back, and the answer says why. Deleting what is kept of it, with `delete_persisted_path`, ends that |
+| `bash` is refused after waiting | another command is running in the same shell. Wait for it, or use another `channel` |
+| the disk is full | built images and the build cache take it. Empty them with `clear_image_cache` |
+
+## Source
+
+[github.com/divergenetwork/Developer](https://github.com/divergenetwork/Developer)

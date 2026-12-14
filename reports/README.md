@@ -4,7 +4,9 @@ One report per repository in `B:\Programming`, each answering the same question:
 that has the toolset in [`TOOLS.md`](TOOLS.md) and Puppeteer develop that repository and test
 every behaviour of it, and what is left to a person?
 
-Written 2026-12-09, from reading each repository's source. **Nothing was run.** The toolset is a
+Written 2026-12-09, for Diverge 1.0.3, from reading each repository's source. **Nothing was run.**
+Since Diverge 1.0.4 there is one kind of tool, which an agent is given: where these reports say a
+standalone tool is made and attached, or a dependency tool declared, read that. The toolset is a
 proposal: it was written before any of it was built. What was built since is in
 [`NEW_TOOLS.md`](NEW_TOOLS.md). It replaces the first set of reports, of 2026-12-08, which
 were written before Puppeteer existed and leaned on a scripted driver agent.
