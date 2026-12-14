@@ -1,7 +1,6 @@
 //! The arguments an agent of this image is made with: the `arguments`
 //! of its template.
 
-use diverge_sdk::shared::containers::dependencies::Template;
 use serde::{Deserialize, Serialize};
 
 /// What the agent's greeting begins with where the arguments do not
@@ -23,18 +22,12 @@ fn hello() -> String {
 // whoever makes an agent of the image.
 
 /// The arguments an agent of this image is made with.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Arguments {
     /// What the agent's greeting begins with. Absent, `Hello`.
     #[serde(default = "hello")]
     pub greeting: String,
-    /// The tools the agent depends on: each a tool image, with what a
-    /// tool of it gets and is made with. The daemon deploys them for
-    /// the agent when it starts, and serves them to it beside the
-    /// tools attached to it. Absent, none.
-    #[serde(default)]
-    pub dependencies: Vec<Template>,
 }
 
 #[cfg(test)]
@@ -45,7 +38,8 @@ mod tests {
     fn the_arguments_are_read() {
         let arguments: Arguments = serde_json::from_str("{}").expect("no member is required");
         assert_eq!(arguments.greeting, "Hello");
-        assert!(arguments.dependencies.is_empty());
+        // The tools an agent has are listed on its record, and are no argument.
+        assert!(serde_json::from_str::<Arguments>(r#"{"dependencies":[]}"#).is_err());
         assert_eq!(serde_json::from_str::<Arguments>(r#"{"greeting":"Howdy"}"#).expect("a greeting").greeting, "Howdy");
         assert!(serde_json::from_str::<Arguments>(r#"{"greting":"Howdy"}"#).is_err());
     }

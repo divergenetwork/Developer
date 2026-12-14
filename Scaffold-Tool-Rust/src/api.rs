@@ -1,7 +1,7 @@
 //! The API, beneath `/api`: plain HTTP, for a caller that knows it.
 //!
 //! An agent or another tool reaches it over its own daemon connection,
-//! and a person with `diverge run standalone-tools api`. Nothing
+//! and a person with `diverge run tools api`. Nothing
 //! outside `/frontend` and `/api` is reachable from outside the
 //! container. The rules:
 //!

@@ -7,7 +7,7 @@ with fixed words, and does once each thing an agent can do.
 | part | what the scaffold does with it | where |
 |---|---|---|
 | Arguments | `greeting`, and the tools it depends on, checked at registration | `src/arguments.rs` |
-| Registration | `POST /register`, once; its dependencies and its permissions | `src/register.rs` |
+| Registration | `POST /register`, once; its permissions | `src/register.rs` |
 | A run | `POST /run`, answered as a stream of chunks; one at a time | `src/run.rs`, `src/claim.rs` |
 | Chat | every message said back, then answered | `src/chat.rs` |
 | Messages mid-run | `POST /enqueue`, taken as one more turn | `src/run.rs`, `src/queue.rs` |

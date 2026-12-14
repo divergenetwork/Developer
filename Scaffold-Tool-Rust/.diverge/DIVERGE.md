@@ -30,17 +30,22 @@
 A tool that greets, and keeps its greetings. It is a starting point:
 every part a Diverge tool has is in it, each doing something small.
 
-## Arguments
+## Setting it up
 
-```json
-{ "greeting": "Hello" }
+Make a tool template of it, and list the template on an agent:
+
+```bash
+diverge run tools templates create '{"image":{"digest":"<digest>"},"extra_memory":0,"extra_disk":0,"arguments":{"greeting":"Hello"}}'
+diverge run agents edit '{"agent":{"name":"<agent>"},"patch":[{"op":"add","path":"/tools/<tool template id>","value":{}}]}'
 ```
 
 - **`greeting`:** what a greeting begins with. Absent, `Hello`.
 
-It takes no credential.
+It takes no credential. Each agent that has it has a tool of its own.
 
 ## Tools
+
+An agent sees each tool as `scaffold-tool_<name>`.
 
 | tool | what it does |
 |---|---|
@@ -66,8 +71,8 @@ A request from the public, through a public URL, is refused.
 
 ## What it keeps
 
-Its greetings, in its own database. A tool made from the same template
-has greetings of its own.
+Its greetings, in its own database. Another agent's tool has greetings
+of its own. A tool taken from its agent loses them.
 
 ## What it needs
 

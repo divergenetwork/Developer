@@ -24,7 +24,7 @@ pub fn arguments() -> Option<&'static Arguments> {
 ///
 /// Asking the daemon its version, which `daemon_version` does, needs
 /// no grant. A tool that does more states each grant it uses here, and
-/// no more than it uses: to message the agents attached to it, for
+/// no more than it uses: to message the agents that have it, for
 /// one,
 ///
 /// ```ignore
@@ -40,8 +40,8 @@ fn permissions() -> Vec<Grant> {
 ///    is the only check of them there is, and what it says is what a
 ///    person reads as the tool's start error.
 /// 2. A second registration is `409`, whatever it carries.
-/// 3. Otherwise `200`, with [`permissions`]. A tool declares no
-///    dependencies.
+/// 3. Otherwise `200`, with [`permissions`]. This tool declares no
+///    tools of its own.
 ///
 /// Nothing of the proxy's is touched here: the database and the
 /// daemon are reached on first use.

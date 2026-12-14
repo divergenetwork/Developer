@@ -1,5 +1,4 @@
-//! The tools the agent is served: the ones attached to it, and the
-//! ones it depends on.
+//! The tools the agent is served: the ones its record lists.
 //!
 //! The proxy beside the program is one MCP server that serves them
 //! all. Each tool's name carries a prefix that says which tool serves

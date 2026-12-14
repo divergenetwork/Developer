@@ -104,7 +104,7 @@ PORT=18080 ./target/debug/scaffold-tool &
 
 Z=0000000000000000000000000000000000000000000000000000000000000000
 curl -sS -i -X POST http://127.0.0.1:18080/register -H 'Content-Type: application/json' \
-  -d "{\"arguments\":{},\"template\":\"$Z\",\"index\":0,\"image\":{\"digest\":\"sha256:$Z\"},\"kind\":\"standalone_tool\"}"
+  -d "{\"arguments\":{},\"template\":\"$Z\",\"owner\":{\"agent\":{\"template\":\"$Z\",\"index\":0}},\"image\":{\"digest\":\"sha256:$Z\"},\"kind\":\"tool\"}"
 ```
 
 `/register` answers `200`, and a second time `409`. Arguments the
