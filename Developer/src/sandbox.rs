@@ -159,7 +159,15 @@ pub enum Taken {
 
 /// Take the sandbox of the template `template` from that agent: rule
 /// 6. One the agent has not, and an agent that is gone, are taken.
+///
+/// The agent is read first: a sandbox whose deployment failed before
+/// it was given is not on its agent, and there is nothing to ask the
+/// daemon to take.
 pub async fn take(state: &Shared, template: &str, agent_template: &str, agent_index: u64) -> Result<Taken, String> {
+    match crate::instances::agent::read(state, target::agent(agent_template, agent_index)).await? {
+        Some(record) if record.tools.contains_key(template) => {}
+        _ => return Ok(Taken::Gone),
+    }
     match having::take(state, target::agent(agent_template, agent_index), template).await {
         Ok(()) | Err(Refused::NoAgent) => Ok(Taken::Gone),
         Err(Refused::Active) => Ok(Taken::Active),

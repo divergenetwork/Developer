@@ -257,9 +257,9 @@ macro_rules! family {
             /// up. Nothing here fails a list: what cannot be cleaned
             /// now is cleaned at the next.
             pub async fn sweep(state: &Shared) {
-                let Ok(namespace) = register::namespace() else { return };
+                let (Ok(namespace), Ok(owner)) = (register::namespace(), register::agent()) else { return };
                 let Ok(pool) = state.store.pool(&state.client).await else { return };
-                for left in made::abandoned(pool, namespace, KIND).await.unwrap_or_default() {
+                for left in made::abandoned(pool, Whose { namespace, owner: &owner }, KIND).await.unwrap_or_default() {
                     let Ok(tagged) = tag(state, &left.name).await else { continue };
                     if tagged {
                         match read(state, named(&left.name)).await {

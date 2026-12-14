@@ -211,15 +211,18 @@ impl Store {
         Ok(self.of(client, which.namespace, which.owner).await?.into_iter().find(|sandbox| sandbox.name == which.name))
     }
 
-    /// Every sandbox of the namespace that is owed a deletion: one
-    /// that is `deleting`, and one left `deploying` by a container
-    /// that stopped part way.
-    pub async fn owed(&self, client: &Client, namespace: &str) -> Result<Vec<Sandbox>, String> {
-        let rows = sqlx::query(concat!(select!(), " where namespace = $1 and (status = $2 or (status = $3 and created < now() - make_interval(secs => $4)))"))
+    /// Every sandbox of `owner` that is owed a deletion: one that is
+    /// `deleting`, and one left `deploying` by a container that
+    /// stopped part way. Another agent's are its own Developer tool's
+    /// to delete: this one may take nothing from that agent.
+    pub async fn owed(&self, client: &Client, namespace: &str, owner: &Owner) -> Result<Vec<Sandbox>, String> {
+        let rows = sqlx::query(concat!(select!(), " where namespace = $1 and (status = $2 or (status = $3 and created < now() - make_interval(secs => $4))) and agent_template = $5 and agent_index = $6"))
             .bind(namespace)
             .bind(DELETING)
             .bind(DEPLOYING)
             .bind(ABANDONED as f64)
+            .bind(&owner.template)
+            .bind(signed(owner.index))
             .fetch_all(self.pool(client).await?)
             .await
             .map_err(failed)?;

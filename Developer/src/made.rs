@@ -275,10 +275,18 @@ pub async fn instance(pool: &PgPool, whose: Whose<'_>, kind: Kind, template: &st
     Ok(instances(pool, whose, kind, Some(template)).await?.into_iter().find(|made| made.index == Some(index)))
 }
 
-/// Every instance of `kind` under `namespace`, of any agent, left
+/// Every instance of `kind` that was being made for `whose`, left
 /// without a number for longer than a making takes: rule 5.
-pub async fn abandoned(pool: &PgPool, namespace: &str, kind: Kind) -> Result<Vec<Made>, String> {
-    let rows = sqlx::query(concat!(select!(), " where namespace = $1 and kind = $2 and name is not null and index is null and created < now() - make_interval(secs => $3)")).bind(namespace).bind(kind.word()).bind(ABANDONED).fetch_all(pool).await.map_err(failed)?;
+pub async fn abandoned(pool: &PgPool, whose: Whose<'_>, kind: Kind) -> Result<Vec<Made>, String> {
+    let rows = sqlx::query(concat!(select!(), " where namespace = $1 and kind = $2 and name is not null and index is null and created < now() - make_interval(secs => $3) and agent_template = $4 and agent_index = $5"))
+        .bind(whose.namespace)
+        .bind(kind.word())
+        .bind(ABANDONED)
+        .bind(&whose.owner.template)
+        .bind(signed(whose.owner.index))
+        .fetch_all(pool)
+        .await
+        .map_err(failed)?;
     all(&rows)
 }
 
@@ -364,13 +372,15 @@ mod tests {
             assert!(instance(&pool, mine, Kind::Agent, &first, 4).await.expect("read").is_none());
             assert!(instance(&pool, theirs, Kind::Agent, &first, 7).await.expect("read").is_none());
             // One just begun is not abandoned; an instance is not a template, nor a template an instance.
-            assert!(abandoned(&pool, "team", Kind::Agent).await.expect("read").is_empty());
+            assert!(abandoned(&pool, mine, Kind::Agent).await.expect("read").is_empty());
             assert_eq!(templates(&pool, mine, Kind::AgentTemplate).await.expect("read").len(), 2);
             sqlx::query("update made set created = now() - interval '1 hour' where kind = 'agent' and name = 'dev-four'").execute(&pool).await.expect("aged");
-            assert_eq!(named(abandoned(&pool, "team", Kind::Agent).await.expect("read")), [("dev-four".to_string(), None)]);
-            assert!(abandoned(&pool, "another", Kind::Agent).await.expect("read").is_empty());
+            assert_eq!(named(abandoned(&pool, mine, Kind::Agent).await.expect("read")), [("dev-four".to_string(), None)]);
+            // Another agent's tool does not clean it up, nor one of another namespace.
+            assert!(abandoned(&pool, theirs, Kind::Agent).await.expect("read").is_empty());
+            assert!(abandoned(&pool, elsewhere, Kind::Agent).await.expect("read").is_empty());
             forget(&pool, Kind::Agent, "dev-four").await.expect("forgotten");
-            assert!(abandoned(&pool, "team", Kind::Agent).await.expect("read").is_empty());
+            assert!(abandoned(&pool, mine, Kind::Agent).await.expect("read").is_empty());
             forget(&pool, Kind::Agent, "dev-one").await.expect("forgotten");
             assert_eq!(instances(&pool, mine, Kind::Agent, None).await.expect("read").len(), 2);
             // The lock of one template is held by one transaction at a time.

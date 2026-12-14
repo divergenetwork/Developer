@@ -11,7 +11,8 @@
 //! 1. **What is owed is kept in the database**, not here: a sandbox
 //!    marked `deleting`, and one left `deploying` by a container that
 //!    stopped part way. So nothing is forgotten when the container
-//!    stops.
+//!    stops. This tool tries the sandboxes of its own agent, and no
+//!    other agent's.
 //! 2. **One task tries them all**, every [`INTERVAL`] seconds, and at
 //!    once when the daemon says one of this tool's sandboxes changed,
 //!    as when the call into it is answered.
@@ -95,9 +96,9 @@ pub fn wake(state: &Shared) {
             RUNNING.store(false, Ordering::Release);
             // One that became owed as the task ended is not left: the
             // task begins again, unless another already has.
-            let owed = match register::namespace() {
-                Ok(namespace) => state.store.owed(&state.client, namespace).await.is_ok_and(|owed| !owed.is_empty()),
-                Err(_) => false,
+            let owed = match (register::namespace(), register::agent()) {
+                (Ok(namespace), Ok(owner)) => state.store.owed(&state.client, namespace, &owner).await.is_ok_and(|owed| !owed.is_empty()),
+                _ => false,
             };
             if !owed || RUNNING.swap(true, Ordering::AcqRel) {
                 return;
@@ -109,7 +110,7 @@ pub fn wake(state: &Shared) {
 /// The task: rules 2 and 4. It ends when nothing is owed, or the
 /// database cannot say what is.
 async fn run(state: &Shared) {
-    let Ok(namespace) = register::namespace() else {
+    let (Ok(namespace), Ok(owner)) = (register::namespace(), register::agent()) else {
         return;
     };
     // Rule 4. Where the list cannot be opened, the interval alone is
@@ -117,7 +118,7 @@ async fn run(state: &Shared) {
     let request = &Request { filter: Filter { all_tags: vec![sandbox::TAG.to_string()], ..Filter::default() }, arguments: false, count: None, relay: None };
     let mut held = state.daemon.open(&state.client, "this tool's sandboxes", |handle| async move { execute(&handle, request).await }).await.ok();
     loop {
-        let Ok(owed) = state.store.owed(&state.client, namespace).await else {
+        let Ok(owed) = state.store.owed(&state.client, namespace, &owner).await else {
             break;
         };
         if owed.is_empty() {

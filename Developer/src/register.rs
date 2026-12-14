@@ -87,6 +87,13 @@ pub fn this() -> Result<(&'static str, &'static key::Agent), String> {
     }
 }
 
+/// The agent whose own this tool is: the one agent it works for.
+/// What a container left half done is cleaned up by the tool of the
+/// agent it was for, and by no other agent's.
+pub fn agent() -> Result<crate::sandboxes::Owner, String> {
+    this().map(|(_, agent)| crate::sandboxes::Owner { template: agent.template.clone(), index: agent.index })
+}
+
 /// This tool's own template, by id: what a sandbox it deploys is made
 /// with, so that the sandbox has its GitHub accounts from the
 /// Developer tool of its own agent, which is this one.
