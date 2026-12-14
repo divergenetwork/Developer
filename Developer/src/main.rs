@@ -33,7 +33,6 @@ mod caller;
 mod daemon;
 mod databases;
 mod delete;
-mod dependencies;
 mod deploy;
 mod exec;
 mod github;
@@ -66,6 +65,7 @@ mod store;
 mod sync;
 mod target;
 mod templates;
+mod tools;
 mod usage;
 
 use std::io::Write as _;

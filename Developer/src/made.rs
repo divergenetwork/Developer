@@ -1,6 +1,6 @@
 //! What this tool's agents made through it, in the image's database:
-//! the agent templates, the agents, the standalone tool templates and
-//! the standalone tools, and whose each is.
+//! the agent templates, the agents and the tool templates, and whose
+//! each is; and the tools an agent was given for itself.
 //!
 //! The daemon keeps the things themselves. What is kept here is whose
 //! each one is, since the daemon says of a record only what made it,
@@ -20,9 +20,9 @@
 //!    this tool made it. Only such a one is ever deleted from the
 //!    daemon by this tool, and only by its last owner: one that was
 //!    there before is not this tool's to delete, whoever owns it here.
-//! 4. **An instance is one agent's**, an agent or a standalone tool,
-//!    and is known as the daemon knows it: by its template's id and
-//!    its number among the things of that template.
+//! 4. **An instance is one agent's**: an agent, known as the daemon
+//!    knows it, by its template's id and its number among the agents
+//!    of that template.
 //! 5. **A row is written before the daemon is asked to make an
 //!    instance**, with the name it is made under and no number yet,
 //!    and is given its number once it is made. One with no number is
@@ -31,6 +31,11 @@
 //!    [`abandoned`].
 //! 6. **Every row has a number**, `seq`, that counts up and is never
 //!    used twice.
+//! 7. **A tool an agent was given for itself is kept as a template
+//!    is**: one row for the agent and the tool's template, of the kind
+//!    [`Kind::Given`]. A tool has no number and no name of its own:
+//!    it is that template's, and that agent's. See
+//!    [`tools`](crate::tools).
 
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row as _};
@@ -79,10 +84,10 @@ pub enum Kind {
     AgentTemplate,
     /// An agent.
     Agent,
-    /// A standalone tool template.
+    /// A tool template.
     ToolTemplate,
-    /// A standalone tool.
-    Tool,
+    /// A tool the agent was given for itself: rule 7.
+    Given,
 }
 
 impl Kind {
@@ -92,7 +97,7 @@ impl Kind {
             Kind::AgentTemplate => "agent_template",
             Kind::Agent => "agent",
             Kind::ToolTemplate => "tool_template",
-            Kind::Tool => "tool",
+            Kind::Given => "given_tool",
         }
     }
 
@@ -101,8 +106,8 @@ impl Kind {
         match self {
             Kind::AgentTemplate => "agent template",
             Kind::Agent => "agent",
-            Kind::ToolTemplate => "standalone tool template",
-            Kind::Tool => "standalone tool",
+            Kind::ToolTemplate => "tool template",
+            Kind::Given => "tool",
         }
     }
 }
@@ -287,8 +292,8 @@ mod tests {
         assert!(TEMPLATES.contains("(namespace, agent_template, agent_index, kind, template) where name is null"));
         assert!(NAMES.contains("(kind, name) where name is not null"));
         assert!(CREATED.contains("primary key (kind, template)"));
-        let words: Vec<&str> = [Kind::AgentTemplate, Kind::Agent, Kind::ToolTemplate, Kind::Tool].iter().map(|kind| kind.word()).collect();
-        assert_eq!(words, ["agent_template", "agent", "tool_template", "tool"]);
+        let words: Vec<&str> = [Kind::AgentTemplate, Kind::Agent, Kind::ToolTemplate, Kind::Given].iter().map(|kind| kind.word()).collect();
+        assert_eq!(words, ["agent_template", "agent", "tool_template", "given_tool"]);
     }
 
     /// Everything this asks of the database, against a real one: run
@@ -331,11 +336,19 @@ mod tests {
             assert_eq!((created(&mut connection, Kind::AgentTemplate, &first).await, created(&mut connection, Kind::ToolTemplate, &first).await), (Ok(true), Ok(false)));
             uncreate(&mut connection, Kind::AgentTemplate, &first).await.expect("uncreated");
             assert_eq!(created(&mut connection, Kind::AgentTemplate, &first).await, Ok(false));
+            // A tool an agent was given for itself is kept as a template is, and is no template.
+            own(&mut connection, mine, Kind::Given, &first).await.expect("given");
+            own(&mut connection, mine, Kind::Given, &first).await.expect("given");
+            assert_eq!((owns(&pool, mine, Kind::Given, &first).await, owns(&pool, theirs, Kind::Given, &first).await, owns(&pool, mine, Kind::Given, &second).await), (Ok(true), Ok(false), Ok(false)));
+            assert_eq!(templates(&pool, mine, Kind::Given).await, Ok(vec![first.clone()]));
+            assert_eq!(templates(&pool, mine, Kind::AgentTemplate).await.map(|templates| templates.len()), Ok(2));
+            disown(&mut connection, mine, Kind::Given, &first).await.expect("taken");
+            assert_eq!(owns(&pool, mine, Kind::Given, &first).await, Ok(false));
             drop(connection);
             // An instance is kept under its name before it is made, and is listed only once it is.
             assert_eq!(begin(&pool, mine, Kind::Agent, &first, "dev-one").await, Ok(true));
             assert_eq!(begin(&pool, theirs, Kind::Agent, &first, "dev-one").await, Ok(false));
-            assert_eq!(begin(&pool, mine, Kind::Tool, &first, "dev-one").await, Ok(true));
+            assert_eq!(begin(&pool, mine, Kind::Agent, &first, "dev-four").await, Ok(true));
             assert_eq!(begin(&pool, mine, Kind::Agent, &second, "dev-two").await, Ok(true));
             assert_eq!(begin(&pool, mine, Kind::Agent, &first, "dev-three").await, Ok(true));
             assert!(instances(&pool, mine, Kind::Agent, None).await.expect("read").is_empty());
@@ -347,19 +360,17 @@ mod tests {
             assert_eq!(named(instances(&pool, mine, Kind::Agent, None).await.expect("read")), [("dev-one".to_string(), Some(2)), ("dev-three".to_string(), Some(7)), ("dev-two".to_string(), Some(4))]);
             assert_eq!(named(instances(&pool, mine, Kind::Agent, Some(&second)).await.expect("read")), [("dev-two".to_string(), Some(4))]);
             assert!(instances(&pool, theirs, Kind::Agent, None).await.expect("read").is_empty());
-            // The tool of the same name is another kind's, and is not made yet.
-            assert!(instances(&pool, mine, Kind::Tool, None).await.expect("read").is_empty());
             assert_eq!(instance(&pool, mine, Kind::Agent, &first, 7).await.expect("read").map(|made| made.name), Some("dev-three".to_string()));
             assert!(instance(&pool, mine, Kind::Agent, &first, 4).await.expect("read").is_none());
             assert!(instance(&pool, theirs, Kind::Agent, &first, 7).await.expect("read").is_none());
             // One just begun is not abandoned; an instance is not a template, nor a template an instance.
-            assert!(abandoned(&pool, "team", Kind::Tool).await.expect("read").is_empty());
+            assert!(abandoned(&pool, "team", Kind::Agent).await.expect("read").is_empty());
             assert_eq!(templates(&pool, mine, Kind::AgentTemplate).await.expect("read").len(), 2);
-            sqlx::query("update made set created = now() - interval '1 hour' where kind = 'tool' and name = 'dev-one'").execute(&pool).await.expect("aged");
-            assert_eq!(named(abandoned(&pool, "team", Kind::Tool).await.expect("read")), [("dev-one".to_string(), None)]);
-            assert!(abandoned(&pool, "another", Kind::Tool).await.expect("read").is_empty());
-            forget(&pool, Kind::Tool, "dev-one").await.expect("forgotten");
-            assert!(abandoned(&pool, "team", Kind::Tool).await.expect("read").is_empty());
+            sqlx::query("update made set created = now() - interval '1 hour' where kind = 'agent' and name = 'dev-four'").execute(&pool).await.expect("aged");
+            assert_eq!(named(abandoned(&pool, "team", Kind::Agent).await.expect("read")), [("dev-four".to_string(), None)]);
+            assert!(abandoned(&pool, "another", Kind::Agent).await.expect("read").is_empty());
+            forget(&pool, Kind::Agent, "dev-four").await.expect("forgotten");
+            assert!(abandoned(&pool, "team", Kind::Agent).await.expect("read").is_empty());
             forget(&pool, Kind::Agent, "dev-one").await.expect("forgotten");
             assert_eq!(instances(&pool, mine, Kind::Agent, None).await.expect("read").len(), 2);
             // The lock of one template is held by one transaction at a time.

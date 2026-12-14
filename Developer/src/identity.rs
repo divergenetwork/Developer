@@ -30,10 +30,10 @@
 
 use std::sync::OnceLock;
 
-use diverge_sdk::daemon::endpoints::dependency_tools::api::client::execute::execute;
-use diverge_sdk::daemon::endpoints::dependency_tools::api::client::request::Frame as Request;
-use diverge_sdk::daemon::endpoints::dependency_tools::api::server::response::Frame as Answer;
-use diverge_sdk::daemon::reference::{Dependency, Owner};
+use diverge_sdk::daemon::endpoints::tools::api::client::execute::execute;
+use diverge_sdk::daemon::endpoints::tools::api::client::request::Frame as Request;
+use diverge_sdk::daemon::endpoints::tools::api::server::response::Frame as Answer;
+use diverge_sdk::daemon::reference::{Owner, Tool};
 use diverge_sdk::shared::canonical;
 use diverge_sdk::shared::containers::api::request::Head;
 use diverge_sdk::shared::containers::dependencies::Template;
@@ -44,10 +44,10 @@ use sha2::{Digest as _, Sha256};
 
 use crate::state::Shared;
 
-/// The identity tool's image: Identity-Diverge-Network 1.0.2, by its
+/// The identity tool's image: Identity-Diverge-Network 1.0.3, by its
 /// digest. A release of the identity tool this tool is to ask is a
 /// new digest here, and a release of this tool.
-pub const DIGEST: &str = "sha256:81082bcce52afb7c600f35787d576901d1ec6005eb3b2911f98a818cf695d682";
+pub const DIGEST: &str = "sha256:4a139313edb2541c96a4d3f856edcbac610ebf4758eb4c1d53db69cb67e0e64a";
 
 /// The registry the identity tool's image is fetched from.
 pub const REGISTRY: &str = "registry.diverge.network";
@@ -57,8 +57,8 @@ pub const REGISTRY: &str = "registry.diverge.network";
 /// tool is.
 pub const REPOSITORY: &str = "diverge/identity-diverge-network";
 
-/// The identity tool of `namespace`, as an agent declares it: its
-/// dependency template. Rule 2.
+/// The identity tool of `namespace`, as an agent has it: its tool
+/// template. Rule 2.
 pub fn template(namespace: &str) -> Template {
     Template {
         image: Image { digest: DIGEST.to_string(), references: vec![Reference { registry: REGISTRY.to_string(), name: REPOSITORY.to_string() }] },
@@ -178,7 +178,7 @@ fn why(body: &[u8]) -> String {
 /// the body. Rules 1 and 2.
 async fn get(state: &Shared, path: String) -> Result<(u16, Vec<u8>), Refused> {
     let asked = ASKED.get().ok_or_else(|| (502, "the tool is not registered yet, so it has no identity tool to ask".to_string()))?;
-    let request = &Request { dependency: Dependency { template: asked.clone(), owner: Owner::Template }, head: Head { method: "GET".to_string(), path, headers: Vec::new() }, relay: None };
+    let request = &Request { tool: Tool { template: asked.clone(), owner: Owner::Template }, head: Head { method: "GET".to_string(), path, headers: Vec::new() }, relay: None };
     let unreachable = |why: String| (502, why);
     let (mut answers, api) = state.daemon.open(&state.client, "the identity tool", |handle| async move { execute(&handle, request).await }).await.map_err(unreachable)?;
     // The request has no body.

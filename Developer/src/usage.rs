@@ -9,9 +9,9 @@
 //!
 //! The rules:
 //!
-//! 1. **A tracker is of one thing the caller owns**: an agent or a
-//!    standalone tool it made, or a dependency tool that an agent it
-//!    made declares. See [`target`](crate::target). It is the agent's
+//! 1. **A tracker is of one thing the caller owns**: an agent it
+//!    made, a tool that an agent it made has, or a tool it was given
+//!    by `add_tool`. See [`target`](crate::target). It is the agent's
 //!    that started it, and no other agent reads it or stops it.
 //! 2. **It runs for the time it was started with**, at most
 //!    [`LONGEST`] seconds, and is stopped sooner by its agent. Every
@@ -41,8 +41,8 @@
 use std::time::Duration;
 
 use diverge_sdk::daemon::endpoints as daemon;
-use diverge_sdk::daemon::endpoints::standalone_tools::list::client::request::{Filter, Frame as Held};
-use diverge_sdk::daemon::endpoints::standalone_tools::list::server::response::Frame as Change;
+use diverge_sdk::daemon::endpoints::tools::list::client::request::{Filter, Frame as Held};
+use diverge_sdk::daemon::endpoints::tools::list::server::response::Frame as Change;
 use diverge_sdk::daemon::usage::Frame as Counted;
 use futures_util::StreamExt as _;
 use serde::Deserialize;
@@ -56,7 +56,7 @@ use crate::sandboxes::Owner;
 use crate::state::Shared;
 use crate::store::failed;
 use crate::target::{self, Reached, Target};
-use crate::{dependencies, image, register, templates};
+use crate::{image, register, templates, tools};
 
 /// How long a tracker runs at most, in seconds: rule 2.
 pub const LONGEST: u64 = 3600;
@@ -114,9 +114,8 @@ pub const SAMPLES: &str = concat!(
 #[serde(deny_unknown_fields)]
 pub struct Start {
     /// What is tracked: `{"type": "agent", "template", "index"}`,
-    /// `{"type": "standalone_tool", "template", "index"}`, or
-    /// `{"type": "dependency_tool", "template", "owner"}`, `owner` the
-    /// agent whose own it is, absent for one that agents share.
+    /// or `{"type": "tool", "template", "owner"}`, `owner` the agent
+    /// whose own it is, absent for one that agents share.
     pub of: Target,
     /// How long it runs, in seconds: 1 to 3600.
     pub duration_seconds: u64,
@@ -174,13 +173,12 @@ fn signed(number: u64) -> i64 {
 }
 
 /// What names a thing, as a tracker's row keeps it: its kind, its
-/// template, its number, and for a dependency tool its owner.
+/// template, an agent's number, and a tool's owner.
 fn kept(reached: &Reached) -> (&'static str, &str, Option<i64>, Option<&str>, Option<i64>) {
     match reached {
         Reached::Agent { template, index } => ("agent", template, Some(signed(*index)), None, None),
-        Reached::Tool { template, index } => ("standalone_tool", template, Some(signed(*index)), None, None),
-        Reached::Dependency { template, owner: Some((agent, index)) } => ("dependency_tool", template, None, Some(agent), Some(signed(*index))),
-        Reached::Dependency { template, owner: None } => ("dependency_tool", template, None, None, None),
+        Reached::Tool { template, owner: Some((agent, index)) } => ("tool", template, None, Some(agent), Some(signed(*index))),
+        Reached::Tool { template, owner: None } => ("tool", template, None, None, None),
     }
 }
 
@@ -190,10 +188,9 @@ fn of(row: &PgRow) -> Result<Reached, String> {
     let (kind, template): (String, String) = (row.try_get("kind").map_err(failed)?, row.try_get("template").map_err(failed)?);
     match kind.as_str() {
         "agent" => Ok(Reached::Agent { template, index: number("index")?.unwrap_or(0) }),
-        "standalone_tool" => Ok(Reached::Tool { template, index: number("index")?.unwrap_or(0) }),
         _ => {
             let agent: Option<String> = row.try_get("owner_template").map_err(failed)?;
-            Ok(Reached::Dependency { template, owner: agent.zip(number("owner_index")?) })
+            Ok(Reached::Tool { template, owner: agent.zip(number("owner_index")?) })
         }
     }
 }
@@ -583,23 +580,19 @@ macro_rules! counted {
 async fn poll(state: &Shared, reached: &Reached) -> (Read, Read) {
     match reached {
         Reached::Agent { template, index } => (counted!(state, agents, memory_usage, agent, target::agent(template, *index)), counted!(state, agents, disk_usage, agent, target::agent(template, *index))),
-        Reached::Tool { template, index } => (counted!(state, standalone_tools, memory_usage, tool, target::tool(template, *index)), counted!(state, standalone_tools, disk_usage, tool, target::tool(template, *index))),
-        Reached::Dependency { template, owner } => (
-            counted!(state, dependency_tools, memory_usage, dependency, target::dependency(template, owner.as_ref())),
-            counted!(state, dependency_tools, disk_usage, dependency, target::dependency(template, owner.as_ref())),
-        ),
+        Reached::Tool { template, owner } => (counted!(state, tools, memory_usage, tool, target::tool(template, owner.as_ref())), counted!(state, tools, disk_usage, tool, target::tool(template, owner.as_ref()))),
     }
 }
 
 /// The task of one tracker: rules 2 and 4 to 8. It ends when the
 /// tracker does.
 async fn run(state: Shared, id: i64, reached: Reached) {
-    use daemon::standalone_tools::list::client::execute::execute;
+    use daemon::tools::list::client::execute::execute;
     // Rule 8. Where the list cannot be opened, the tracker runs for as
     // long as something else keeps this tool's container up.
     let mut held = match register::tag() {
         Ok(tag) => {
-            let request = &Held { filter: Filter { all_tags: vec![tag], ..Filter::default() }, count: None, relay: None };
+            let request = &Held { filter: Filter { all_tags: vec![tag], ..Filter::default() }, arguments: false, count: None, relay: None };
             state.daemon.open(&state.client, "this tool's tools", |handle| async move { execute(&handle, request).await }).await.ok()
         }
         Err(_) => None,
@@ -666,8 +659,7 @@ pub fn resume(state: &Shared) {
 async fn allotted(state: &Shared, reached: &Reached) -> (Option<u64>, Option<u64>) {
     let said = match reached {
         Reached::Agent { template, .. } => templates::agent::read(state, template).await.ok().flatten().map(|listed| (listed.template.image.digest, json!(listed.template.image.references), listed.template.extra_memory, listed.template.extra_disk)),
-        Reached::Tool { template, .. } => templates::tool::read(state, template).await.ok().flatten().map(|listed| (listed.template.image.digest, json!(listed.template.image.references), listed.template.extra_memory, listed.template.extra_disk)),
-        Reached::Dependency { template, owner } => dependencies::read(state, &(template.clone(), owner.clone())).await.ok().flatten().map(|listed| (listed.template.image.digest, json!(listed.template.image.references), listed.template.extra_memory, listed.template.extra_disk)),
+        Reached::Tool { template, owner } => tools::read(state, &(template.clone(), owner.clone())).await.ok().flatten().and_then(|listed| listed.template).map(|shown| (shown.image.digest, json!(shown.image.references), shown.extra_memory, shown.extra_disk)),
     };
     let Some((digest, references, extra_memory, extra_disk)) = said else { return (None, None) };
     // The registries that hold the image, where a template names any.
@@ -818,12 +810,11 @@ mod tests {
 
     #[test]
     fn a_thing_is_kept_by_what_names_it() {
-        let shared = Reached::Dependency { template: "cd".to_string(), owner: None };
-        assert_eq!(kept(&shared), ("dependency_tool", "cd", None, None, None));
-        let own = Reached::Dependency { template: "cd".to_string(), owner: Some(("ab".to_string(), 2)) };
-        assert_eq!(kept(&own), ("dependency_tool", "cd", None, Some("ab"), Some(2)));
+        let shared = Reached::Tool { template: "cd".to_string(), owner: None };
+        assert_eq!(kept(&shared), ("tool", "cd", None, None, None));
+        let own = Reached::Tool { template: "cd".to_string(), owner: Some(("ab".to_string(), 2)) };
+        assert_eq!(kept(&own), ("tool", "cd", None, Some("ab"), Some(2)));
         assert_eq!(kept(&Reached::Agent { template: "ab".to_string(), index: 2 }), ("agent", "ab", Some(2), None, None));
-        assert_eq!(kept(&Reached::Tool { template: "ef".to_string(), index: 0 }), ("standalone_tool", "ef", Some(0), None, None));
         assert!(key(9) < key(10));
     }
 
@@ -841,8 +832,8 @@ mod tests {
             let (one, other) = (Owner { template: "a".repeat(64), index: 0 }, Owner { template: "a".repeat(64), index: 1 });
             let (mine, theirs) = (Whose { namespace: "team", owner: &one }, Whose { namespace: "team", owner: &other });
             let agent = Reached::Agent { template: "t".repeat(64), index: 3 };
-            let own = Reached::Dependency { template: "d".repeat(64), owner: Some(("t".repeat(64), 3)) };
-            let shared = Reached::Dependency { template: "d".repeat(64), owner: None };
+            let own = Reached::Tool { template: "d".repeat(64), owner: Some(("t".repeat(64), 3)) };
+            let shared = Reached::Tool { template: "d".repeat(64), owner: None };
 
             // A tracker begins running, with nothing kept yet.
             let (first, replaced) = begin(&pool, mine, "dev/1", &agent, 600, (Some(1600), None)).await.expect("begun");
@@ -893,7 +884,7 @@ mod tests {
             // Another agent's tracker of the same thing stops nobody's.
             let (third, replaced) = begin(&pool, theirs, "dev/2", &agent, 60, (None, None)).await.expect("begun");
             assert_eq!(replaced, None);
-            // A dependency tool of an agent and the shared one of the same template are two things.
+            // A tool of an agent and the shared one of the same template are two things.
             let (fourth, _) = begin(&pool, mine, "dev/1", &own, 60, (None, None)).await.expect("begun");
             let (fifth, replaced) = begin(&pool, mine, "dev/1", &shared, 60, (None, None)).await.expect("begun");
             assert_eq!(replaced, None);
@@ -923,15 +914,15 @@ mod tests {
 
             // No more run at once than may.
             for index in 0..RUNNING {
-                let thing = Reached::Tool { template: "x".repeat(64), index: index as u64 };
+                let thing = Reached::Agent { template: "x".repeat(64), index: index as u64 };
                 begin(&pool, mine, "dev/1", &thing, 60, (None, None)).await.expect("begun");
             }
-            let over = begin(&pool, mine, "dev/1", &Reached::Tool { template: "y".repeat(64), index: 0 }, 60, (None, None)).await;
+            let over = begin(&pool, mine, "dev/1", &Reached::Tool { template: "y".repeat(64), owner: None }, 60, (None, None)).await;
             assert!(over.is_err_and(|why| why.contains("running")));
             // The older ended ones are forgotten, with their samples, past what is kept.
             sqlx::query("update usage_trackers set stopped = started where agent_index = 0").execute(&pool).await.expect("ended");
             for index in 0..KEPT {
-                let thing = Reached::Tool { template: "z".repeat(64), index: index as u64 };
+                let thing = Reached::Agent { template: "z".repeat(64), index: index as u64 };
                 let (id, _) = begin(&pool, mine, "dev/1", &thing, 60, (None, None)).await.expect("begun");
                 stop(&pool, mine, id).await.expect("stopped");
             }

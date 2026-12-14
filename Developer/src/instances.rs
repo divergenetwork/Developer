@@ -1,47 +1,42 @@
-//! The agents and the standalone tools an agent makes from its
-//! templates: each made, read, listed and deleted; a standalone tool
-//! attached to an agent and detached; and the calling agent and this
-//! tool themselves, read.
+//! The agents an agent makes from its templates: each made, read,
+//! listed and deleted; and the calling agent and this tool themselves,
+//! read.
 //!
 //! The rules:
 //!
-//! 1. **An instance is made from a template the calling agent owns**:
+//! 1. **An agent is made from a template the calling agent owns**:
 //!    see [`templates`](crate::templates). It is the calling agent's
 //!    from then, and no other agent reads, lists or deletes it: see
 //!    [`made`](crate::made).
-//! 2. **An instance is known as the daemon knows it**: by its
-//!    template's id and its number among the things of that template.
-//!    The daemon answers a creation with neither, so each is made under
-//!    a name, tagged with this tool's own tag, and then asked for by
-//!    that name. So every instance has a name: the one its maker gave
-//!    it, or one made up here.
+//! 2. **An agent is known as the daemon knows it**: by its template's
+//!    id and its number among the agents of that template. The daemon
+//!    answers a creation with neither, so each is made under a name,
+//!    tagged with this tool's own tag, and then asked for by that
+//!    name. So every agent has a name: the one its maker gave it, or
+//!    one made up here.
 //! 3. **Making is several requests, and may die between any two.** A
 //!    row is kept from before the first: see [`made`](crate::made).
 //!    One left with no number for longer than a making takes is cleaned
-//!    up when instances are next listed: tagged, since it may have been
+//!    up when agents are next listed: tagged, since it may have been
 //!    made and not yet tagged, then deleted, then forgotten. Only what
 //!    this tool itself made is deleted: a making may have died before
-//!    the daemon refused its name, and the thing of that name is then
+//!    the daemon refused its name, and the agent of that name is then
 //!    another's, and is left.
-//! 4. **An agent is not deleted while it is in a run**, nor a
-//!    standalone tool while a container is working for it: the daemon
-//!    refuses, and that is the tool's error. A standalone tool is
-//!    detached from every agent it is attached to first, since the
-//!    daemon deletes none that is attached.
-//! 5. **A standalone tool is attached only to an agent the calling
-//!    agent made, or to the calling agent itself**, and detached from
-//!    no other either.
-//! 6. **One the daemon no longer has is the agent's no longer**: it is
+//! 4. **An agent is not deleted while it is in a run**: the daemon
+//!    refuses, and that is the tool's error. The tools that were its
+//!    alone go with it.
+//! 5. **One the daemon no longer has is the agent's no longer**: it is
 //!    forgotten when that is found, and not listed.
-//! 7. **The calling agent reads itself, and this tool**, as the daemon
+//! 6. **The calling agent reads itself, and this tool**, as the daemon
 //!    has each. It owns itself for nothing else.
+//!
+//! What an agent has for tools is [`tools`](crate::tools)'.
 
 use std::hash::{BuildHasher as _, Hasher as _};
 
 use diverge_sdk::daemon::create::Inner;
-use diverge_sdk::daemon::endpoints::{agents, dependency_tools, standalone_tools as tools};
+use diverge_sdk::daemon::endpoints::agents;
 use diverge_sdk::daemon::reference;
-use diverge_sdk::shared::containers::request::Which;
 use diverge_sdk::shared::permission;
 use futures_util::StreamExt as _;
 use serde::Deserialize;
@@ -56,7 +51,7 @@ use crate::sandboxes::Owner;
 use crate::state::Shared;
 use crate::sync;
 
-/// The parameters of a tool that makes an instance.
+/// `create_agent_instance`'s parameters.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Create {
@@ -79,7 +74,7 @@ pub struct Create {
 pub struct At {
     /// Its template, by id.
     pub template: String,
-    /// Its number among the things of that template.
+    /// Its number among the agents of that template.
     pub index: u64,
 }
 
@@ -103,19 +98,6 @@ pub struct List {
     pub count: Option<u64>,
 }
 
-/// The parameters of `attach_standalone_tool_instance` and of
-/// `detach_standalone_tool_instance`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Attach {
-    /// The standalone tool: one the calling agent made.
-    pub tool: At,
-    /// The agent: one the calling agent made. Absent, the calling
-    /// agent itself.
-    #[serde(default)]
-    pub agent: Option<At>,
-}
-
 /// The parameters of a tool that takes none.
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -127,10 +109,10 @@ fn refused(name: &str) -> Option<String> {
     (!fit).then(|| format!("`name` is 1 to 64 of letters, digits, `-`, `_` and `.`, and {name:?} is not"))
 }
 
-/// A name no other instance has: rule 2.
-fn made_up(kind: Kind) -> String {
+/// A name no other agent has: rule 2.
+fn made_up() -> String {
     let chance = std::collections::hash_map::RandomState::new().build_hasher().finish() as u32;
-    format!("dev-{}-{chance:08x}", if kind == Kind::Agent { "agent" } else { "tool" })
+    format!("dev-agent-{chance:08x}")
 }
 
 /// Where an instance stands in the order instances are listed in: by
@@ -165,7 +147,7 @@ fn unowned(kind: Kind, at: &At) -> String {
 pub enum Deleted {
     /// It is gone, or was gone already.
     Gone,
-    /// It is working, or attached, and was not deleted.
+    /// It is working, and was not deleted.
     Held,
 }
 
@@ -302,7 +284,7 @@ macro_rules! family {
             }
 
             /// One instance of `owner`'s, as the daemon has it: rules 1
-            /// and 6.
+            /// and 5.
             pub async fn get(state: &Shared, owner: &Owner, at: At) -> Result<Value, String> {
                 let whose = Whose { namespace: register::namespace()?, owner };
                 let kept = owned(state, whose, &at).await?;
@@ -317,7 +299,7 @@ macro_rules! family {
 
             /// A page of `owner`'s instances, by template and by number
             /// in each, with `more_before` and `more_after`: rules 1,
-            /// 3 and 6.
+            /// 3 and 5.
             pub async fn list(state: &Shared, owner: &Owner, parameters: List, under: &str) -> Result<Value, String> {
                 let whose = Whose { namespace: register::namespace()?, owner };
                 sweep(state).await;
@@ -329,7 +311,7 @@ macro_rules! family {
                 for kept in &page {
                     match found.iter().position(|record| record.template == kept.template && Some(record.index) == kept.index) {
                         Some(at) => stating.push(stated(&found.swap_remove(at))),
-                        // Rule 6.
+                        // Rule 5.
                         None => made::forget(pool, KIND, &kept.name).await?,
                     }
                 }
@@ -340,24 +322,23 @@ macro_rules! family {
 }
 
 family!(agent, agents, Kind::Agent, Agent, agent, agents::list::server::response::Agent, agents, permission::agents::Key, Active);
-family!(tool, tools, Kind::Tool, Tool, tool, tools::list::server::response::Tool, tools, permission::standalone_tools::Key, Attached);
 
 /// What a making begins with: the template is the caller's, and a row
 /// is kept under the name it is made by. Rules 1 and 3.
-async fn begun(state: &Shared, whose: Whose<'_>, kind: Kind, parameters: &Create) -> Result<(String, String), String> {
-    let (template_kind, template) = (if kind == Kind::Agent { Kind::AgentTemplate } else { Kind::ToolTemplate }, parameters.template.trim().to_string());
+async fn begun(state: &Shared, whose: Whose<'_>, parameters: &Create) -> Result<(String, String), String> {
+    let template = parameters.template.trim().to_string();
     if let Some(why) = parameters.name.as_deref().and_then(refused).or_else(|| parameters.provider.as_ref().and_then(crate::push::unnamed)) {
         return Err(why);
     }
     let pool = state.store.pool(&state.client).await?;
     // Rule 1.
-    if !made::owns(pool, whose, template_kind, &template).await? {
-        return Err(format!("this agent has no {} {template}: {} is made from a template the calling agent made", template_kind.called(), if kind == Kind::Agent { "an agent" } else { "a standalone tool" }));
+    if !made::owns(pool, whose, Kind::AgentTemplate, &template).await? {
+        return Err(format!("this agent has no agent template {template}: an agent is made from a template the calling agent made"));
     }
-    let name = parameters.name.clone().unwrap_or_else(|| made_up(kind));
+    let name = parameters.name.clone().unwrap_or_else(made_up);
     // Rule 3.
-    if !made::begin(pool, whose, kind, &template, &name).await? {
-        return Err(format!("this tool made {} named {name} already: a name is no other's", if kind == Kind::Agent { "an agent" } else { "a standalone tool" }));
+    if !made::begin(pool, whose, Kind::Agent, &template, &name).await? {
+        return Err(format!("this tool made an agent named {name} already: a name is no other's"));
     }
     Ok((template, name))
 }
@@ -375,7 +356,7 @@ pub async fn create_agent(state: &Shared, owner: &Owner, parameters: Create) -> 
     use agents::create::client::request::Frame as Request;
     use agents::create::server::response::Frame as Answer;
     let whose = Whose { namespace: register::namespace()?, owner };
-    let (template, name) = begun(state, whose, Kind::Agent, &parameters).await?;
+    let (template, name) = begun(state, whose, &parameters).await?;
     let pool = state.store.pool(&state.client).await?;
     let request = &Request { inner: inner(&template, parameters.provider.as_ref()), name: Some(name.clone()), relay: None };
     let unmade = match state.daemon.open(&state.client, "the agent", |handle| async move { execute(&handle, request).await }).await {
@@ -390,58 +371,20 @@ pub async fn create_agent(state: &Shared, owner: &Owner, parameters: Create) -> 
         made::forget(pool, Kind::Agent, &name).await?;
         return Err(format!("the agent was not made: {why}"));
     }
-    let index = numbered(state, Kind::Agent, &name).await?;
+    let index = numbered(state, &name).await?;
     Ok(json!({ "template": template, "index": index, "name": name }))
 }
 
-/// `create_standalone_tool_instance`: a standalone tool made from a
-/// template of `owner`'s. Rules 1 to 3. The answer is `template`,
-/// `index` and `name`.
-pub async fn create_tool(state: &Shared, owner: &Owner, parameters: Create) -> Result<Value, String> {
-    use tools::create::client::execute::execute;
-    use tools::create::client::request::Frame as Request;
-    use tools::create::server::response::Frame as Answer;
-    let whose = Whose { namespace: register::namespace()?, owner };
-    let (template, name) = begun(state, whose, Kind::Tool, &parameters).await?;
-    let pool = state.store.pool(&state.client).await?;
-    let request = &Request { inner: inner(&template, parameters.provider.as_ref()), expose: Vec::new(), name: Some(name.clone()), relay: None };
-    let unmade = match state.daemon.open(&state.client, "the standalone tool", |handle| async move { execute(&handle, request).await }).await {
-        Ok(Answer::Created) => None,
-        Ok(Answer::InUse) => Some(format!("the daemon has a tool named {name} already: a name is no other's")),
-        Ok(Answer::Forbidden) => Some("the daemon does not let this tool make a standalone tool".to_string()),
-        Ok(Answer::Error(error)) => Some(error.0.to_string()),
-        Err(why) => Some(why),
-    };
-    if let Some(why) = unmade {
-        made::forget(pool, Kind::Tool, &name).await?;
-        return Err(format!("the standalone tool was not made: {why}"));
+/// The agent just made under `name`, tagged, and its number read back
+/// and kept: rule 2. One that cannot be tagged or read now keeps its
+/// row, and is cleaned up as rule 3 says.
+async fn numbered(state: &Shared, name: &str) -> Result<u64, String> {
+    let left = |why: String| format!("the agent {name} was made, and could not be taken up: {why}. What was made of it is deleted when agents are next listed");
+    if !agent::tag(state, name).await.map_err(left)? {
+        return Err(left("the daemon has none of that name".to_string()));
     }
-    let index = numbered(state, Kind::Tool, &name).await?;
-    Ok(json!({ "template": template, "index": index, "name": name }))
-}
-
-/// The instance of `kind` just made under `name`, tagged, and its
-/// number read back and kept: rule 2. One that cannot be tagged or
-/// read now keeps its row, and is cleaned up as rule 3 says.
-async fn numbered(state: &Shared, kind: Kind, name: &str) -> Result<u64, String> {
-    let what = kind.called();
-    let left = |why: String| format!("the {what} {name} was made, and could not be taken up: {why}. What was made of it is deleted when {what}s are next listed");
-    let index = match kind {
-        Kind::Agent => {
-            if !agent::tag(state, name).await.map_err(left)? {
-                return Err(left("the daemon has none of that name".to_string()));
-            }
-            agent::read(state, reference::Agent::Name { name: name.to_string() }).await.map_err(left)?.map(|record| record.index)
-        }
-        _ => {
-            if !tool::tag(state, name).await.map_err(left)? {
-                return Err(left("the daemon has none of that name".to_string()));
-            }
-            tool::read(state, reference::Tool::Name { name: name.to_string() }).await.map_err(left)?.map(|record| record.index)
-        }
-    };
-    let index = index.ok_or_else(|| left("the daemon has none of that name".to_string()))?;
-    made::place(state.store.pool(&state.client).await?, kind, name, index).await?;
+    let index = agent::read(state, reference::Agent::Name { name: name.to_string() }).await.map_err(left)?.map(|record| record.index).ok_or_else(|| left("the daemon has none of that name".to_string()))?;
+    made::place(state.store.pool(&state.client).await?, Kind::Agent, name, index).await?;
     Ok(index)
 }
 
@@ -450,20 +393,9 @@ pub async fn get_agent(state: &Shared, owner: &Owner, at: At) -> Result<Value, S
     agent::get(state, owner, at).await
 }
 
-/// `get_standalone_tool_instance`.
-pub async fn get_tool(state: &Shared, owner: &Owner, at: At) -> Result<Value, String> {
-    tool::get(state, owner, at).await
-}
-
 /// `list_agent_instances`: a page of `owner`'s agents, as `agents`.
 pub async fn list_agents(state: &Shared, owner: &Owner, parameters: List) -> Result<Value, String> {
     agent::list(state, owner, parameters, "agents").await
-}
-
-/// `list_standalone_tool_instances`: a page of `owner`'s standalone
-/// tools, as `tools`.
-pub async fn list_tools(state: &Shared, owner: &Owner, parameters: List) -> Result<Value, String> {
-    tool::list(state, owner, parameters, "tools").await
 }
 
 /// `delete_agent_instance`: rules 1 and 4. The answer is `deleted`,
@@ -480,122 +412,28 @@ pub async fn delete_agent(state: &Shared, owner: &Owner, at: At) -> Result<Value
     }
 }
 
-/// The agent an attachment is to or from: one of `owner`'s, or `owner`
-/// itself where none is named. Rule 5.
-async fn attached_to(state: &Shared, owner: &Owner, agent: Option<&At>) -> Result<(String, u64), String> {
-    let whose = Whose { namespace: register::namespace()?, owner };
-    match agent {
-        None => Ok((owner.template.clone(), owner.index)),
-        Some(at) if at.template.trim() == owner.template && at.index == owner.index => Ok((owner.template.clone(), owner.index)),
-        Some(at) => agent::owned(state, whose, at).await.map(|kept| (kept.template, at.index)).map_err(|_| format!("the agent {} of the template {} is neither one this agent made nor this agent itself: a tool is attached to no other, and detached from no other", at.index, at.template.trim())),
-    }
-}
-
-/// Detach the standalone tool `tool` from the agent `index` of
-/// `template`. One that was not attached is detached.
-async fn detached(state: &Shared, tool: reference::Tool, template: &str, index: u64) -> Result<(), String> {
-    use tools::detach_agent_instance::client::execute::execute;
-    use tools::detach_agent_instance::client::request::Frame as Request;
-    use tools::detach_agent_instance::server::response::Frame as Answer;
-    let request = &Request { tool, agent: agent::at(template, index), relay: None };
-    match state.daemon.open(&state.client, "the standalone tool", |handle| async move { execute(&handle, request).await }).await? {
-        Answer::Detached | Answer::NoTool | Answer::NoAgent => Ok(()),
-        Answer::Forbidden => Err(format!("the daemon does not let this tool detach it from the agent {index} of the template {template}")),
-        Answer::Error(error) => Err(error.0.to_string()),
-    }
-}
-
-/// `attach_standalone_tool_instance`: rules 1 and 5. The answer is
-/// `attached`, true.
-pub async fn attach(state: &Shared, owner: &Owner, parameters: Attach) -> Result<Value, String> {
-    use tools::attach_agent_instance::client::execute::execute;
-    use tools::attach_agent_instance::client::request::Frame as Request;
-    use tools::attach_agent_instance::server::response::Frame as Answer;
-    let whose = Whose { namespace: register::namespace()?, owner };
-    let kept = tool::owned(state, whose, &parameters.tool).await?;
-    let (template, index) = attached_to(state, owner, parameters.agent.as_ref()).await?;
-    let request = &Request { tool: tool::at(&kept.template, parameters.tool.index), agent: agent::at(&template, index), relay: None };
-    match state.daemon.open(&state.client, "the standalone tool", |handle| async move { execute(&handle, request).await }).await? {
-        Answer::Attached => Ok(json!({ "attached": true, "agent": { "template": template, "index": index } })),
-        Answer::NoTool => Err("the daemon no longer has that standalone tool".to_string()),
-        Answer::NoAgent => Err("the daemon no longer has that agent".to_string()),
-        Answer::Forbidden => Err("the daemon does not let this tool attach that tool to that agent".to_string()),
-        Answer::Error(error) => Err(format!("the tool was not attached: {}", error.0)),
-    }
-}
-
-/// `detach_standalone_tool_instance`: rules 1 and 5. The answer is
-/// `detached`, true.
-pub async fn detach(state: &Shared, owner: &Owner, parameters: Attach) -> Result<Value, String> {
-    let whose = Whose { namespace: register::namespace()?, owner };
-    let kept = tool::owned(state, whose, &parameters.tool).await?;
-    let (template, index) = attached_to(state, owner, parameters.agent.as_ref()).await?;
-    detached(state, tool::at(&kept.template, parameters.tool.index), &template, index).await.map_err(|why| format!("the tool was not detached: {why}"))?;
-    Ok(json!({ "detached": true, "agent": { "template": template, "index": index } }))
-}
-
-/// `delete_standalone_tool_instance`: rules 1 and 4. The answer is
-/// `deleted`, true.
-pub async fn delete_tool(state: &Shared, owner: &Owner, at: At) -> Result<Value, String> {
-    let whose = Whose { namespace: register::namespace()?, owner };
-    let kept = tool::owned(state, whose, &at).await?;
-    let reference = || tool::at(&kept.template, at.index);
-    // Rule 4: detached from every agent first.
-    if let Some(record) = tool::read(state, reference()).await? {
-        if !record.attached_agent_templates.is_empty() {
-            return Err(format!("the standalone tool {} of the template {} is attached to an agent template, which this tool attaches to none and detaches from none: nothing was done", at.index, kept.template));
-        }
-        for agent in &record.attached_agent_instances {
-            detached(state, reference(), &agent.template, agent.index).await.map_err(|why| format!("the standalone tool was not deleted, being still attached: {why}"))?;
-        }
-    }
-    match tool::remove(state, reference()).await? {
-        Deleted::Gone => {
-            made::forget(state.store.pool(&state.client).await?, Kind::Tool, &kept.name).await?;
-            Ok(json!({ "deleted": true }))
-        }
-        Deleted::Held => Err(format!("the standalone tool {} of the template {} is attached to an agent still, and one that is attached is not deleted: nothing was done", at.index, kept.template)),
-    }
-}
-
 /// `get_agent_instance_self`: the calling agent, as the daemon has it.
-/// Rule 7.
+/// Rule 6.
 pub async fn itself(state: &Shared, owner: &Owner) -> Result<Value, String> {
     match agent::read(state, agent::at(&owner.template, owner.index)).await? {
         Some(record) => Ok(stated(&record)),
-        None => Err("the daemon has no record of the calling agent that this tool may read: it reads the agent it is attached to".to_string()),
+        None => Err("the daemon has no record of the calling agent that this tool may read: it reads the agent that has it".to_string()),
     }
 }
 
-/// `get_tool_instance_developer`: this tool, as the daemon has it,
-/// whichever kind of tool it was made as. Rule 7. The answer is the
-/// daemon's record, with `kind`: `standalone_tool` or
-/// `dependency_tool`.
+/// `get_tool_developer`: this tool, as the daemon has it. Rule 6.
 pub async fn developer(state: &Shared) -> Result<Value, String> {
-    let registered = register::registered()?;
-    let (kind, record) = match &registered.which {
-        Which::Index(index) => ("standalone_tool", tool::read(state, tool::at(&registered.template, *index)).await?.map(|record| stated(&record))),
-        Which::Owner(owner) => {
-            use dependency_tools::get::client::execute::execute;
-            use dependency_tools::get::client::request::Frame as Request;
-            use dependency_tools::get::server::response::Frame as Answer;
-            let owner = match owner {
-                diverge_sdk::daemon::key::Owner::Template => reference::Owner::Template,
-                diverge_sdk::daemon::key::Owner::Agent(agent) => reference::Owner::Agent(agent::at(&agent.template, agent.index)),
-            };
-            let request = &Request { dependency: reference::Dependency { template: registered.template.clone(), owner }, arguments: false, relay: None };
-            let found = match state.daemon.open(&state.client, "this tool", |handle| async move { execute(&handle, request).await }).await? {
-                Answer::Found(record) => Some(stated(&record)),
-                Answer::NotFound => None,
-                Answer::Forbidden => return Err("the daemon does not let this tool read itself".to_string()),
-                Answer::Error(error) => return Err(error.0.to_string()),
-            };
-            ("dependency_tool", found)
-        }
-    };
-    let mut record = record.ok_or("the daemon has no record of this tool that it may read")?;
-    record["kind"] = json!(kind);
-    Ok(record)
+    use diverge_sdk::daemon::endpoints::tools::get::client::execute::execute;
+    use diverge_sdk::daemon::endpoints::tools::get::client::request::Frame as Request;
+    use diverge_sdk::daemon::endpoints::tools::get::server::response::Frame as Answer;
+    let (template, owner) = register::this()?;
+    let request = &Request { tool: crate::target::tool(template, Some(&(owner.template.clone(), owner.index))), arguments: false, relay: None };
+    match state.daemon.open(&state.client, "this tool", |handle| async move { execute(&handle, request).await }).await? {
+        Answer::Found(record) => Ok(stated(&record)),
+        Answer::NotFound => Err("the daemon has no record of this tool that it may read".to_string()),
+        Answer::Forbidden => Err("the daemon does not let this tool read itself".to_string()),
+        Answer::Error(error) => Err(error.0.to_string()),
+    }
 }
 
 #[cfg(test)]
@@ -611,10 +449,6 @@ mod tests {
         assert!(serde_json::from_value::<Create>(json!({ "template": "ab", "arguments": {} })).is_err());
         assert!(serde_json::from_value::<At>(json!({ "template": "ab", "index": 0 })).is_ok());
         assert!(serde_json::from_value::<At>(json!({ "template": "ab" })).is_err());
-        // An attachment names the tool, and the agent only where it is not the caller.
-        let own: Attach = serde_json::from_value(json!({ "tool": { "template": "ab", "index": 0 } })).expect("an attachment");
-        assert!(own.agent.is_none());
-        assert!(serde_json::from_value::<Attach>(json!({ "tool": { "template": "ab", "index": 0 }, "agent": { "template": "cd", "index": 1 } })).is_ok());
         assert!(serde_json::from_value::<Nothing>(json!({})).is_ok());
         assert!(serde_json::from_value::<Nothing>(json!({ "x": 1 })).is_err());
     }
@@ -626,9 +460,9 @@ mod tests {
             assert!(refused(name).is_some(), "{name:?}");
         }
         // One made up is one a caller could have given, and no two are the same.
-        let (one, other) = (made_up(Kind::Agent), made_up(Kind::Tool));
-        assert!(refused(&one).is_none() && one.starts_with("dev-agent-") && other.starts_with("dev-tool-"));
-        assert_ne!(made_up(Kind::Agent), made_up(Kind::Agent));
+        let one = made_up();
+        assert!(refused(&one).is_none() && one.starts_with("dev-agent-"));
+        assert_ne!(made_up(), made_up());
     }
 
     fn made(template: &str, index: u64) -> Made {

@@ -32,10 +32,9 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bytes::Bytes;
-use diverge_sdk::daemon::endpoints::standalone_tools::api::client::execute::execute;
-use diverge_sdk::daemon::endpoints::standalone_tools::api::client::request::Frame as Request;
-use diverge_sdk::daemon::endpoints::standalone_tools::api::server::response::Frame as Answer;
-use diverge_sdk::daemon::reference::Tool;
+use diverge_sdk::daemon::endpoints::tools::api::client::execute::execute;
+use diverge_sdk::daemon::endpoints::tools::api::client::request::Frame as Request;
+use diverge_sdk::daemon::endpoints::tools::api::server::response::Frame as Answer;
 use diverge_sdk::provider::client::{Manifest, OciStore};
 use diverge_sdk::shared::containers::api::request::Head;
 use diverge_sdk::shared::containers::oci::prove::request::Request as Proving;
@@ -93,14 +92,14 @@ pub trait Asks: Send + Sync + 'static {
     fn ask(&self, method: &'static str, path: String, body: Option<Vec<u8>>) -> impl Future<Output = Result<Answered, String>> + Send;
 }
 
-/// A sandbox, by its tool's template and its number, asked through the
-/// daemon.
+/// A sandbox, by its tool's template and the agent that owns it, asked
+/// through the daemon.
 pub struct Sandbox {
     pub state: Shared,
     /// The sandbox's template, by id.
     pub template: String,
-    /// Its number among the tools of that template.
-    pub index: u64,
+    /// The agent whose own it is: its template, and its number.
+    pub agent: (String, u64),
 }
 
 impl Asks for Sandbox {
@@ -110,7 +109,7 @@ impl Asks for Sandbox {
             Some(body) => vec![("content-type".to_string(), "application/json".to_string()), ("content-length".to_string(), body.len().to_string())],
             None => Vec::new(),
         };
-        let request = &Request { tool: Tool::TemplateIndex { template: self.template.clone(), index: self.index }, head: Head { method: method.to_string(), path, headers }, relay: None };
+        let request = &Request { tool: crate::target::tool(&self.template, Some(&self.agent)), head: Head { method: method.to_string(), path, headers }, relay: None };
         let (mut answers, api) = self.state.daemon.open(&self.state.client, "the sandbox", |handle| async move { execute(&handle, request).await }).await?;
         let unsent = |error| format!("the sandbox could not be asked: {error}");
         if let Some(body) = &body {

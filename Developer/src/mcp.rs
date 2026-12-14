@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::page::{self, Asked};
 use crate::state::Shared;
-use crate::{NAME, caller, databases, delete, dependencies, deploy, exec, http, image, images, instances, logs, merge, message, providers, push, register, registry, requests, sign_in, templates, usage};
+use crate::{NAME, caller, databases, delete, deploy, exec, http, image, images, instances, logs, merge, message, providers, push, register, registry, requests, sign_in, templates, tools, usage};
 
 /// `list_github_accounts`' parameters.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -44,26 +44,26 @@ pub struct Remove {
 }
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 57] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account", "create_agent_template", "get_agent_template", "list_agent_templates", "delete_agent_template", "create_standalone_tool_template", "get_standalone_tool_template", "list_standalone_tool_templates", "delete_standalone_tool_template", "create_agent_instance", "get_agent_instance", "list_agent_instances", "delete_agent_instance", "get_agent_instance_self", "create_standalone_tool_instance", "get_standalone_tool_instance", "list_standalone_tool_instances", "delete_standalone_tool_instance", "attach_standalone_tool_instance", "detach_standalone_tool_instance", "get_tool_instance_developer", "get_dependency_tool", "list_dependency_tools", "exec", "api_request", "frontend_request", "logs", "get_image_info", "get_image_readme", "get_image_schema", "message_agent_chat", "message_agent_structured_decision", "list_databases", "query_database", "delete_database", "list_requests", "answer_request", "start_usage_tracker", "stop_usage_tracker", "get_usage_tracker", "list_usage_trackers", "list_usage_samples"];
+pub const NAMES: [&str; 53] = ["deploy_sandbox", "list_sandboxes", "delete_sandbox", "list_providers", "push_image", "list_images", "merge_images", "delete_image", "list_registry_accounts", "list_registry_repositories", "create_registry_repository", "set_registry_repository_visibility", "add_registry_publisher", "list_github_accounts", "add_github_account", "remove_github_account", "create_agent_template", "get_agent_template", "list_agent_templates", "delete_agent_template", "create_tool_template", "get_tool_template", "list_tool_templates", "delete_tool_template", "create_agent_instance", "get_agent_instance", "list_agent_instances", "delete_agent_instance", "get_agent_instance_self", "add_tool", "remove_tool", "get_tool", "list_tools", "get_tool_developer", "exec", "api_request", "frontend_request", "logs", "get_image_info", "get_image_readme", "get_image_schema", "message_agent_chat", "message_agent_structured_decision", "list_databases", "query_database", "delete_database", "list_requests", "answer_request", "start_usage_tracker", "stop_usage_tracker", "get_usage_tracker", "list_usage_trackers", "list_usage_samples"];
 
 /// Every tool, as `tools/list` states them.
 pub fn all() -> Vec<Tool> {
     vec![
         tool::<deploy::Deploy>(
             "deploy_sandbox",
-            "Deploy a sandbox for the agent that calls this, and attach it to that agent: a container to develop a Diverge tool or agent in, with bash, git, gh and buildah, whose tools the agent has at once. It is signed in to GitHub as the accounts this tool keeps. \
-             `name` is the agent's own name for it, 1 to 64 letters, digits, `-`, `_` and `.`, which names it to `delete_sandbox`. A sandbox has 128 MiB of memory and 1 GiB of disk unless more is asked for: `extra_memory` and `extra_disk` are bytes beyond those, 0 where absent. That baseline runs a shell and git, and little more: compiling, or building an image, needs gigabytes of each, so ask for what the work needs. Neither can be changed afterwards: a sandbox that is too small is deleted and deployed again. \
-             Answers `name`; `template` and `index`, which name the sandbox on the daemon; and `memory` and `disk`, what it has in all, in bytes. A sandbox has no volume: what is written in it is kept only where its own `persist_path` keeps it.",
+            "Deploy a sandbox for the agent that calls this, and give it to that agent: a container to develop a Diverge tool or agent in, with bash, git, gh and buildah, whose tools the agent has at once. It is signed in to GitHub as the accounts this tool keeps. \
+             `name` is the agent's own name for it: 1 to 24 lowercase letters and digits, with single dashes between them, as `main` or `api-v2`. The agent has the sandbox's tools under that name, as `sandbox-<name>_bash`, which is how it tells one sandbox from another, and the name is what `delete_sandbox` takes. A sandbox has 128 MiB of memory and 1 GiB of disk unless more is asked for: `extra_memory` and `extra_disk` are bytes beyond those, 0 where absent. That baseline runs a shell and git, and little more: compiling, or building an image, needs gigabytes of each, so ask for what the work needs. Neither can be changed afterwards: a sandbox that is too small is deleted and deployed again. \
+             Answers `name`; `prefix`, what its tools are named under, `sandbox-<name>`; `template`, its tool template's id; and `memory` and `disk`, what it has in all, in bytes. A sandbox has no volume: what is written in it is kept only where its own `persist_path` keeps it.",
         ),
         tool::<deploy::List>(
             "list_sandboxes",
-            "The sandboxes the calling agent deployed, and no other agent's, as `sandboxes`, sorted by `name`: each with `name`; `template` and `index`, which name it on the daemon; `memory` and `disk`, in bytes; `created`; and `status`, `attached` or `deleting`. One that is `deleting` has been detached and is not deleted yet, with `waiting_on`, why not: it is listed until it is gone. \
+            "The sandboxes the calling agent deployed, and no other agent's, as `sandboxes`, sorted by `name`: each with `name`; `prefix`, what its tools are named under; `template`, its tool template's id; `memory` and `disk`, in bytes; `created`; and `status`, `attached` or `deleting`. One that is `deleting` is not deleted yet, with `waiting_on`, why not: it is listed until it is gone. \
              `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `name` answered. `before` asks for the page that ends just before one.",
         ),
         tool::<deploy::Delete>(
             "delete_sandbox",
-            "Delete a sandbox the calling agent deployed, by its `name` as `list_sandboxes` gives it: it is detached from the agent at once, and deleted from the daemon, with everything in it and everything it persisted. It cannot be undone. \
-             Answers `detached` and `deleted`. Where it could not be deleted yet, which is so while somebody else has it attached to another agent, `deleted` is false and `retrying` says why: it is tried again every minute until it goes, and is listed as `deleting` until then. That is no error, and needs nothing more done.",
+            "Delete a sandbox the calling agent deployed, by its `name` as `list_sandboxes` gives it: it is taken from the agent, and is gone with that, with everything in it and everything it persisted. It cannot be undone. \
+             Answers `deleted`. Where it could not be deleted yet, which is so while the agent is in the middle of a call into it, `deleted` is false and `retrying` says why: it is tried again every minute until it goes, and is listed as `deleting` until then. That is no error, and needs nothing more done.",
         ),
         tool::<providers::List>(
             "list_providers",
@@ -140,7 +140,7 @@ pub fn all() -> Vec<Tool> {
         tool::<sign_in::Add>(
             "add_github_account",
             "Add a GitHub account, which a person signs in. The tool asks GitHub for a code and puts a request to `recipients`, or to everyone where none is named, that gives the page to open and the code to enter there. It then waits until somebody has signed in, and withdraws the request. \
-             `recipients` may name accounts, agents, standalone tools and dependency tools, by name or by tag, more than one of each. `timeout_seconds` is how long to wait: absent, and at most, for as long as the code is good, about fifteen minutes. \
+             `recipients` may name accounts, agents and tools, by name or by tag, more than one of each. `timeout_seconds` is how long to wait: absent, and at most, for as long as the code is good, about fifteen minutes. \
              The account added is the one of whoever signs in. Its token may reach its repositories, organizations, gists and workflows, as the GitHub CLI's does. Answers `login`, `id` and `scopes`. An account signed in again replaces what was kept of it. \
              A sign-in that is denied, that nobody makes in time, or whose request would go to nobody, is this tool's error, and nothing is kept.",
         ),
@@ -157,7 +157,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool::<templates::One>(
             "get_agent_template",
-            "One agent template the calling agent made, by `template`, its id: what it says, its `image`, `extra_memory`, `extra_disk` and `arguments`, with `created`, its `tags`, and `tools`, the tools attached to it. An agent reads only its own.",
+            "One agent template the calling agent made, by `template`, its id: what it says, its `image`, `extra_memory`, `extra_disk` and `arguments`, with `created` and its `tags`. An agent reads only its own.",
         ),
         tool::<templates::List>(
             "list_agent_templates",
@@ -168,22 +168,22 @@ pub fn all() -> Vec<Tool> {
             "Delete an agent template the calling agent made, by `template`, its id. It is deleted from the daemon only where the calling agent is its last owner and this tool created it: `removed_from_daemon` says whether it was. Where other agents own it too, or it was on the daemon before this tool made it, it stays there and only the calling agent's ownership ends: `left_because` says which. One that agents were made from is not deleted while they are there: that is this tool's error, and the agents are deleted first. Answers `deleted`, true.",
         ),
         tool::<templates::CreateTool>(
-            "create_standalone_tool_template",
-            "Make a standalone tool template for the calling agent: what a standalone tool is made from. `image` is the image a tool of it runs, by its `digest` as `push_image` answered it, and optionally `references`, the registries that hold it. \
+            "create_tool_template",
+            "Make a tool template for the calling agent: what a tool is made from. `image` is the image a tool of it runs, by its `digest` as `push_image` answered it, and optionally `references`, the registries that hold it. \
              `arguments` is what a tool of it is made with, as the image's schema says, which `get_image_schema` answers: `{}` where absent. `extra_memory` and `extra_disk` are bytes beyond the image's own, 0 where absent. `expose` is what a tool of it opens to the internet, its frontend, its API or both, on a provider that offers that: nothing where absent. `provider` and the two kinds of FUSE mount are as the daemon's own templates take them. \
-             A template is named by what it says: its id is a hash of it. Making one that is there already makes nothing new and answers the same id. Answers `template`, the id, and `created`, false where it was there already. Either way it is the calling agent's from then, and `create_standalone_tool_instance` makes a tool from it.",
+             A template is named by what it says: its id is a hash of it. Making one that is there already makes nothing new and answers the same id. Answers `template`, the id, and `created`, false where it was there already. Either way it is the calling agent's from then, and `add_tool` gives an agent a tool of it.",
         ),
         tool::<templates::One>(
-            "get_standalone_tool_template",
-            "One standalone tool template the calling agent made, by `template`, its id: what it says, its `image`, `extra_memory`, `extra_disk`, `arguments` and `expose`, with `created` and its `tags`. An agent reads only its own.",
+            "get_tool_template",
+            "One tool template the calling agent made, by `template`, its id: what it says, its `image`, `extra_memory`, `extra_disk`, `arguments` and `expose`, with `created` and its `tags`. An agent reads only its own.",
         ),
         tool::<templates::List>(
-            "list_standalone_tool_templates",
-            "The standalone tool templates the calling agent made, and no other agent's, as `templates`, by id: each with `template`, its id, and what it says, without its arguments, which `get_standalone_tool_template` answers. One the daemon no longer has is forgotten, and not listed. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `template` answered. `before` asks for the page that ends just before one.",
+            "list_tool_templates",
+            "The tool templates the calling agent made, and no other agent's, as `templates`, by id: each with `template`, its id, and what it says, without its arguments, which `get_tool_template` answers. One the daemon no longer has is forgotten, and not listed. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `template` answered. `before` asks for the page that ends just before one.",
         ),
         tool::<templates::One>(
-            "delete_standalone_tool_template",
-            "Delete a standalone tool template the calling agent made, by `template`, its id. It is deleted from the daemon only where the calling agent is its last owner and this tool created it: `removed_from_daemon` says whether it was. Where other agents own it too, or it was on the daemon before this tool made it, it stays there and only the calling agent's ownership ends: `left_because` says which. One that tools were made from is not deleted while they are there: that is this tool's error, and the tools are deleted first. Answers `deleted`, true.",
+            "delete_tool_template",
+            "Delete a tool template the calling agent made, by `template`, its id. It is deleted from the daemon only where the calling agent is its last owner and this tool created it: `removed_from_daemon` says whether it was. Where other agents own it too, or it was on the daemon before this tool made it, it stays there and only the calling agent's ownership ends: `left_because` says which. One that an agent has a tool of is not deleted while it does: that is this tool's error, and `remove_tool` takes the tool from each agent first. Answers `deleted`, true.",
         ),
         tool::<instances::Create>(
             "create_agent_instance",
@@ -191,7 +191,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool::<instances::At>(
             "get_agent_instance",
-            "One agent the calling agent made, by `template` and `index`, as the daemon has it: whether it is deployed and active, its error if it has one, its tools, its dependency tools, its tags and its usage. An agent reads only the ones it made.",
+            "One agent the calling agent made, by `template` and `index`, as the daemon has it: whether it is deployed and active, its error if it has one, `tools`, the tool templates its record lists, `dependencies`, the ones its image declares, its tags and its usage. An agent reads only the ones it made.",
         ),
         tool::<instances::List>(
             "list_agent_instances",
@@ -203,53 +203,37 @@ pub fn all() -> Vec<Tool> {
         ),
         tool::<instances::Nothing>(
             "get_agent_instance_self",
-            "The calling agent itself, as `get_agent_instance` answers one: its `template` and `index`, its name, its tools and its dependency tools. It takes no parameters.",
+            "The calling agent itself, as `get_agent_instance` answers one: its `template` and `index`, its name, `tools`, the tool templates its record lists, and `dependencies`, the ones its image declares. It takes no parameters.",
         ),
-        tool::<instances::Create>(
-            "create_standalone_tool_instance",
-            "Make a standalone tool from a standalone tool template the calling agent made, named by `template`, its id. `name` is the name it has on the daemon, which no other tool has: 1 to 64 of letters, digits, `-`, `_` and `.`; one is made up where absent. `provider` is the provider it runs on, by its identity, where its template names none. Answers `template`, `index`, its number among the tools of that template, and `name`. The tool is the calling agent's from then, and is attached to no agent: `attach_standalone_tool_instance` attaches it.",
+        tool::<tools::Give>(
+            "add_tool",
+            "Give an agent a tool: `template` is a tool template the calling agent made, by its id, and `agent` is an agent the calling agent made, by its `template` and `index`, or the calling agent itself where `agent` is absent. It is given to no other agent. The agent has the tool from then, whether it is running or not, and a running agent is told its tools changed: it sees the tool's MCP tools named `<server>_<tool>`, `<server>` being the name the tool's own MCP server gives itself. A tool is there while an agent has it: giving the first agent a template is what starts one. Whether each agent has a tool of its own or all share one is the image's to say, as its `scope`. An agent that has a tool of that template already is given nothing; where that agent is the calling agent itself and the tool was not given here, that is this tool's error, and the tool is left as it is. Answers `added`, true; the `agent`; and `tool`, what names the tool to `get_tool`, `exec`, `logs` and the rest.",
         ),
-        tool::<instances::At>(
-            "get_standalone_tool_instance",
-            "One standalone tool the calling agent made, by `template` and `index`, as the daemon has it: whether it is deployed and active, its error if it has one, the agents it is attached to, its tags and its usage. An agent reads only the ones it made.",
+        tool::<tools::Give>(
+            "remove_tool",
+            "Take a tool from an agent: `template` is the tool's template, one the calling agent made, by its id, and `agent` is an agent the calling agent made, or the calling agent itself where `agent` is absent. From itself it takes only what `add_tool` gave it. One the agent has not is taken. A tool no agent has any more is gone at once, with its container and its `instance` database: that cannot be undone. An agent in the middle of a call into the tool keeps it: that is this tool's error, and it is asked again once the call is answered. Answers `removed`, true, and the `agent`; and `declared`, true, where the agent's image declares the same template, and so the agent has the tool still.",
         ),
-        tool::<instances::List>(
-            "list_standalone_tool_instances",
-            "The standalone tools the calling agent made, and no other agent's, as `tools`, by template and by number in each, each as `get_standalone_tool_instance` answers one. Sandboxes are not among them: `list_sandboxes` answers those. `template` lists only the ones of one template. One the daemon no longer has is forgotten, and not listed. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the `template` and `index` of the last answered. `before` asks for the page that ends just before one.",
+        tool::<tools::One>(
+            "get_tool",
+            "One tool, as the daemon has it. It is named by `template`, its template's id, and `owner`, the agent whose own it is, by its `template` and `index`; `owner` is absent for one that agents share. It is the calling agent's to read where an agent the calling agent made has it, given by `add_tool` or declared by that agent's image, whenever that tool was first started; or where the calling agent itself was given it by `add_tool`. No other tool the calling agent has is read here: not this one, and not a sandbox. Answers its image, its `arguments`, its `mode` and `scope`, `agents`, the agents that have it, whether it is deployed and active, and its `run` where its container runs. An agent that has never started has only the tools it was given: what its image declares it has once it has started.",
         ),
-        tool::<instances::At>(
-            "delete_standalone_tool_instance",
-            "Delete a standalone tool the calling agent made, by `template` and `index`, with its container and what is its alone. It is detached first from every agent it is attached to. Answers `deleted`, true.",
-        ),
-        tool::<instances::Attach>(
-            "attach_standalone_tool_instance",
-            "Attach a standalone tool the calling agent made, `tool`, by its `template` and `index`, to an agent: `agent`, one the calling agent made, by its `template` and `index`, or the calling agent itself where `agent` is absent. It is attached to no other agent. The agent has the tool's MCP tools from its next run. Answers `attached`, true, and the `agent`.",
-        ),
-        tool::<instances::Attach>(
-            "detach_standalone_tool_instance",
-            "Detach a standalone tool the calling agent made, `tool`, by its `template` and `index`, from an agent: `agent`, one the calling agent made, or the calling agent itself where `agent` is absent. One that was not attached is detached. Answers `detached`, true, and the `agent`.",
+        tool::<tools::List>(
+            "list_tools",
+            "The tools that the agents the calling agent made have, and the ones the calling agent was given by `add_tool`, as `tools`, each as `get_tool` answers one, without its arguments. With no `agent`, each is listed once: one that several agents share is not repeated. `agent`, an agent the calling agent made or the calling agent itself, by its `template` and `index`, lists only what that agent has, the shared ones among them. Sandboxes are not among them: `list_sandboxes` answers those. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the `template` and `owner` of the last answered. `before` asks for the page that ends just before one.",
         ),
         tool::<instances::Nothing>(
-            "get_tool_instance_developer",
-            "This Developer tool, the one the calling agent is using, as the daemon has it, whichever way the agent has it: `kind` is `standalone_tool`, one attached to the agent, or `dependency_tool`, one the agent's image declares. It takes no parameters.",
-        ),
-        tool::<dependencies::One>(
-            "get_dependency_tool",
-            "One dependency tool, as the daemon has it: a tool that an agent's image declares, which the daemon makes and runs for it. It is named by `template`, its template's id, and `owner`, the agent whose own it is, by its `template` and `index`; `owner` is absent for one that agents share. It is the calling agent's to read where an agent the calling agent made declares it, whenever that tool was first started. Answers its image, its `arguments`, its `mode` and `scope`, `agents`, the agents that declare it, whether it is deployed and active, and its `run` where its container runs. An agent that has never started has declared nothing yet.",
-        ),
-        tool::<dependencies::List>(
-            "list_dependency_tools",
-            "The dependency tools that the agents the calling agent made declare, as `dependency_tools`, each as `get_dependency_tool` answers one, without its arguments. With no `agent`, each is listed once: one that several agents share is not repeated. `agent`, an agent the calling agent made, by its `template` and `index`, lists only what that agent declares, the shared ones among them. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the `template` and `owner` of the last answered. `before` asks for the page that ends just before one.",
+            "get_tool_developer",
+            "This Developer tool, the one the calling agent is using, as the daemon has it: its template, the agent whose own it is, whether it is deployed and active, and its `run` where its container runs. It takes no parameters.",
         ),
         tool::<exec::Exec>(
             "exec",
-            "Run one command in the container of something the calling agent owns, and answer its result. `in` names where: `{\"type\": \"agent\", \"template\", \"index\"}`, an agent the calling agent made; `{\"type\": \"standalone_tool\", \"template\", \"index\"}`, a standalone tool it made; or `{\"type\": \"dependency_tool\", \"template\", \"owner\"}`, a dependency tool that an agent it made declares, `owner` being that agent, by its `template` and `index`, and absent for one that agents share. \
+            "Run one command in the container of something the calling agent owns, and answer its result. `in` names where: `{\"type\": \"agent\", \"template\", \"index\"}`, an agent the calling agent made; or `{\"type\": \"tool\", \"template\", \"owner\"}`, a tool that an agent it made has or that `add_tool` gave the calling agent itself, `owner` being the agent whose own it is, by its `template` and `index`, and absent for one that agents share. \
              `argv` is the command and its arguments, run as they are with no shell between: a shell is asked for by name, as `[\"sh\", \"-c\", \"...\"]`. `cwd` is the directory it runs in, an absolute path, the container's own working directory where absent. `env` sets variables for it. `timeout_seconds` is how long it may take: at the limit it is cancelled and what it wrote is answered with `timed_out`; absent, the call waits for the command. \
              Answers `exit_code`, or `signal` where a signal ended it, with `stdout` and `stderr` as text, each up to 1 MiB: `stdout_truncated` or `stderr_truncated` says one was cut. A command that fails is no error of this tool; one that never ran is. A command that ends the container's own program restarts the container.",
         ),
         tool::<http::Ask>(
             "api_request",
-            "Send one HTTP request to the API of a tool the calling agent owns, and answer what it answered. `tool` is `{\"type\": \"standalone_tool\", \"template\", \"index\"}`, a standalone tool the calling agent made, or `{\"type\": \"dependency_tool\", \"template\", \"owner\"}`, a dependency tool that an agent it made declares, `owner` being that agent and absent for one that agents share. \
+            "Send one HTTP request to the API of a tool the calling agent owns, and answer what it answered. `tool` is `{\"type\": \"tool\", \"template\", \"owner\"}`, a tool that an agent it made has or that `add_tool` gave the calling agent itself, `owner` being the agent whose own it is, by its `template` and `index`, and absent for one that agents share. \
              The request is written as curl would: `method`, `GET` where absent; `path`, with its query, which is `/api` or beneath it; `headers`, an object of names and values, or a list of `[name, value]` pairs; and a body, as `body`, text, or as `body_base64`. `content-length` is set to the body's own length. The tool's program sees the request as coming from this Developer tool. \
              Answers `status`, `headers`, as a list of `[name, value]` pairs, and the body: `body` where it is text, `body_base64` where it is not, up to 1 MiB, with `body_truncated` where it was cut. A status is an answer, whatever it is: the tool's `404` is no error of this tool. It is plain HTTP: a WebSocket and gRPC are not carried.",
         ),
@@ -259,7 +243,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool::<logs::Logs>(
             "logs",
-            "Read the log of something the calling agent owns: what an agent was told and said and did, and when a container was deployed, became active and stopped. `of` is required: `{\"type\": \"agent\", \"template\", \"index\"}`, an agent the calling agent made; `{\"type\": \"standalone_tool\", \"template\", \"index\"}`, a standalone tool it made; or `{\"type\": \"dependency_tool\", \"template\", \"owner\"}`, a dependency tool that an agent it made declares, `owner` being that agent and absent for one that agents share. \
+            "Read the log of something the calling agent owns: what an agent was told and said and did, and when a container was deployed, became active and stopped. `of` is required: `{\"type\": \"agent\", \"template\", \"index\"}`, an agent the calling agent made; or `{\"type\": \"tool\", \"template\", \"owner\"}`, a tool that an agent it made has or that `add_tool` gave the calling agent itself, `owner` being the agent whose own it is, by its `template` and `index`, and absent for one that agents share. \
              The rest is the daemon's own `logs` request, member for member. `logs_index_from` and `logs_index_to` bound it by an item's `logs_index`, inclusive, and `created_from` and `created_to` by its time, as RFC 3339. `include` reads only items of the listed kinds, by their `type`, and `exclude` every kind but those listed; not both. `last` begins at the last that many items the filter lets through, and `count` is how many to answer at most. \
              Answers `items`, oldest first, each as the daemon has it, with its `logs_index`, its `created` and its `type`. Nothing is cut here: `last` and `count` are what bound an answer. It does not watch: what is in the log now is answered. To follow a log, ask again with `logs_index_from` one past the last `logs_index` answered.",
         ),
@@ -285,9 +269,9 @@ pub fn all() -> Vec<Tool> {
         ),
         tool::<databases::List>(
             "list_databases",
-            "The Postgres databases of what the calling agent owns, as `databases`. Every container reaches three: `instance`, its own; `template`, the one every container of its template shares; and `image`, the one every container of its image shares. A database is the calling agent's where it is the database of an agent or a standalone tool it made, or of a dependency tool that an agent it made declares, however long that tool has been there. \
-             Each is named by `of`, what it is a database of, and `scope`, and says whether it is `made`: a database is made when its program first opens it, and one never opened is neither queried nor deleted. One that is made says when it was `created`, how many `connections` are open in it, and whether it is `deletable`. One that several things share is listed once. A shared dependency tool has no `instance` database. \
-             `of` lists only the databases of one thing: `{\"type\": \"agent\", \"template\", \"index\"}`, `{\"type\": \"standalone_tool\", \"template\", \"index\"}`, or `{\"type\": \"dependency_tool\", \"template\", \"owner\"}`. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the `of` and `scope` of the last answered. `before` asks for the page that ends just before one.",
+            "The Postgres databases of what the calling agent owns, as `databases`. Every container reaches three: `instance`, its own; `template`, the one every container of its template shares; and `image`, the one every container of its image shares. A database is the calling agent's where it is the database of an agent it made, of a tool that an agent it made has, however long that tool has been there, or of a tool `add_tool` gave the calling agent itself. \
+             Each is named by `of`, what it is a database of, and `scope`, and says whether it is `made`: a database is made when its program first opens it, and one never opened is neither queried nor deleted. One that is made says when it was `created`, how many `connections` are open in it, and whether it is `deletable`. One that several things share is listed once. A shared tool has no `instance` database. \
+             `of` lists only the databases of one thing: `{\"type\": \"agent\", \"template\", \"index\"}` or `{\"type\": \"tool\", \"template\", \"owner\"}`. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the `of` and `scope` of the last answered. `before` asks for the page that ends just before one.",
         ),
         tool::<databases::Query>(
             "query_database",
@@ -297,12 +281,12 @@ pub fn all() -> Vec<Tool> {
         ),
         tool::<databases::Delete>(
             "delete_database",
-            "Delete a database of something the calling agent owns, with everything in it: `database` names it by `of` and `scope`, as `list_databases` lists it. Only what the daemon lets be deleted is: a dependency tool's `template` database, once no agent declares that tool, and an `image` database, once no template uses that image; `list_databases` says which are `deletable`. Every other goes with what it is of, when that is deleted: that is this tool's error, and says which. One with a connection open in it is not deleted either. Answers `deleted`, true.",
+            "Delete a database of something the calling agent owns, with everything in it: `database` names it by `of` and `scope`, as `list_databases` lists it. Only what the daemon lets be deleted is: an `image` database, once no template uses that image; `list_databases` says which are `deletable`. Every other goes with what it is of: an `instance` database with its agent, or with its tool when no agent has that tool any more, and a `template` database with its template. That is this tool's error, and says which. One with a connection open in it is not deleted either. Answers `deleted`, true.",
         ),
         tool::<requests::List>(
             "list_requests",
-            "The pending requests that what the calling agent owns has made of this Developer tool, as `requests`, by id. A request is a question a program puts to accounts and to tools with the daemon's `requests`, and waits on for one answer. Each has its `id`; `from`, who made it, as `{\"type\": \"agent\", ...}`, `{\"type\": \"standalone_tool\", ...}` or `{\"type\": \"dependency_tool\", ...}`; and `request`, what it asks, as content blocks. \
-             Only a request whose maker the calling agent owns is listed: an agent or a standalone tool it made, or a dependency tool that an agent it made declares. And only one made of this tool is heard at all: the daemon tells a request to whom it was made of, so the maker names this Developer tool among whom it asks, and `get_tool_instance_developer` says what names it. A request made of a person alone is seen in its maker's log, and is not listed here. \
+            "The pending requests that what the calling agent owns has made of this Developer tool, as `requests`, by id. A request is a question a program puts to accounts and to tools with the daemon's `requests`, and waits on for one answer. Each has its `id`; `from`, who made it, as `{\"type\": \"agent\", ...}` or `{\"type\": \"tool\", ...}`; and `request`, what it asks, as content blocks. \
+             Only a request whose maker the calling agent owns is listed: an agent it made, a tool that an agent it made has, or a tool `add_tool` gave the calling agent itself. And only one made of this tool is heard at all: the daemon tells a request to whom it was made of, so the maker names this Developer tool among whom it asks, and `get_tool_developer` says what names it. A request made of a person alone is seen in its maker's log, and is not listed here. \
              The daemon keeps no list to read, so each call listens for a moment, up to 5 seconds, and answers what was pending then. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `id` answered. `before` asks for the page that ends just before one.",
         ),
         tool::<requests::Respond>(
@@ -311,7 +295,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool::<usage::Start>(
             "start_usage_tracker",
-            "Start tracking the memory and the disk that something the calling agent owns is using. `of` names it: `{\"type\": \"agent\", \"template\", \"index\"}`, an agent the calling agent made; `{\"type\": \"standalone_tool\", \"template\", \"index\"}`, a standalone tool it made; or `{\"type\": \"dependency_tool\", \"template\", \"owner\"}`, a dependency tool that an agent it made declares. `duration_seconds` is how long the tracker runs, from 1 to 3600. It asks every 5 seconds, and no other interval. \
+            "Start tracking the memory and the disk that something the calling agent owns is using. `of` names it: `{\"type\": \"agent\", \"template\", \"index\"}`, an agent the calling agent made; or `{\"type\": \"tool\", \"template\", \"owner\"}`, a tool that an agent it made has or that `add_tool` gave the calling agent itself, `owner` being the agent whose own it is and absent for one that agents share. `duration_seconds` is how long the tracker runs, from 1 to 3600. It asks every 5 seconds, and no other interval. \
              The daemon answers what a container is using at the instant it is asked, and keeps nothing of it: the tracker asks again and again, and keeps each answer as a sample. Asking starts nothing and keeps nothing running: a container that is not up is a sample that says so, with no count, so a lazy tool is counted only while it is up. One thing has one running tracker of an agent's: starting another stops the first, and `replaced` says which. An agent has at most 16 running at once. \
              Answers the tracker: `tracker`, its number; `of`; `state`, `running`; `started` and `ends`. `stop_usage_tracker` stops it sooner, `get_usage_tracker` reads its statistics while it runs and after, and `list_usage_samples` reads the samples themselves.",
         ),
@@ -373,24 +357,20 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObje
             "get_agent_template" => templates::agent::get(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             "list_agent_templates" => templates::agent::list(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             "delete_agent_template" => templates::agent::delete(state, &caller::agent(meta)?, parameters(arguments)?).await?,
-            "create_standalone_tool_template" => templates::tool::create(state, &caller::agent(meta)?, parameters::<templates::CreateTool>(arguments)?.template()).await?,
-            "get_standalone_tool_template" => templates::tool::get(state, &caller::agent(meta)?, parameters(arguments)?).await?,
-            "list_standalone_tool_templates" => templates::tool::list(state, &caller::agent(meta)?, parameters(arguments)?).await?,
-            "delete_standalone_tool_template" => templates::tool::delete(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "create_tool_template" => templates::tool::create(state, &caller::agent(meta)?, parameters::<templates::CreateTool>(arguments)?.template()).await?,
+            "get_tool_template" => templates::tool::get(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "list_tool_templates" => templates::tool::list(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "delete_tool_template" => templates::tool::delete(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             "create_agent_instance" => instances::create_agent(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             "get_agent_instance" => instances::get_agent(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             "list_agent_instances" => instances::list_agents(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             "delete_agent_instance" => instances::delete_agent(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             "get_agent_instance_self" => { parameters::<instances::Nothing>(arguments)?; instances::itself(state, &caller::agent(meta)?).await? },
-            "create_standalone_tool_instance" => instances::create_tool(state, &caller::agent(meta)?, parameters(arguments)?).await?,
-            "get_standalone_tool_instance" => instances::get_tool(state, &caller::agent(meta)?, parameters(arguments)?).await?,
-            "list_standalone_tool_instances" => instances::list_tools(state, &caller::agent(meta)?, parameters(arguments)?).await?,
-            "delete_standalone_tool_instance" => instances::delete_tool(state, &caller::agent(meta)?, parameters(arguments)?).await?,
-            "attach_standalone_tool_instance" => instances::attach(state, &caller::agent(meta)?, parameters(arguments)?).await?,
-            "detach_standalone_tool_instance" => instances::detach(state, &caller::agent(meta)?, parameters(arguments)?).await?,
-            "get_tool_instance_developer" => { parameters::<instances::Nothing>(arguments)?; caller::agent(meta)?; instances::developer(state).await? },
-            "get_dependency_tool" => dependencies::get(state, &caller::agent(meta)?, parameters(arguments)?).await?,
-            "list_dependency_tools" => dependencies::list(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "add_tool" => tools::add(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "remove_tool" => tools::remove(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "get_tool" => tools::get(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "list_tools" => tools::list(state, &caller::agent(meta)?, parameters(arguments)?).await?,
+            "get_tool_developer" => { parameters::<instances::Nothing>(arguments)?; caller::agent(meta)?; instances::developer(state).await? },
             "exec" => exec::exec(state, &caller::agent(meta)?, parameters(arguments)?).await?,
             "api_request" => http::ask(state, &caller::agent(meta)?, http::Door::Api, parameters(arguments)?).await?,
             "frontend_request" => http::ask(state, &caller::agent(meta)?, http::Door::Frontend, parameters(arguments)?).await?,

@@ -25,10 +25,10 @@ use crate::state::Shared;
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Add {
-    /// Who is asked to sign in: any of accounts, agents, standalone
-    /// tools and dependency tools, each by name or by tag, and more
-    /// than one of each. The request goes to every one named. Absent,
-    /// it goes to everyone the tool may ask.
+    /// Who is asked to sign in: any of accounts, agents and tools,
+    /// each by name or by tag, and more than one of each. The request
+    /// goes to every one named. Absent, it goes to everyone the tool
+    /// may ask.
     #[serde(default)]
     pub recipients: Option<Only>,
     /// How many seconds to wait for the sign-in. Absent, for as long

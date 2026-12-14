@@ -90,9 +90,9 @@ mod tests {
         assert!(admitted(&HeaderMap::new()).is_err());
         assert!(admitted(&stamped("not json")).is_err());
         assert!(admitted(&stamped(r#"{"kind":"client","identity":{"issuer":"https://identity.diverge.network","subject":"ronald.admin"},"scope":"x"}"#)).is_ok());
-        // A sandbox, as the daemon names a standalone tool.
+        // A sandbox, as the daemon names a tool.
         let digest = format!("sha256:{}", "a".repeat(64));
-        let sandbox = json!({ "kind": "tool", "tool": { "kind": "created", "image": { "digest": digest }, "template": "b".repeat(64), "index": 0 }, "scope": "x" });
+        let sandbox = json!({ "kind": "tool", "tool": { "image": { "digest": digest }, "template": "b".repeat(64), "owner": { "agent": { "template": "c".repeat(64), "index": 0 } } }, "scope": "x" });
         assert!(admitted(&stamped(&sandbox.to_string())).is_ok(), "{:?}", admitted(&stamped(&sandbox.to_string())));
         assert!(admitted(&stamped(r#"{"kind":"public"}"#)).is_err());
     }

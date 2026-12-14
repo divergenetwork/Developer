@@ -8,8 +8,8 @@
 //!    no `watch`: what is in the log now is answered, and the call
 //!    ends.
 //! 2. **`of` is required, and names something the caller owns**: an
-//!    agent or a standalone tool it made, or a dependency tool that an
-//!    agent it made declares. See [`target`](crate::target). An
+//!    agent it made, a tool that an agent it made has, or a tool it
+//!    was given by `add_tool`. See [`target`](crate::target). An
 //!    account's log and an administrator's are not read here.
 //! 3. **Nothing is cut here.** `last` and `count` are what bound an
 //!    answer, as they bound the daemon's.
@@ -31,9 +31,8 @@ use crate::target::{self, Reached, Target};
 #[serde(deny_unknown_fields)]
 pub struct Logs {
     /// Whose log: `{"type": "agent", "template", "index"}`,
-    /// `{"type": "standalone_tool", "template", "index"}`, or
-    /// `{"type": "dependency_tool", "template", "owner"}`, `owner` the
-    /// agent whose own it is, absent for one that agents share.
+    /// or `{"type": "tool", "template", "owner"}`, `owner` the agent
+    /// whose own it is, absent for one that agents share.
     pub of: Target,
     /// The first `logs_index` to read, inclusive. Absent, the log's
     /// first.
@@ -98,8 +97,7 @@ fn request(parameters: &Logs, of: Subject) -> Result<Request, String> {
 fn subject(reached: &Reached) -> Subject {
     match reached {
         Reached::Agent { template, index } => Subject::Agent(target::agent(template, *index)),
-        Reached::Tool { template, index } => Subject::StandaloneTool(target::tool(template, *index)),
-        Reached::Dependency { template, owner } => Subject::DependencyTool(target::dependency(template, owner.as_ref())),
+        Reached::Tool { template, owner } => Subject::Tool(target::tool(template, owner.as_ref())),
     }
 }
 
@@ -158,11 +156,11 @@ mod tests {
         assert!(sent.get("watch").is_none() && sent.get("exclude").is_none());
         let without = request(&asked(json!({ "of": of(), "exclude": ["notification"] })).expect("parameters"), agent()).expect("a request");
         assert_eq!(serde_json::to_value(&without).expect("JSON")["exclude"], json!(["notification"]));
-        // A dependency tool's log is named by its template and its owner.
-        let shared = Reached::Dependency { template: "cd".to_string(), owner: None };
-        assert_eq!(serde_json::to_value(subject(&shared)).expect("JSON"), json!({ "type": "dependency_tool", "template": "cd", "owner": "template" }));
-        let tool = Reached::Tool { template: "ef".to_string(), index: 1 };
-        assert_eq!(serde_json::to_value(subject(&tool)).expect("JSON"), json!({ "type": "standalone_tool", "template": "ef", "index": 1 }));
+        // A tool's log is named by its template and its owner.
+        let shared = Reached::Tool { template: "cd".to_string(), owner: None };
+        assert_eq!(serde_json::to_value(subject(&shared)).expect("JSON"), json!({ "type": "tool", "template": "cd", "owner": "template" }));
+        let own = Reached::Tool { template: "ef".to_string(), owner: Some(("ab".to_string(), 1)) };
+        assert_eq!(serde_json::to_value(subject(&own)).expect("JSON"), json!({ "type": "tool", "template": "ef", "owner": { "agent": { "template": "ab", "index": 1 } } }));
     }
 
     #[test]

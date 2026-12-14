@@ -4,10 +4,9 @@
 //!
 //! The rules:
 //!
-//! 1. **The tool is one the caller owns**: a standalone tool it made,
-//!    or a dependency tool that an agent it made declares. An agent
-//!    has neither an API nor a frontend. See
-//!    [`target`](crate::target).
+//! 1. **The tool is one the caller owns**: a tool that an agent it
+//!    made has, or one it was given by `add_tool`. An agent has
+//!    neither an API nor a frontend. See [`target`](crate::target).
 //! 2. **The request is plain HTTP**: a method, a path with its query,
 //!    headers and a body. The daemon carries a status, headers and a
 //!    body back, and no trailers, so gRPC is not carried; and a
@@ -56,9 +55,8 @@ pub enum Headers {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Ask {
-    /// The tool: `{"type": "standalone_tool", "template", "index"}`,
-    /// or `{"type": "dependency_tool", "template", "owner"}`, `owner`
-    /// the agent whose own it is, absent for one that agents share.
+    /// The tool: `{"type": "tool", "template", "owner"}`, `owner` the
+    /// agent whose own it is, absent for one that agents share.
     pub tool: Target,
     /// The method, as HTTP writes it. Absent, `GET`.
     #[serde(default)]
@@ -244,15 +242,13 @@ pub async fn ask(state: &Shared, owner: &Owner, door: Door, parameters: Ask) -> 
     let (head, body) = request(door, &parameters)?;
     // Rule 1.
     if matches!(parameters.tool, Target::Agent { .. }) {
-        return Err(format!("an agent has no {}: `tool` is a standalone tool or a dependency tool", door.called()));
+        return Err(format!("an agent has no {}: `tool` is a tool", door.called()));
     }
     let reached = target::reach(state, owner, &parameters.tool).await?;
     let sent: Result<Value, String> = async {
         match (&reached, door) {
-            (Reached::Tool { template, index }, Door::Api) => send!(state, standalone_tools, api, tool, target::tool(template, *index), head, body, NoApi),
-            (Reached::Tool { template, index }, Door::Frontend) => send!(state, standalone_tools, frontend, tool, target::tool(template, *index), head, body, NoFrontend),
-            (Reached::Dependency { template, owner }, Door::Api) => send!(state, dependency_tools, api, dependency, target::dependency(template, owner.as_ref()), head, body, NoApi),
-            (Reached::Dependency { template, owner }, Door::Frontend) => send!(state, dependency_tools, frontend, dependency, target::dependency(template, owner.as_ref()), head, body, NoFrontend),
+            (Reached::Tool { template, owner }, Door::Api) => send!(state, tools, api, tool, target::tool(template, owner.as_ref()), head, body, NoApi),
+            (Reached::Tool { template, owner }, Door::Frontend) => send!(state, tools, frontend, tool, target::tool(template, owner.as_ref()), head, body, NoFrontend),
             (Reached::Agent { .. }, _) => Err("an agent has neither an API nor a frontend".to_string()),
         }
     }
@@ -269,7 +265,7 @@ mod tests {
     }
 
     fn tool() -> Value {
-        json!({ "type": "standalone_tool", "template": "ab", "index": 0 })
+        json!({ "type": "tool", "template": "ab", "owner": { "template": "cd", "index": 0 } })
     }
 
     #[test]

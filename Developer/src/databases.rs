@@ -9,15 +9,14 @@
 //! The rules:
 //!
 //! 1. **A database is the caller's where it is the database of
-//!    something the caller owns**: an agent or a standalone tool it
-//!    made, or a dependency tool that an agent it made declares,
-//!    however long that tool has been there. See
-//!    [`target`](crate::target).
+//!    something the caller owns**: an agent it made, a tool that an
+//!    agent it made has, however long that tool has been there, or a
+//!    tool it was given by `add_tool`. See [`target`](crate::target).
 //! 2. **A database is named by what it is of, and its scope.** One
 //!    that several things share is the same database, whichever of
 //!    them it is named by, and is listed once.
-//! 3. **A shared dependency tool has no `instance` database**: its
-//!    `template` database is the one its containers share.
+//! 3. **A shared tool has no `instance` database**: its `template`
+//!    database is the one its containers share.
 //! 4. **A database is there only once its program has opened it.** The
 //!    daemon makes one at its first connection. One never opened is
 //!    listed as not made, and is neither queried nor deleted.
@@ -30,10 +29,10 @@
 //!    and a table. Its result is then put into a new table of that
 //!    name there, and is not answered. A table of that name already
 //!    there is an error, and nothing is done.
-//! 8. **The daemon deletes what it lets be deleted**: a dependency
-//!    tool's `template` database once no agent declares that tool, and
-//!    an `image` database once no template uses that image. Every
-//!    other goes with what it is of.
+//! 8. **The daemon deletes what it lets be deleted**: an `image`
+//!    database, once no template uses that image. Every other goes
+//!    with what it is of: an `instance` database with its agent or its
+//!    tool, and a `template` database with its template.
 
 use std::collections::{HashMap, HashSet};
 
@@ -50,7 +49,7 @@ use crate::pg::{self, Failure, Outward};
 use crate::sandboxes::Owner;
 use crate::state::Shared;
 use crate::target::{self, Reached, Target};
-use crate::{dependencies, register, templates};
+use crate::{register, templates, tools};
 
 /// How many rows a query answers at most, where it says no other.
 const ROWS: u64 = 500;
@@ -86,8 +85,7 @@ impl Scope {
 #[serde(deny_unknown_fields)]
 pub struct Named {
     /// What it is a database of: `{"type": "agent", "template",
-    /// "index"}`, `{"type": "standalone_tool", "template", "index"}`,
-    /// or `{"type": "dependency_tool", "template", "owner"}`, `owner`
+    /// "index"}`, or `{"type": "tool", "template", "owner"}`, `owner`
     /// the agent whose own it is, absent for one that agents share.
     pub of: Target,
     /// Which of its three: `instance`, its own; `template`, the one
@@ -162,13 +160,11 @@ pub struct Delete {
 fn compartment(reached: &Reached, scope: Scope, image: Option<&str>) -> Result<Compartment, String> {
     match (scope, reached) {
         (Scope::Instance, Reached::Agent { template, index }) => Ok(Compartment::Instance(Container::Agent(target::agent(template, *index)))),
-        (Scope::Instance, Reached::Tool { template, index }) => Ok(Compartment::Instance(Container::Tool(target::tool(template, *index)))),
-        (Scope::Instance, Reached::Dependency { template, owner: Some(owner) }) => Ok(Compartment::Instance(Container::Dependency(target::dependency(template, Some(owner))))),
+        (Scope::Instance, Reached::Tool { template, owner: Some(owner) }) => Ok(Compartment::Instance(Container::Tool(target::tool(template, Some(owner))))),
         // Rule 3.
-        (Scope::Instance, Reached::Dependency { owner: None, .. }) => Err(format!("{} has no `instance` database: its `template` database is the one its containers share", reached.called())),
+        (Scope::Instance, Reached::Tool { owner: None, .. }) => Err(format!("{} has no `instance` database: its `template` database is the one its containers share", reached.called())),
         (Scope::Template, Reached::Agent { template, .. }) => Ok(Compartment::Template { kind: Family::Agent, template: template.clone() }),
-        (Scope::Template, Reached::Tool { template, .. }) => Ok(Compartment::Template { kind: Family::StandaloneTool, template: template.clone() }),
-        (Scope::Template, Reached::Dependency { template, .. }) => Ok(Compartment::Template { kind: Family::DependencyTool, template: template.clone() }),
+        (Scope::Template, Reached::Tool { template, .. }) => Ok(Compartment::Template { kind: Family::Tool, template: template.clone() }),
         (Scope::Image, _) => match image {
             Some(digest) => Ok(Compartment::Image { digest: digest.to_string() }),
             None => Err(format!("the image of {} is not known: its template is gone", reached.called())),
@@ -181,8 +177,7 @@ fn compartment(reached: &Reached, scope: Scope, image: Option<&str>) -> Result<C
 async fn image(state: &Shared, reached: &Reached) -> Result<String, String> {
     let digest = match reached {
         Reached::Agent { template, .. } => templates::agent::read(state, template).await?.map(|listed| listed.template.image.digest),
-        Reached::Tool { template, .. } => templates::tool::read(state, template).await?.map(|listed| listed.template.image.digest),
-        Reached::Dependency { template, owner } => dependencies::read(state, &(template.clone(), owner.clone())).await?.map(|listed| listed.template.image.digest),
+        Reached::Tool { template, owner } => tools::read(state, &(template.clone(), owner.clone())).await?.and_then(|listed| listed.template).map(|shown| shown.image.digest),
     };
     digest.ok_or_else(|| format!("the image of {} is not known: the daemon no longer has its template", reached.called()))
 }
@@ -267,14 +262,12 @@ async fn reach(state: &Shared, owner: &Owner, named: &Named) -> Result<(Reached,
 }
 
 /// Where a thing stands in the order databases are listed in: agents,
-/// then standalone tools, then dependency tools, each by template and
-/// by number.
+/// then tools, each by template, a shared tool before the agents' own.
 fn place(reached: &Reached, scope: Scope) -> String {
     let thing = match reached {
         Reached::Agent { template, index } => format!("0\n{template}\n{index:020}"),
-        Reached::Tool { template, index } => format!("1\n{template}\n{index:020}"),
-        Reached::Dependency { template, owner: None } => format!("2\n{template}\n"),
-        Reached::Dependency { template, owner: Some((agent, index)) } => format!("2\n{template}\n{agent}\n{index:020}"),
+        Reached::Tool { template, owner: None } => format!("1\n{template}\n"),
+        Reached::Tool { template, owner: Some((agent, index)) } => format!("1\n{template}\n{agent}\n{index:020}"),
     };
     format!("{thing}\n{}", Scope::ALL.iter().position(|one| *one == scope).unwrap_or_default())
 }
@@ -284,8 +277,7 @@ fn place(reached: &Reached, scope: Scope) -> String {
 fn supposed(target: &Target) -> Reached {
     match target {
         Target::Agent { template, index } => Reached::Agent { template: template.trim().to_string(), index: *index },
-        Target::StandaloneTool { template, index } => Reached::Tool { template: template.trim().to_string(), index: *index },
-        Target::DependencyTool { template, owner } => Reached::Dependency { template: template.trim().to_string(), owner: owner.as_ref().map(|at| (at.template.trim().to_string(), at.index)) },
+        Target::Tool { template, owner } => Reached::Tool { template: template.trim().to_string(), owner: owner.as_ref().map(|at| (at.template.trim().to_string(), at.index)) },
     }
 }
 
@@ -304,13 +296,11 @@ async fn things(state: &Shared, owner: &Owner, of: Option<&Target>) -> Result<Ve
     let agents = made::instances(pool, whose, Kind::Agent, None).await?;
     let images: HashMap<String, String> = templates::agent::listed(state, &distinct(&agents)).await?.into_iter().map(|listed| (listed.id, listed.template.image.digest)).collect();
     things.extend(agents.iter().filter_map(|made| made.index.map(|index| (Reached::Agent { template: made.template.clone(), index }, images.get(&made.template).cloned()))));
-    let tools = made::instances(pool, whose, Kind::Tool, None).await?;
-    let images: HashMap<String, String> = templates::tool::listed(state, &distinct(&tools)).await?.into_iter().map(|listed| (listed.id, listed.template.image.digest)).collect();
-    things.extend(tools.iter().filter_map(|made| made.index.map(|index| (Reached::Tool { template: made.template.clone(), index }, images.get(&made.template).cloned()))));
-    let declared: Vec<dependencies::Named> = dependencies::declared(state, whose, None).await?.into_iter().map(|(_, named)| named).collect();
-    for listed in dependencies::listed(state, &declared).await? {
-        let (template, owner) = dependencies::named(&listed);
-        things.push((Reached::Dependency { template, owner }, Some(listed.template.image.digest)));
+    let had: Vec<tools::Named> = tools::had(state, whose, None).await?.into_iter().map(|(_, named)| named).collect();
+    for listed in tools::listed(state, &had).await? {
+        if let Some((template, owner)) = tools::named(&listed) {
+            things.push((Reached::Tool { template, owner }, listed.template.map(|shown| shown.image.digest)));
+        }
     }
     Ok(things)
 }
@@ -402,8 +392,8 @@ pub async fn query(state: &Shared, owner: &Owner, parameters: Query) -> Result<V
 /// `reached`: rule 8.
 fn kept(reached: &Reached, scope: Scope) -> String {
     match (scope, reached) {
+        (Scope::Instance, Reached::Tool { .. }) => format!("it is {}'s own, and goes when no agent has that tool any more", reached.called()),
         (Scope::Instance, _) => format!("it is {}'s own, and goes when that is deleted", reached.called()),
-        (Scope::Template, Reached::Dependency { .. }) => "an agent still declares that dependency tool: it is deleted once none does".to_string(),
         (Scope::Template, _) => "it is its template's, and goes when the template is deleted".to_string(),
         (Scope::Image, _) => "a template still uses that image: it is deleted once none does".to_string(),
     }
@@ -438,11 +428,11 @@ mod tests {
     }
 
     fn own() -> Reached {
-        Reached::Dependency { template: "cd".to_string(), owner: Some(("ab".to_string(), 2)) }
+        Reached::Tool { template: "cd".to_string(), owner: Some(("ab".to_string(), 2)) }
     }
 
     fn shared() -> Reached {
-        Reached::Dependency { template: "cd".to_string(), owner: None }
+        Reached::Tool { template: "cd".to_string(), owner: None }
     }
 
     #[test]
@@ -451,12 +441,9 @@ mod tests {
         assert_eq!(named(&agent(), Scope::Instance, None), Ok(json!({ "instance": { "agent": { "template": "ab", "index": 2 } } })));
         assert_eq!(named(&agent(), Scope::Template, None), Ok(json!({ "template": { "kind": "agent", "template": "ab" } })));
         assert_eq!(named(&agent(), Scope::Image, Some("sha256:aa")), Ok(json!({ "image": { "digest": "sha256:aa" } })));
-        let tool = Reached::Tool { template: "ef".to_string(), index: 0 };
-        assert_eq!(named(&tool, Scope::Instance, None), Ok(json!({ "instance": { "tool": { "template": "ef", "index": 0 } } })));
-        assert_eq!(named(&tool, Scope::Template, None), Ok(json!({ "template": { "kind": "standalone_tool", "template": "ef" } })));
-        assert_eq!(named(&own(), Scope::Instance, None), Ok(json!({ "instance": { "dependency": { "template": "cd", "owner": { "agent": { "template": "ab", "index": 2 } } } } })));
-        assert_eq!(named(&own(), Scope::Template, None), Ok(json!({ "template": { "kind": "dependency_tool", "template": "cd" } })));
-        // A shared dependency tool has no database of its own, and shares its template's with the agents' own.
+        assert_eq!(named(&own(), Scope::Instance, None), Ok(json!({ "instance": { "tool": { "template": "cd", "owner": { "agent": { "template": "ab", "index": 2 } } } } })));
+        assert_eq!(named(&own(), Scope::Template, None), Ok(json!({ "template": { "kind": "tool", "template": "cd" } })));
+        // A shared tool has no database of its own, and shares its template's with the agents' own.
         assert!(named(&shared(), Scope::Instance, None).is_err());
         assert_eq!(named(&shared(), Scope::Template, None), named(&own(), Scope::Template, None));
         // An image that is not known names no database.
@@ -465,13 +452,13 @@ mod tests {
 
     #[test]
     fn databases_are_listed_by_what_they_are_of_and_then_by_scope() {
-        let tool = Reached::Tool { template: "aa".to_string(), index: 0 };
-        let order = [place(&agent(), Scope::Instance), place(&agent(), Scope::Template), place(&agent(), Scope::Image), place(&Reached::Agent { template: "ab".to_string(), index: 10 }, Scope::Instance), place(&tool, Scope::Instance), place(&shared(), Scope::Template), place(&own(), Scope::Instance)];
+        let tool = Reached::Tool { template: "aa".to_string(), owner: None };
+        let order = [place(&agent(), Scope::Instance), place(&agent(), Scope::Template), place(&agent(), Scope::Image), place(&Reached::Agent { template: "ab".to_string(), index: 10 }, Scope::Instance), place(&tool, Scope::Template), place(&shared(), Scope::Template), place(&own(), Scope::Instance)];
         let mut sorted = order.to_vec();
         sorted.sort();
         assert_eq!(sorted, order);
         // A cursor is placed by what it names, as that is listed.
-        let named: Named = serde_json::from_value(json!({ "of": { "type": "dependency_tool", "template": " cd ", "owner": { "template": "ab", "index": 2 } }, "scope": "instance" })).expect("a database");
+        let named: Named = serde_json::from_value(json!({ "of": { "type": "tool", "template": " cd ", "owner": { "template": "ab", "index": 2 } }, "scope": "instance" })).expect("a database");
         assert_eq!(place(&supposed(&named.of), named.scope), place(&own(), Scope::Instance));
     }
 
@@ -488,7 +475,7 @@ mod tests {
         assert!(serde_json::from_value::<Query>(json!({ "database": database, "sql": "select $1", "parameters": [1] })).is_err());
         assert!(serde_json::from_value::<Query>(json!({ "database": database, "sql": "select 1", "target": { "database": database } })).is_err());
         assert!(serde_json::from_value::<List>(json!({})).is_ok());
-        assert!(serde_json::from_value::<List>(json!({ "of": { "type": "standalone_tool", "template": "ef", "index": 0 }, "after": database, "count": 3 })).is_ok());
+        assert!(serde_json::from_value::<List>(json!({ "of": { "type": "tool", "template": "ef" }, "after": database, "count": 3 })).is_ok());
         assert!(serde_json::from_value::<Delete>(json!({ "database": database })).is_ok());
         assert!(serde_json::from_value::<Delete>(json!({})).is_err());
         // A table's name is one Postgres can hold.
@@ -500,7 +487,9 @@ mod tests {
     fn what_is_not_deleted_says_what_it_goes_with() {
         assert!(kept(&agent(), Scope::Instance).contains("the agent 2"));
         assert!(kept(&agent(), Scope::Template).contains("template is deleted"));
-        assert!(kept(&shared(), Scope::Template).contains("declares"));
+        // A tool's own goes with the tool, which goes when no agent has it; its template's with the template.
+        assert!(kept(&own(), Scope::Instance).contains("no agent has that tool"));
+        assert!(kept(&shared(), Scope::Template).contains("template is deleted"));
         assert!(kept(&agent(), Scope::Image).contains("image"));
     }
 }

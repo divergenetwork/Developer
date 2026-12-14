@@ -3,9 +3,9 @@
 //!
 //! The rules:
 //!
-//! 1. **It runs where the caller owns**: in an agent or a standalone
-//!    tool the caller made, or a dependency tool an agent the caller
-//!    made declares. See [`target`](crate::target).
+//! 1. **It runs where the caller owns**: in an agent the caller
+//!    made, a tool that an agent the caller made has, or a tool the
+//!    caller was given by `add_tool`. See [`target`](crate::target).
 //! 2. **The command is run as it is written**, with no shell between:
 //!    `argv`'s first item is a path, or a name looked up on the
 //!    container's `PATH`. A shell is asked for by name, as
@@ -40,9 +40,8 @@ pub const CAP: usize = 1 << 20;
 #[serde(deny_unknown_fields)]
 pub struct Exec {
     /// Where the command runs: `{"type": "agent", "template", "index"}`,
-    /// `{"type": "standalone_tool", "template", "index"}`, or
-    /// `{"type": "dependency_tool", "template", "owner"}`, `owner` the
-    /// agent whose own it is, absent for one that agents share.
+    /// or `{"type": "tool", "template", "owner"}`, `owner` the agent
+    /// whose own it is, absent for one that agents share.
     #[serde(rename = "in")]
     pub within: Target,
     /// The command and its arguments, run as they are, with no shell
@@ -182,8 +181,7 @@ pub async fn exec(state: &Shared, owner: &Owner, parameters: Exec) -> Result<Val
     let deadline = parameters.timeout_seconds.map(|seconds| tokio::time::Instant::now() + std::time::Duration::from_secs(seconds));
     let ran: Result<Value, String> = match &reached {
         Reached::Agent { template, index } => run!(state, agents, agent, target::agent(template, *index), command, deadline),
-        Reached::Tool { template, index } => run!(state, standalone_tools, tool, target::tool(template, *index), command, deadline),
-        Reached::Dependency { template, owner } => run!(state, dependency_tools, dependency, target::dependency(template, owner.as_ref()), command, deadline),
+        Reached::Tool { template, owner } => run!(state, tools, tool, target::tool(template, owner.as_ref()), command, deadline),
     };
     ran.map_err(|why| format!("the command did not run in {}: {why}", reached.called()))
 }

@@ -3,22 +3,21 @@
 //!
 //! The rules:
 //!
-//! 1. **Only an agent calls these.** A sandbox is attached to the
-//!    agent that deploys it, and there is no agent where a person or a
-//!    tool calls.
+//! 1. **Only an agent calls these.** A sandbox is the agent's that
+//!    deploys it, and there is no agent where a person or a tool
+//!    calls.
 //! 2. **An agent has only its own.** It lists the sandboxes it
 //!    deployed, and deletes those, and no other agent's are named to
 //!    it or reached by it: see [`sandboxes`](crate::sandboxes).
-//! 3. **Deploying attaches, and deleting detaches.** A sandbox
-//!    deployed is the agent's to use at once. One deleted is detached
-//!    from it at once, and then deleted from the daemon.
+//! 3. **Deploying gives, and deleting takes.** A sandbox deployed is
+//!    the agent's to use at once, its tools named
+//!    `sandbox-<name>_<tool>`. One deleted is taken from the agent,
+//!    and is gone with that: a tool is there only while an agent has
+//!    it.
 //! 4. **A delete the daemon refuses is not given up.** The daemon
-//!    deletes no tool that is attached anywhere, and a sandbox may
-//!    have been attached to another agent by somebody else. It stays
-//!    listed, as `deleting`, and is tried again until it goes: see
-//!    [`reaper`](crate::reaper).
-
-use std::hash::{BuildHasher as _, Hasher as _};
+//!    takes no tool from an agent in the middle of a call into it. The
+//!    sandbox stays listed, as `deleting`, and is tried again until
+//!    it goes: see [`reaper`](crate::reaper).
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -28,17 +27,21 @@ use crate::sandboxes::{DELETING, Owner, Sandbox, Which};
 use crate::state::Shared;
 use crate::{reaper, register, sandbox};
 
-/// How long a sandbox's name is at most, in characters.
-const LONGEST: usize = 64;
+/// How long a sandbox's name is at most, in characters: what the
+/// sandbox's own image takes.
+const LONGEST: usize = 24;
 
 /// `deploy_sandbox`'s parameters.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Deploy {
-    /// The name the sandbox is the agent's by: 1 to 64 letters,
-    /// digits, `-`, `_` and `.`. It names the sandbox to
+    /// The name the sandbox is the agent's by: 1 to 24 lowercase
+    /// letters and digits, with single dashes between them, as `main`
+    /// or `api-v2`. The agent has the sandbox's tools as
+    /// `sandbox-<name>_<tool>`. It names the sandbox to
     /// `delete_sandbox`, and is the agent's own: no other agent's
     /// sandbox is in its way.
+    #[schemars(length(min = 1, max = 24), pattern(r"^[a-z0-9]+(-[a-z0-9]+)*$"))]
     pub name: String,
     /// Memory beyond the sandbox's own 128 MiB, in bytes. Absent, 0.
     #[serde(default)]
@@ -74,24 +77,21 @@ pub struct Delete {
 }
 
 /// What is wrong with a sandbox's name, or `None` where nothing is.
+/// It is the rule the sandbox's own image holds its `name` to: what an
+/// agent sees a tool's server as is its name, lowercased, with every
+/// other character made a dash, so a name that is so already is seen
+/// exactly as it was given.
 fn refused(name: &str) -> Option<String> {
-    let written = !name.is_empty() && name.chars().count() <= LONGEST && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
-    (!written).then(|| format!("`name` is 1 to {LONGEST} letters, digits, `-`, `_` and `.`, and {name:?} is not"))
-}
-
-/// The name a sandbox has on the daemon, where no two tools have one
-/// name: the agent's name for it, and eight characters no other has.
-fn tool_name(name: &str) -> String {
-    let chance = std::collections::hash_map::RandomState::new().build_hasher().finish();
-    format!("sandbox-{name}-{:08x}", chance as u32)
+    let written = !name.is_empty() && name.len() <= LONGEST && name.split('-').all(|run| !run.is_empty() && run.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()));
+    (!written).then(|| format!("`name` is 1 to {LONGEST} lowercase letters and digits, with single dashes between them, as `main` or `api-v2`, and {name:?} is not"))
 }
 
 /// A sandbox, as `list_sandboxes` states it.
 fn stated(sandbox: &Sandbox) -> Value {
     let mut stated = json!({
         "name": sandbox.name,
+        "prefix": sandbox::prefix(&sandbox.name),
         "template": sandbox.template,
-        "index": sandbox.index,
         "memory": sandbox::MEMORY.saturating_add(sandbox.extra_memory),
         "disk": sandbox::DISK.saturating_add(sandbox.extra_disk),
         "created": sandbox.created,
@@ -105,7 +105,7 @@ fn stated(sandbox: &Sandbox) -> Value {
     stated
 }
 
-/// `deploy_sandbox`: a sandbox, made and attached to the agent that
+/// `deploy_sandbox`: a sandbox, made and given to the agent that
 /// asked.
 ///
 /// The rules:
@@ -113,15 +113,15 @@ fn stated(sandbox: &Sandbox) -> Value {
 /// 1. It is kept before the daemon is asked for anything, so that a
 ///    deployment that fails, or dies with the container, is cleaned
 ///    up: see [`sandboxes`](crate::sandboxes).
-/// 2. The template is the sandbox's image, with the memory and the
-///    disk asked for beyond its own, and this tool as the one it has
-///    its GitHub accounts from. One the same is used again.
-/// 3. The sandbox is made from it, and attached to the agent.
+/// 2. The template is the sandbox's image, with its name, the memory
+///    and the disk asked for beyond its own, and this tool as the one
+///    it has its GitHub accounts from.
+/// 3. The agent is given it, and has its tools at once.
 /// 4. A failure at any step is this tool's error, and what was made
 ///    is deleted, now or as soon as it can be.
-/// 5. The answer is `name`, `template` and `index`, which name the
-///    sandbox on the daemon, and `memory` and `disk`, what it has in
-///    all, in bytes.
+/// 5. The answer is `name`; `prefix`, what the agent has its tools
+///    under; `template`, which with the agent names the sandbox on the
+///    daemon; and `memory` and `disk`, what it has in all, in bytes.
 pub async fn deploy(state: &Shared, owner: Owner, parameters: Deploy) -> Result<Value, String> {
     if let Some(why) = refused(&parameters.name) {
         return Err(why);
@@ -131,28 +131,25 @@ pub async fn deploy(state: &Shared, owner: Owner, parameters: Deploy) -> Result<
     }
     let (extra_memory, extra_disk) = (parameters.extra_memory.unwrap_or(0), parameters.extra_disk.unwrap_or(0));
     let (namespace, name) = (register::namespace()?, parameters.name.as_str());
-    let (developer, number) = register::own()?;
+    let developer = register::own()?;
     let which = Which { namespace, owner: &owner, name };
     // Rule 1.
-    let tool_name = tool_name(name);
-    if !state.store.begin(&state.client, which, &tool_name, extra_memory, extra_disk).await? {
-        return Err(format!("this agent has a sandbox named {name} already: `list_sandboxes` lists them. A name is free once its sandbox is deleted from the daemon, and not while it is `deleting`"));
+    if !state.store.begin(&state.client, which, extra_memory, extra_disk).await? {
+        return Err(format!("this agent has a sandbox named {name} already: `list_sandboxes` lists them. A name is free once its sandbox is deleted, and not while it is `deleting`"));
     }
     let deployed = async {
         // Rule 2.
-        let template = sandbox::make_template(state, sandbox::template(extra_memory, extra_disk, developer, number)).await?;
-        state.store.place(&state.client, which, &template, None).await?;
+        let template = sandbox::make_template(state, sandbox::template(name, extra_memory, extra_disk, developer)).await?;
+        state.store.place(&state.client, which, &template).await?;
         // Rule 3.
-        let index = sandbox::make(state, &template, &tool_name).await?;
-        state.store.place(&state.client, which, &template, Some(index)).await?;
-        sandbox::attach(state, sandbox::named(&tool_name, Some((&template, index))), &owner.template, owner.index).await?;
+        sandbox::give(state, &template, &owner.template, owner.index).await?;
         state.store.attached(&state.client, which).await?;
-        Ok::<_, String>((template, index))
+        Ok::<_, String>(template)
     }
     .await;
     match deployed {
         // Rule 5.
-        Ok((template, index)) => Ok(json!({ "name": name, "template": template, "index": index, "memory": sandbox::MEMORY.saturating_add(extra_memory), "disk": sandbox::DISK.saturating_add(extra_disk) })),
+        Ok(template) => Ok(json!({ "name": name, "prefix": sandbox::prefix(name), "template": template, "memory": sandbox::MEMORY.saturating_add(extra_memory), "disk": sandbox::DISK.saturating_add(extra_disk) })),
         // Rule 4.
         Err(why) => {
             let _ = state.store.deleting(&state.client, which).await;
@@ -164,10 +161,10 @@ pub async fn deploy(state: &Shared, owner: Owner, parameters: Deploy) -> Result<
 
 /// `list_sandboxes`: the sandboxes the calling agent deployed, as
 /// `sandboxes`, sorted by `name`, with `more_before` and `more_after`.
-/// Each has `name`; `template` and `index`, which name it on the
-/// daemon; `memory` and `disk`, in bytes; `created`; and `status`,
-/// `attached` or `deleting`, with `waiting_on`, why it is not deleted
-/// yet.
+/// Each has `name`; `prefix`, what its tools are named under;
+/// `template`, which with the agent names it on the daemon; `memory`
+/// and `disk`, in bytes; `created`; and `status`, `attached` or
+/// `deleting`, with `waiting_on`, why it is not deleted yet.
 pub async fn list(state: &Shared, owner: Owner, parameters: List) -> Result<Value, String> {
     let sandboxes = state.store.of(&state.client, register::namespace()?, &owner).await?;
     let asked = Asked { after: parameters.after.as_deref(), before: parameters.before.as_deref(), count: parameters.count };
@@ -177,22 +174,21 @@ pub async fn list(state: &Shared, owner: Owner, parameters: List) -> Result<Valu
 
 /// What `delete_sandbox` answers of an attempt.
 fn answered(attempt: &reaper::Attempt) -> Value {
-    let mut answered = json!({ "detached": attempt.detached, "deleted": attempt.deleted });
+    let mut answered = json!({ "deleted": attempt.deleted });
     if let Some(why) = &attempt.waiting_on {
         answered["retrying"] = json!(format!("{why}. It is tried again every {} seconds until it is deleted, and is listed as `deleting` until then", reaper::INTERVAL));
     }
     answered
 }
 
-/// `delete_sandbox`: the sandbox `name` of the calling agent, detached
-/// from it and deleted from the daemon.
+/// `delete_sandbox`: the sandbox `name` of the calling agent, taken
+/// from it, and so gone from the daemon.
 ///
 /// The rules:
 ///
 /// 1. It is marked to be deleted before the daemon is asked for
 ///    anything, so that nothing forgets it.
-/// 2. It is detached from the agent at once, and then deleted. The
-///    answer is `detached` and `deleted`.
+/// 2. It is taken from the agent at once. The answer is `deleted`.
 /// 3. Where it is not deleted, the answer has `retrying`, why not: it
 ///    is tried again until it goes. That is no failure of this tool.
 pub async fn delete(state: &Shared, owner: Owner, parameters: Delete) -> Result<Value, String> {
@@ -227,22 +223,23 @@ mod tests {
     }
 
     #[test]
-    fn a_sandbox_is_named_plainly_and_uniquely_on_the_daemon() {
-        for name in ["main", "my-tool_2.dev", &"n".repeat(64)] {
+    fn a_sandbox_is_named_as_its_image_takes_a_name() {
+        for name in ["main", "api-v2", "build1", "a", &"n".repeat(24)] {
             assert_eq!(refused(name), None, "{name}");
         }
-        for name in ["", "my tool", "a/b", &"n".repeat(65)] {
+        for name in ["", "Main", "my_box", "a.b", "-x", "x-", "a--b", "my tool", "a/b", &"n".repeat(25)] {
             assert!(refused(name).is_some(), "{name}");
         }
-        let (one, other) = (tool_name("main"), tool_name("main"));
-        assert!(one.starts_with("sandbox-main-") && one.len() == "sandbox-main-".len() + 8, "{one}");
-        assert_ne!(one, other);
+        // The sandbox is a crate of this workspace: its own source says the rule.
+        let sandbox = include_str!("../../Developer-Sandbox/src/main.rs");
+        assert!(sandbox.contains(&format!("const LONGEST: usize = {LONGEST};")), "the sandbox takes a name of another length");
+        assert!(sandbox.contains(r#"pattern(r"^[a-z0-9]+(-[a-z0-9]+)*$")"#));
     }
 
     #[test]
     fn a_sandbox_is_stated_with_what_it_has_in_all() {
-        let mut kept = Sandbox { owner: Owner { template: "a".to_string(), index: 0 }, name: "main".to_string(), tool_name: "sandbox-main-0".to_string(), template: Some("t".to_string()), index: Some(2), extra_memory: 1024, extra_disk: 0, status: "attached".to_string(), detached: false, waiting_on: Some("left over".to_string()), created: 7 };
-        assert_eq!(stated(&kept), json!({ "name": "main", "template": "t", "index": 2, "memory": sandbox::MEMORY + 1024, "disk": sandbox::DISK, "created": 7, "status": "attached" }));
+        let mut kept = Sandbox { owner: Owner { template: "a".to_string(), index: 0 }, name: "main".to_string(), template: Some("t".to_string()), extra_memory: 1024, extra_disk: 0, status: "attached".to_string(), waiting_on: Some("left over".to_string()), created: 7 };
+        assert_eq!(stated(&kept), json!({ "name": "main", "prefix": "sandbox-main", "template": "t", "memory": sandbox::MEMORY + 1024, "disk": sandbox::DISK, "created": 7, "status": "attached" }));
         // Why it waits is said only while it is being deleted.
         kept.status = DELETING.to_string();
         assert_eq!(stated(&kept)["waiting_on"], "left over");
@@ -250,9 +247,9 @@ mod tests {
 
     #[test]
     fn a_delete_says_what_was_done_and_what_is_tried_again() {
-        assert_eq!(answered(&reaper::Attempt { detached: true, deleted: true, waiting_on: None }), json!({ "detached": true, "deleted": true }));
-        let waiting = answered(&reaper::Attempt { detached: true, deleted: false, waiting_on: Some("it is attached elsewhere".to_string()) });
-        assert_eq!((waiting["detached"].clone(), waiting["deleted"].clone()), (json!(true), json!(false)));
-        assert!(waiting["retrying"].as_str().is_some_and(|why| why.starts_with("it is attached elsewhere. It is tried again every 60 seconds")), "{waiting}");
+        assert_eq!(answered(&reaper::Attempt { deleted: true, waiting_on: None }), json!({ "deleted": true }));
+        let waiting = answered(&reaper::Attempt { deleted: false, waiting_on: Some("its agent is in a call into it".to_string()) });
+        assert_eq!((waiting.get("detached"), waiting["deleted"].clone()), (None, json!(false)));
+        assert!(waiting["retrying"].as_str().is_some_and(|why| why.starts_with("its agent is in a call into it. It is tried again every 60 seconds")), "{waiting}");
     }
 }

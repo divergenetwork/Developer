@@ -207,10 +207,10 @@ async fn from_sandbox(state: &Shared, owner: &Owner, provider: &Provider, name: 
     let name = name.trim();
     // Rule 1.
     let kept_sandbox = state.store.one(&state.client, Which { namespace, owner, name }).await?.ok_or_else(|| format!("this agent has no sandbox named {name}: `list_sandboxes` lists the ones it has"))?;
-    let Some((template, index)) = kept_sandbox.placed().filter(|_| kept_sandbox.status == ATTACHED) else {
-        return Err(format!("the sandbox {name} is not deployed and attached now, so nothing can be pushed from it: it is {}", kept_sandbox.status));
+    let Some(template) = kept_sandbox.template.as_deref().filter(|_| kept_sandbox.status == ATTACHED) else {
+        return Err(format!("the sandbox {name} is not deployed now, so nothing can be pushed from it: it is {}", kept_sandbox.status));
     };
-    let sandbox = Arc::new(Sandbox { state: state.clone(), template: template.to_string(), index });
+    let sandbox = Arc::new(Sandbox { state: state.clone(), template: template.to_string(), agent: (owner.template.clone(), owner.index) });
     // The export is held until this ends, however it ends: dropped, the sandbox removes it.
     let export = relay::open(&*sandbox, digest).await.map_err(|why| format!("the sandbox {name} did not write the image out: {why}"))?;
     let stated = &export.stated;

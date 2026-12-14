@@ -1,11 +1,14 @@
-//! The templates an agent makes: agent templates and standalone tool
-//! templates, each made, read, listed and deleted.
+//! The templates an agent makes: agent templates and tool templates,
+//! each made, read, listed and deleted.
 //!
 //! A template says what an agent or a tool is made from: an image, the
 //! memory and disk beyond the image's own, and the arguments. An agent
-//! or a tool is then made from it: see [`instances`](crate::instances).
-//! The two kinds are the same here but for what the daemon calls them,
-//! and a tool template may say what it exposes.
+//! is then made from an agent template: see
+//! [`instances`](crate::instances). A tool is not made: an agent is
+//! given a tool template, and the tool is there while an agent has
+//! it: see [`tools`](crate::tools). The two kinds are the same here
+//! but for what the daemon calls them, and a tool template may say
+//! what it exposes.
 //!
 //! The rules:
 //!
@@ -20,9 +23,9 @@
 //! 4. **A template is deleted from the daemon only by its last owner,
 //!    and only where this tool created it.** Where other agents own it
 //!    too, or it was there before this tool made it, only the calling
-//!    agent's ownership ends. One that things were made from is not
-//!    deleted while they are there: that is the tool's error, and it
-//!    is still the agent's.
+//!    agent's ownership ends. One that agents were made from, or
+//!    that an agent has a tool of, is not deleted while they are
+//!    there: that is the tool's error, and it is still the agent's.
 //! 5. **One the daemon no longer has is the agent's no longer**: it is
 //!    forgotten when that is found, and not listed.
 
@@ -70,14 +73,14 @@ pub struct CreateAgent {
     pub fuse_directory_mounts: Vec<FuseMount>,
 }
 
-/// `create_standalone_tool_template`'s parameters.
+/// `create_tool_template`'s parameters.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateTool {
     /// The image a tool of it runs: its `digest`, as `push_image`
     /// answered it, and optionally `references`, the registries that
     /// hold it, each a `registry` and a `name`.
-    pub image: Image,
+    pub image: diverge_sdk::shared::containers::request::Image,
     /// Memory beyond the image's own, in bytes. Absent, 0.
     #[serde(default)]
     pub extra_memory: u64,
@@ -381,7 +384,7 @@ macro_rules! family {
 }
 
 family!(agent, diverge_sdk::daemon::endpoints::agents::templates, Kind::AgentTemplate);
-family!(tool, diverge_sdk::daemon::endpoints::standalone_tools::templates, Kind::ToolTemplate);
+family!(tool, diverge_sdk::daemon::endpoints::tools::templates, Kind::ToolTemplate);
 
 /// `a` or `an`, before `what`.
 fn article(what: &str) -> &'static str {
@@ -402,9 +405,8 @@ impl CreateAgent {
 
 impl CreateTool {
     /// The template these parameters say.
-    pub fn template(self) -> diverge_sdk::daemon::endpoints::standalone_tools::templates::Template {
-        diverge_sdk::daemon::template::Template {
-            r#type: diverge_sdk::daemon::endpoints::standalone_tools::templates::ToolType { expose: self.expose },
+    pub fn template(self) -> diverge_sdk::daemon::endpoints::tools::templates::Template {
+        diverge_sdk::daemon::endpoints::tools::templates::Template {
             image: self.image,
             extra_memory: self.extra_memory,
             extra_disk: self.extra_disk,
@@ -412,6 +414,9 @@ impl CreateTool {
             provider: self.provider,
             fuse_file_mounts: self.fuse_file_mounts,
             fuse_directory_mounts: self.fuse_directory_mounts,
+            agent_fuse_file_mounts: Vec::new(),
+            agent_fuse_directory_mounts: Vec::new(),
+            expose: self.expose,
         }
     }
 }
@@ -430,7 +435,8 @@ mod tests {
         // Everything it may say.
         let whole: CreateTool = serde_json::from_value(json!({ "image": { "digest": digest, "references": [{ "registry": "registry.diverge.network", "name": "diverge/x" }] }, "extra_memory": 1024, "extra_disk": 2048, "arguments": { "greeting": "hi" } })).expect("a template");
         let template = serde_json::to_value(whole.template()).expect("JSON");
-        assert_eq!((template["type"].clone(), template["extra_memory"].clone(), template["arguments"]["greeting"].clone()), (json!("tool"), json!(1024), json!("hi")));
+        // A tool template says no type: there is one kind of tool.
+        assert_eq!((template.get("type"), template["extra_memory"].clone(), template["arguments"]["greeting"].clone(), template["image"]["references"][0]["name"].clone()), (None, json!(1024), json!("hi"), json!("diverge/x")));
         // No image, and a member no template has, are refused.
         assert!(serde_json::from_value::<CreateAgent>(json!({})).is_err());
         assert!(serde_json::from_value::<CreateAgent>(json!({ "image": { "digest": digest }, "name": "x" })).is_err());
@@ -454,6 +460,6 @@ mod tests {
             stated(&listed),
             json!({ "template": "9f2c", "type": "agent", "image": { "digest": "sha256:aa" }, "extra_memory": 0, "extra_disk": 0, "arguments": { "a": 1 }, "created": "2026-12-10T00:00:00Z", "tags": ["developer-ab"] })
         );
-        assert_eq!((article("agent template"), article("standalone tool template")), ("an", "a"));
+        assert_eq!((article("agent template"), article("tool template")), ("an", "a"));
     }
 }
