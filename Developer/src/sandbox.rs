@@ -38,9 +38,9 @@ use crate::tools::{self as having, Refused};
 /// yet: no image has it. A test fails where it stands again.
 const PLACEHOLDER: &str = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
 
-/// The sandbox's image, by its digest: rule 1. Developer-Sandbox
-/// 1.0.0, as `registry.diverge.network/diverge/developer-sandbox`
-/// has it.
+/// The sandbox's image, by its digest: rule 1. Developer-Sandbox, as
+/// `registry.diverge.network/diverge/developer-sandbox` has it.
+/// Version 1.0.0.
 ///
 /// A new release of the sandbox has a new digest, which goes here,
 /// and this tool is released after it.
