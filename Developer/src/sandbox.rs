@@ -40,11 +40,11 @@ const PLACEHOLDER: &str = "sha256:0000000000000000000000000000000000000000000000
 
 /// The sandbox's image, by its digest: rule 1. Developer-Sandbox, as
 /// `registry.diverge.network/diverge/developer-sandbox` has it.
-/// Version 1.0.0.
+/// Version 1.0.1.
 ///
 /// A new release of the sandbox has a new digest, which goes here,
 /// and this tool is released after it.
-pub const DIGEST: &str = "sha256:566eabfd47032229c7f56fdddf2143441c8d0c4c9af2e0d8f462f0d258d7690f";
+pub const DIGEST: &str = "sha256:0a4ff066cb0a989c765c2479aeb6cd1b390ff1ad744012464a385f3f18ee54ca";
 
 /// The registry the sandbox's image is fetched from.
 pub const REGISTRY: &str = "registry.diverge.network";
