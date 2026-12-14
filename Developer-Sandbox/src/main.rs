@@ -37,7 +37,9 @@ use axum::Json;
 use axum::http::StatusCode;
 use diverge_sdk::container_proxy::inside::register::request::Request;
 use diverge_sdk::container_proxy::inside::register::response::Response;
-use diverge_sdk::shared::permission::{Grant, standalone_tools};
+use diverge_sdk::daemon::key;
+use diverge_sdk::shared::containers::request::Which;
+use diverge_sdk::shared::permission::{self, Grant, agents};
 use rmcp::model::{CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig};
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -46,48 +48,88 @@ use rmcp::{ErrorData, RoleServer, ServerHandler};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// The image's name, as its MCP server states it.
+/// The image's name, as its document states it.
 const NAME: &str = "developer-sandbox";
 
-/// The arguments a Developer-Sandbox tool is made with.
-///
-/// Both are optional, and `{}` is a sandbox with no GitHub accounts.
-/// Any other member is refused, so a misspelled setting is never
-/// silently ignored.
+/// How long a sandbox's name is at most, in characters.
+const LONGEST: usize = 24;
+
+/// A sandbox's name, and the Developer tool it works through.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Arguments {
+    /// The sandbox's name: 1 to 24 lowercase letters and digits, with
+    /// single dashes between them, as `main` or `api-v2`. An agent
+    /// sees this sandbox's tools as `sandbox-<name>_<tool>`, which is
+    /// how it tells one sandbox from another.
+    #[schemars(length(min = 1, max = 24), pattern(r"^[a-z0-9]+(-[a-z0-9]+)*$"))]
+    pub name: String,
     /// The template id of the Developer tool whose GitHub accounts
-    /// this sandbox works as: 64 lowercase hexadecimal characters. A
-    /// Developer tool is made with a namespace, so its template's id
-    /// names the namespace too. The sandbox asks that tool for its
-    /// accounts at every start, and signs `gh` and `git` in as them.
-    /// Absent, the sandbox has no GitHub accounts.
+    /// this sandbox works as: 64 lowercase hexadecimal characters. It
+    /// is the Developer tool of the agent the sandbox is of. Absent,
+    /// the sandbox has no GitHub accounts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(pattern(r"^[0-9a-f]{64}$"))]
     pub developer_template: Option<String>,
-    /// Which tool of that template: its number among the tools made
-    /// from it, as the daemon lists it. Absent, `0`, the first. It is
-    /// given only with `developer_template`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub developer_index: Option<u64>,
+}
+
+/// Whether `name` is a sandbox's name: lowercase letters and digits,
+/// in runs joined by single dashes, 24 characters at most. The rules:
+///
+/// 1. **It is what the daemon would make of it.** An agent sees a
+///    tool's MCP tools under its server's name, lowercased, with every
+///    other character made a dash and runs of dashes made one. A name
+///    that is so already is seen exactly as it was given, so no two
+///    names are ever seen alike.
+/// 2. **It has no underscore.** The daemon reads a tool's name up to
+///    its first underscore as the server's.
+/// 3. **It leaves room.** With `sandbox-` before it and the longest of
+///    this image's tools after, a tool's whole name stays under the
+///    64 characters some models take.
+pub fn named(name: &str) -> bool {
+    !name.is_empty() && name.len() <= LONGEST && name.split('-').all(|run| !run.is_empty() && run.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()))
+}
+
+/// The name the MCP server of the sandbox named `name` gives itself,
+/// which is the prefix an agent sees its tools under.
+pub fn server_name(name: &str) -> String {
+    format!("sandbox-{name}")
 }
 
 impl Arguments {
     /// What is wrong with the arguments as they are written, or `None`
     /// where nothing is.
     fn refused(&self) -> Option<String> {
-        match (&self.developer_template, self.developer_index) {
-            (Some(template), _) if template.len() != 64 || !template.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) => Some(format!("`developer_template` is a template's id, 64 lowercase hexadecimal characters, and {template:?} is not")),
-            (None, Some(_)) => Some("`developer_index` is given only with `developer_template`, which it numbers a tool of".to_string()),
+        if !named(&self.name) {
+            return Some(format!("`name` is 1 to {LONGEST} lowercase letters and digits, with single dashes between them, as `main` or `api-v2`, and {:?} is not", self.name));
+        }
+        match &self.developer_template {
+            Some(template) if template.len() != 64 || !template.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) => Some(format!("`developer_template` is a template's id, 64 lowercase hexadecimal characters, and {template:?} is not")),
             _ => None,
         }
     }
+}
 
-    /// The Developer tool the sandbox was made with: its template's id
-    /// and its number, where there is one.
-    fn developer(&self) -> Option<(String, u64)> {
-        self.developer_template.clone().map(|template| (template, self.developer_index.unwrap_or(0)))
+/// The Developer tool a sandbox works through: its template, and the
+/// agent that owns it, which is the agent the sandbox is of. A
+/// Developer tool and its sandboxes are one agent's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Developer {
+    /// Its template, by id.
+    pub template: String,
+    /// The agent that owns it: that agent's template, by id.
+    pub agent: String,
+    /// And that agent's number among the agents of its template.
+    pub index: u64,
+}
+
+/// The Developer tool of `arguments`, for a sandbox that `which` says
+/// is whose: none where it was made with no `developer_template`, or
+/// is no agent's own.
+fn developer_of(arguments: &Arguments, which: &Which) -> Option<Developer> {
+    match (&arguments.developer_template, which) {
+        (Some(template), Which::Owner(key::Owner::Agent(agent))) => Some(Developer { template: template.clone(), agent: agent.template.clone(), index: agent.index }),
+        _ => None,
     }
 }
 
@@ -95,10 +137,9 @@ impl Arguments {
 static REGISTERED: OnceLock<(Request, Arguments)> = OnceLock::new();
 
 /// The Developer tool this sandbox was made with, where it was made
-/// with one: its template's id, and its number. None before the
-/// sandbox is registered.
-pub fn developer() -> Option<(String, u64)> {
-    REGISTERED.get().and_then(|(_, arguments)| arguments.developer())
+/// with one. None before the sandbox is registered.
+pub fn developer() -> Option<Developer> {
+    REGISTERED.get().and_then(|(request, arguments)| developer_of(arguments, &request.which))
 }
 
 fn main() {
@@ -150,10 +191,11 @@ async fn serve() {
 /// It asks for nothing over images or providers: an image built here
 /// is pushed by that Developer tool, which has it from the sandbox's
 /// own API. See [`api`].
-fn permissions(arguments: &Arguments) -> Vec<Grant> {
+fn permissions(developer: Option<Developer>) -> Vec<Grant> {
     let mut permissions = Vec::new();
-    if let Some((template, index)) = arguments.developer() {
-        permissions.push(Grant::StandaloneTools(standalone_tools::Permission::Over { actions: vec![standalone_tools::Over::Api], within: standalone_tools::Within::Tools(vec![standalone_tools::Key { template, index }]) }));
+    if let Some(Developer { template, agent, index }) = developer {
+        let own = permission::tools::Key { template, owner: permission::tools::Owner::Agent(agents::Key { template: agent, index }) };
+        permissions.push(Grant::Tools(permission::tools::Permission::Over { actions: vec![permission::tools::Over::Api], within: permission::tools::Within::Tools(vec![own]) }));
     }
     permissions
 }
@@ -162,7 +204,7 @@ fn permissions(arguments: &Arguments) -> Vec<Grant> {
 /// second registration is `409`; otherwise `200`, with [`permissions`].
 async fn register(Json(request): Json<Request>) -> Result<(StatusCode, Json<Response>), (StatusCode, Json<Value>)> {
     let arguments = serde_json::from_value::<Arguments>(request.arguments.clone()).map_err(|error| error.to_string()).and_then(|arguments| arguments.refused().map_or(Ok(arguments), Err)).map_err(|error| (StatusCode::BAD_REQUEST, Json(json!({ "kind": "arguments", "error": error }))))?;
-    let permissions = permissions(&arguments);
+    let permissions = permissions(developer_of(&arguments, &request.which));
     if REGISTERED.set((request, arguments)).is_err() {
         return Err((StatusCode::CONFLICT, Json(json!({ "kind": "registered", "error": "already registered, and it never changes" }))));
     }
@@ -180,8 +222,13 @@ async fn register(Json(request): Json<Request>) -> Result<(StatusCode, Json<Resp
 struct Server;
 
 impl ServerHandler for Server {
+    /// The server names itself after its sandbox, `sandbox-<name>`,
+    /// which is what an agent sees its tools under. The proxy asks its
+    /// name once the sandbox is registered; asked before, it has no
+    /// name of its own yet, and says the image's.
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(Implementation::new(NAME, env!("CARGO_PKG_VERSION")))
+        let name = REGISTERED.get().map_or_else(|| NAME.to_string(), |(_, arguments)| server_name(&arguments.name));
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(Implementation::new(name, env!("CARGO_PKG_VERSION")))
     }
 
     async fn list_tools(&self, _request: Option<PaginatedRequestParams>, _context: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
@@ -220,31 +267,53 @@ mod tests {
     #[test]
     fn the_arguments_are_read() {
         let template = "ab".repeat(32);
-        // None: a sandbox with no GitHub accounts.
-        let none: Arguments = serde_json::from_str("{}").expect("no member is required");
-        assert_eq!((none.refused(), none.developer()), (None, None));
-        // The template alone is its first tool.
-        let first: Arguments = serde_json::from_value(json!({ "developer_template": template })).expect("the template alone");
-        assert_eq!((first.refused(), first.developer()), (None, Some((template.clone(), 0))));
-        let third: Arguments = serde_json::from_value(json!({ "developer_template": template, "developer_index": 2 })).expect("with an index");
-        assert_eq!(third.developer(), Some((template.clone(), 2)));
-        // What is no template's id, an index of nothing, and any other member.
+        // The name alone: a sandbox with no GitHub accounts.
+        let alone: Arguments = serde_json::from_value(json!({ "name": "main" })).expect("the name alone");
+        assert_eq!((alone.refused(), alone.developer_template.clone()), (None, None));
+        let with: Arguments = serde_json::from_value(json!({ "name": "api-v2", "developer_template": template })).expect("with a Developer tool");
+        assert_eq!(with.refused(), None);
+        // A name is required, and no other member is taken: a Developer tool is one agent's, and is not numbered.
+        assert!(serde_json::from_str::<Arguments>("{}").is_err());
+        assert!(serde_json::from_value::<Arguments>(json!({ "name": "main", "developer_index": 0 })).is_err());
+        assert!(serde_json::from_value::<Arguments>(json!({ "name": "main", "namespace": "my-team" })).is_err());
+        // What is no template's id.
         for template in ["", "abc", &"AB".repeat(32), &"ab".repeat(33), &"zz".repeat(32)] {
-            assert!(Arguments { developer_template: Some(template.to_string()), developer_index: None }.refused().is_some(), "{template}");
+            assert!(Arguments { name: "main".to_string(), developer_template: Some(template.to_string()) }.refused().is_some(), "{template}");
         }
-        assert!(Arguments { developer_template: None, developer_index: Some(0) }.refused().is_some());
-        assert!(serde_json::from_value::<Arguments>(json!({ "namespace": "my-team" })).is_err());
+    }
+
+    #[test]
+    fn a_name_is_what_an_agent_sees_it_as() {
+        for name in ["main", "api-v2", "build1", "a", "0", &"a".repeat(24), "a-b-c"] {
+            assert!(named(name), "{name}");
+            assert!(Arguments { name: name.to_string(), developer_template: None }.refused().is_none(), "{name}");
+        }
+        for name in ["", "Main", "my_box", "a.b", "-x", "x-", "a--b", "a b", "é", &"a".repeat(25)] {
+            assert!(!named(name), "{name}");
+            assert!(Arguments { name: name.to_string(), developer_template: None }.refused().is_some_and(|why| why.contains("`name`")), "{name}");
+        }
+        // The server's name is the prefix, and with the longest tool of the image it stays under 64 characters.
+        assert_eq!(server_name("main"), "sandbox-main");
+        let longest = tools::NAMES.iter().map(|tool| tool.len()).max().expect("a tool");
+        assert!(server_name(&"a".repeat(LONGEST)).len() + 1 + longest < 64);
+        // The schema says the same rule the program holds.
+        let schema = serde_json::to_value(schemars::schema_for!(Arguments)).expect("the schema is JSON");
+        assert_eq!((schema["properties"]["name"]["pattern"].clone(), schema["properties"]["name"]["maxLength"].clone(), schema["required"].clone()), (json!("^[a-z0-9]+(-[a-z0-9]+)*$"), json!(24), json!(["name"])));
     }
 
     #[test]
     fn the_sandbox_asks_for_the_one_developer_tool_and_no_other() {
         let template = "ab".repeat(32);
-        let asked = |arguments: &Arguments| serde_json::to_value(permissions(arguments)).expect("JSON");
+        let asked = |developer| serde_json::to_value(permissions(developer)).expect("JSON");
         // With none, nothing is asked for at all: not of any tool, and not over images or providers.
-        let none = asked(&Arguments::default());
-        assert_eq!(none, json!([]));
-        // With one, `api` over exactly it.
-        let one = asked(&Arguments { developer_template: Some(template.clone()), developer_index: Some(3) });
-        assert_eq!(one, json!([{ "standalone_tools": { "actions": ["api"], "within": { "tools": [{ "template": template, "index": 3 }] } } }]));
+        assert_eq!(asked(None), json!([]));
+        // With one, `api` over exactly it: the Developer tool of the agent the sandbox is of.
+        let own: Which = serde_json::from_value(json!({ "owner": { "agent": { "template": "9f2c", "index": 3 } } })).expect("an agent's own");
+        let arguments = Arguments { name: "main".to_string(), developer_template: Some(template.clone()) };
+        let developer = developer_of(&arguments, &own);
+        assert_eq!(developer, Some(Developer { template: template.clone(), agent: "9f2c".to_string(), index: 3 }));
+        assert_eq!(asked(developer), json!([{ "tools": { "actions": ["api"], "within": { "tools": [{ "template": template, "owner": { "agent": { "template": "9f2c", "index": 3 } } }] } } }]));
+        // Made with no Developer tool, it has none.
+        assert_eq!(developer_of(&Arguments { name: "main".to_string(), developer_template: None }, &own), None);
     }
 }

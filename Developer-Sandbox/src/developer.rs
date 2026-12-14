@@ -3,16 +3,17 @@
 //!
 //! The sandbox has no account of its own, at GitHub or at the
 //! registry. It is made with the template id of a Developer tool,
-//! whose arguments name a namespace, and that tool answers what the
-//! sandbox works as: the GitHub accounts of its namespace. The sandbox
+//! whose arguments name a namespace, and that tool, the one of the
+//! agent the sandbox is of, answers what the sandbox works as: the
+//! GitHub accounts of its namespace. The sandbox
 //! asks for exactly that leave at registration: `api` over that one
 //! tool. It asks no other tool.
 
 use diverge_sdk::container_proxy::inside::Client;
-use diverge_sdk::daemon::endpoints::standalone_tools::api::client::execute::execute;
-use diverge_sdk::daemon::endpoints::standalone_tools::api::client::request::Frame as Request;
-use diverge_sdk::daemon::endpoints::standalone_tools::api::server::response::Frame as Answer;
-use diverge_sdk::daemon::reference::Tool;
+use diverge_sdk::daemon::endpoints::tools::api::client::execute::execute;
+use diverge_sdk::daemon::endpoints::tools::api::client::request::Frame as Request;
+use diverge_sdk::daemon::endpoints::tools::api::server::response::Frame as Answer;
+use diverge_sdk::daemon::reference::{Agent, Owner, Tool};
 use diverge_sdk::shared::containers::api::request::Head;
 use futures_util::StreamExt as _;
 use serde::Deserialize;
@@ -57,12 +58,12 @@ fn read(status: Option<u16>, body: &[u8]) -> Result<Vec<Account>, String> {
     }
 }
 
-/// Ask the Developer tool numbered `index` of the template `template`
-/// for `path` of its API: one request, through the daemon. It answers
-/// the status and the body.
-async fn get(template: &str, index: u64, path: String) -> Result<(Option<u16>, Vec<u8>), String> {
+/// Ask the Developer tool `developer` for `path` of its API: one
+/// request, through the daemon. It answers the status and the body.
+async fn get(developer: &crate::Developer, path: String) -> Result<(Option<u16>, Vec<u8>), String> {
     let handle = Client::new().daemon().await.map_err(|error| format!("the daemon could not be reached: {error}"))?;
-    let request = Request { tool: Tool::TemplateIndex { template: template.to_string(), index }, head: Head { method: "GET".to_string(), path, headers: Vec::new() }, relay: None };
+    let tool = Tool { template: developer.template.clone(), owner: Owner::Agent(Agent::TemplateIndex { template: developer.agent.clone(), index: developer.index }) };
+    let request = Request { tool, head: Head { method: "GET".to_string(), path, headers: Vec::new() }, relay: None };
     let (mut answers, api) = execute(&handle, &request).await.map_err(|error| format!("the Developer tool could not be asked: {error}"))?;
     // The request has no body, and is not served until that is said.
     api.end().await.map_err(|error| format!("the Developer tool could not be asked: {error}"))?;
@@ -71,9 +72,9 @@ async fn get(template: &str, index: u64, path: String) -> Result<(Option<u16>, V
         match answer.map_err(|error| format!("the Developer tool's answer did not arrive: {error}"))? {
             Answer::Head(head) => status = Some(head.status),
             Answer::Body(bytes) => body.extend_from_slice(&bytes),
-            Answer::NotFound => return Err(format!("the daemon has no standalone tool numbered {index} of the template {template}: the sandbox's `developer_template` and `developer_index` name the Developer tool it works through")),
+            Answer::NotFound => return Err(format!("the daemon has no tool of the template {} that this sandbox's agent owns: the sandbox's `developer_template` names the Developer tool it works through", developer.template)),
             Answer::Forbidden => return Err("the daemon does not let this sandbox use the Developer tool's API: it asked for `api` over that tool when it registered, and was not given it".to_string()),
-            Answer::NoApi => return Err(format!("the standalone tool numbered {index} of the template {template} serves no API, so it is no Developer tool")),
+            Answer::NoApi => return Err(format!("the tool of the template {} serves no API, so it is no Developer tool", developer.template)),
             Answer::Error(error) => return Err(format!("the Developer tool could not be asked: {}", error.0)),
         }
     }
@@ -81,8 +82,8 @@ async fn get(template: &str, index: u64, path: String) -> Result<(Option<u16>, V
 }
 
 /// The GitHub accounts of that Developer tool.
-pub async fn accounts(template: &str, index: u64) -> Result<Vec<Account>, String> {
-    let (status, body) = get(template, index, ACCOUNTS.to_string()).await?;
+pub async fn accounts(developer: &crate::Developer) -> Result<Vec<Account>, String> {
+    let (status, body) = get(developer, ACCOUNTS.to_string()).await?;
     read(status, &body)
 }
 

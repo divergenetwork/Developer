@@ -203,11 +203,11 @@ async fn keep(id: i64) -> Result<(), String> {
 /// Sign `gh` and `git` in as the Developer tool's accounts: rules 1,
 /// 3 and 4.
 async fn sign_in() -> Result<(), String> {
-    let Some((template, index)) = crate::developer() else {
+    let Some(made_with) = crate::developer() else {
         return Ok(());
     };
     let _changing = CHANGING.lock().await;
-    let accounts = sorted(developer::accounts(&template, index).await?);
+    let accounts = sorted(developer::accounts(&made_with).await?);
     // Rule 3.
     let mut chosen = kept().await?;
     if stale(&accounts, chosen) {

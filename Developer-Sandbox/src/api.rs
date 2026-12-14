@@ -18,7 +18,8 @@
 //!
 //! 1. **Only the Developer tool the sandbox was made with is served.**
 //!    The daemon states who is calling, in a header no caller writes:
-//!    it must be that standalone tool, by its template and its number.
+//!    it must be that tool, by its template and the agent that owns
+//!    it.
 //!    Anyone else is `403`, and so is everyone where the sandbox was
 //!    made with no Developer tool.
 //! 2. **An export lives exactly as long as the request that made it.**
@@ -50,6 +51,7 @@ use bytes::Bytes;
 use diverge_sdk::provider::client::OciStore as _;
 use diverge_sdk::shared::containers::oci::prove::request::Request as Proving;
 use diverge_sdk::shared::containers::request::Image;
+use diverge_sdk::daemon::key;
 use diverge_sdk::shared::mcp::attestation::{Caller, Tool};
 use futures_util::StreamExt as _;
 use serde::Deserialize;
@@ -94,15 +96,16 @@ fn refused(status: StatusCode, why: impl Into<String>) -> Response {
 }
 
 /// Rule 1: whether the request's caller is the Developer tool
-/// `developer`, by its template and its number, or why not.
-fn admitted(headers: &HeaderMap, developer: Option<&(String, u64)>) -> Result<(), String> {
-    let Some((template, index)) = developer else {
+/// `developer`, by its template and the agent that owns it, or why
+/// not.
+fn admitted(headers: &HeaderMap, developer: Option<&crate::Developer>) -> Result<(), String> {
+    let Some(crate::Developer { template, agent, index }) = developer else {
         return Err("this sandbox was made with no Developer tool, and its API serves nobody".to_string());
     };
     let stamp = headers.get(diverge_sdk::shared::mcp::KEY).ok_or("the request carries no caller")?;
     let text = stamp.to_str().map_err(|error| error.to_string())?;
     match serde_json::from_str::<Caller>(text) {
-        Ok(Caller::Tool { tool: Tool::Created { template: calling, index: numbered, .. }, .. }) if calling == *template && numbered == *index => Ok(()),
+        Ok(Caller::Tool { tool: Tool { template: calling, owner: key::Owner::Agent(of), .. }, .. }) if calling == *template && of.template == *agent && of.index == *index => Ok(()),
         Ok(_) => Err("only the Developer tool this sandbox was made with is served".to_string()),
         Err(error) => Err(format!("the request's caller does not read: {error}")),
     }
@@ -231,22 +234,23 @@ pub(crate) mod tests {
         headers
     }
 
-    /// A standalone tool, as the daemon states it.
+    /// A tool of the agent numbered `index` of the template `9f2c`, as
+    /// the daemon states it.
     pub(crate) fn tool(template: &str, index: u64) -> serde_json::Value {
-        json!({ "kind": "tool", "tool": { "kind": "created", "image": { "digest": "sha256:aa" }, "template": template, "index": index }, "scope": "s" })
+        json!({ "kind": "tool", "tool": { "kind": "tool", "image": { "digest": "sha256:aa" }, "template": template, "owner": { "agent": { "template": "9f2c", "index": index } } }, "scope": "s" })
     }
 
     #[test]
     fn only_the_developer_tool_the_sandbox_was_made_with_is_served() {
-        let made_with = ("ab".repeat(32), 3);
-        // That tool, by its template and its number.
-        assert_eq!(admitted(&stamped(tool(&made_with.0, 3)), Some(&made_with)), Ok(()));
-        // Another number, another template, another kind of tool, an agent, a person, the public: nobody else.
+        let made_with = crate::Developer { template: "ab".repeat(32), agent: "9f2c".to_string(), index: 3 };
+        // That tool, by its template and the agent that owns it.
+        assert_eq!(admitted(&stamped(tool(&made_with.template, 3)), Some(&made_with)), Ok(()));
+        // Another agent's, another template, one that is nobody's in particular, an agent, a person, the public: nobody else.
         let others = [
-            tool(&made_with.0, 4),
+            tool(&made_with.template, 4),
             tool(&"cd".repeat(32), 3),
-            json!({ "kind": "tool", "tool": { "kind": "dependency", "image": { "digest": "sha256:aa" }, "template": made_with.0, "owner": "template" }, "scope": "s" }),
-            json!({ "kind": "agent", "image": { "digest": "sha256:aa" }, "template": made_with.0, "index": 3 }),
+            json!({ "kind": "tool", "tool": { "kind": "tool", "image": { "digest": "sha256:aa" }, "template": made_with.template, "owner": "template" }, "scope": "s" }),
+            json!({ "kind": "agent", "image": { "digest": "sha256:aa" }, "template": made_with.template, "index": 3 }),
             json!({ "kind": "public", "scope": "s" }),
         ];
         for other in others {
@@ -256,7 +260,7 @@ pub(crate) mod tests {
         assert!(admitted(&HeaderMap::new(), Some(&made_with)).is_err());
         assert!(admitted(&stamped(json!("nobody")), Some(&made_with)).is_err());
         // A sandbox made with no Developer tool serves nobody, that tool included.
-        assert!(admitted(&stamped(tool(&made_with.0, 3)), None).is_err_and(|why| why.contains("no Developer tool")));
+        assert!(admitted(&stamped(tool(&made_with.template, 3)), None).is_err_and(|why| why.contains("no Developer tool")));
     }
 
     #[tokio::test]

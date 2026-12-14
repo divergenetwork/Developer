@@ -6,28 +6,29 @@
   "schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Arguments",
-    "description": "The arguments a Developer-Sandbox tool is made with.\n\nBoth are optional, and `{}` is a sandbox with no GitHub accounts.\nAny other member is refused, so a misspelled setting is never\nsilently ignored.",
+    "description": "A sandbox's name, and the Developer tool it works through.",
     "type": "object",
     "properties": {
+      "name": {
+        "description": "The sandbox's name: 1 to 24 lowercase letters and digits, with\nsingle dashes between them, as `main` or `api-v2`. An agent\nsees this sandbox's tools as `sandbox-<name>_<tool>`, which is\nhow it tells one sandbox from another.",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 24,
+        "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+      },
       "developer_template": {
-        "description": "The template id of the Developer tool whose GitHub accounts\nthis sandbox works as: 64 lowercase hexadecimal characters. A\nDeveloper tool is made with a namespace, so its template's id\nnames the namespace too. The sandbox asks that tool for its\naccounts at every start, and signs `gh` and `git` in as them.\nAbsent, the sandbox has no GitHub accounts.",
+        "description": "The template id of the Developer tool whose GitHub accounts\nthis sandbox works as: 64 lowercase hexadecimal characters. It\nis the Developer tool of the agent the sandbox is of. Absent,\nthe sandbox has no GitHub accounts.",
         "type": [
           "string",
           "null"
         ],
         "pattern": "^[0-9a-f]{64}$"
-      },
-      "developer_index": {
-        "description": "Which tool of that template: its number among the tools made\nfrom it, as the daemon lists it. Absent, `0`, the first. It is\ngiven only with `developer_template`.",
-        "type": [
-          "integer",
-          "null"
-        ],
-        "format": "uint64",
-        "minimum": 0
       }
     },
-    "additionalProperties": false
+    "additionalProperties": false,
+    "required": [
+      "name"
+    ]
   },
   "memory": 134217728,
   "disk": 1073741824,
