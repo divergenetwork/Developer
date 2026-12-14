@@ -125,7 +125,8 @@ A sandbox is a tool the agent then has, with tools of its own:
 `bash`, `build_image` and the rest, as
 [its page](https://diverge.network/registry/diverge/developer-sandbox)
 says. The agent sees them as `sandbox-<name>_<tool>`, so two sandboxes
-are told apart by their names. A sandbox has 128 MiB of memory and
+are told apart by their names, and no two of one agent's sandboxes
+have the same name. A sandbox has 128 MiB of memory and
 1 GiB of disk unless more is asked for, and compiling or building an
 image needs gigabytes of each.
 
@@ -229,6 +230,7 @@ sandbox left behind stays on the agent, signed in to nothing.
 | a sandbox's `gh` is signed out | no account was signed in when the sandbox started. Sign one in, leave the sandbox unused until it stops, and have the agent use it again |
 | a build is killed, or the sandbox stops | the sandbox is too small. Delete it and deploy one with more `extra_memory` and `extra_disk` |
 | `list_providers` lists none | no provider the daemon is connected to keeps an image Store. Enable one with `diverge provider images enable` |
+| `deploy_sandbox` says the agent has a sandbox of that name already | an agent's sandboxes each have a name of their own. Delete that one, with the Developer tool that deployed it, or have the agent choose another name |
 | `delete_sandbox` answers `retrying` | the agent is in the middle of a call into the sandbox. It is deleted by itself once that call is answered |
 | a registry tool says there is no identity tool | no agent has the identity tool of this namespace, or its template differs from step 3. Make it exactly as step 3 says |
 | a registry tool says the account has no username | give the account a username with the identity tool's `set_account_username` |

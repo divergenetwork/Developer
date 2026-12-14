@@ -123,9 +123,10 @@ pub fn own() -> Result<&'static str, String> {
 ///    them, and to give one to the agent that has this tool and take
 ///    it again, which is what deploying a sandbox and deleting one
 ///    are. It gives them to no other agent.
-/// 4. Over the tools that carry that tag: to read and list them, and
-///    to use their API, which is how an image built in a sandbox is
-///    pushed: see [`push`](crate::push).
+/// 4. Over the tools that carry that tag: to read and list them, with
+///    what each was made with, which is how it knows the names of the
+///    sandboxes an agent has; and to use their API, which is how an
+///    image built in a sandbox is pushed: see [`push`](crate::push).
 ///
 /// **To use the API of the identity tool of its own namespace**, and
 /// no other tool's: that is where it has an account's credential at
@@ -173,7 +174,7 @@ fn permissions(arguments: &Arguments, template: &str) -> Vec<Grant> {
         Grant::ToolsTemplates(templates::Permission::Over { actions: vec![templates::Over::Get, templates::Over::Delete], within: templates::Within::Only(tagged.clone()) }),
         Grant::ToolsTemplates(templates::Permission::Attach { actions: both(), within: templates::Within::Only(tagged.clone()), agents: agents::Within::Attached }),
         Grant::Tools(tools::Permission::Tags { actions: vec![Tagging::Tag], within: tools::Within::Any, tags: permission::Within::Only(tag) }),
-        Grant::Tools(tools::Permission::Over { actions: vec![tools::Over::Get, tools::Over::List, tools::Over::Api], within: tools::Within::Only(tagged) }),
+        Grant::Tools(tools::Permission::Over { actions: vec![tools::Over::Get, tools::Over::List, tools::Over::Arguments, tools::Over::Api], within: tools::Within::Only(tagged) }),
         Grant::Agents(agents::Permission::Over { actions: vec![agents::Over::Get], within: agents::Within::Attached }),
         Grant::Tools(tools::Permission::Over { actions: vec![tools::Over::Api], within: tools::Within::Tools(vec![identity]) }),
         Grant::Accounts(accounts::Permission::Over { actions: vec![accounts::Over::Request], within: Reach::Any }),
@@ -262,7 +263,8 @@ mod tests {
             // A sandbox is given to the agent that has this tool, and to no other.
             json!({ "tools_templates": { "actions": both, "within": tagged, "agents": "attached" } }),
             json!({ "tools": { "actions": ["tag"], "within": "any", "tags": [TAG] } }),
-            json!({ "tools": { "actions": ["get", "list", "api"], "within": tagged } }),
+            // `arguments` is how it reads a sandbox's name, so that no two of an agent's have one.
+            json!({ "tools": { "actions": ["get", "list", "arguments", "api"], "within": tagged } }),
             json!({ "agents": { "actions": ["get"], "within": "attached" } }),
             // The identity tool of its own namespace, and no other.
             json!({ "tools": { "actions": ["api"], "within": { "tools": [{ "template": identity::id_of("my-team"), "owner": "template" }] } } }),

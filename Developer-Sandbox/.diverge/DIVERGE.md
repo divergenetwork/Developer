@@ -76,7 +76,8 @@ each. Neither is changed afterwards.
 
 An agent sees each tool as `sandbox-<name>_<tool>`: the sandbox named
 `main` has `sandbox-main_bash`. Two sandboxes are told apart by their
-names.
+names, and the Developer tool gives no two of one agent's sandboxes
+the same name.
 
 | tool | what it does |
 |---|---|

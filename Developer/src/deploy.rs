@@ -39,8 +39,8 @@ pub struct Deploy {
     /// letters and digits, with single dashes between them, as `main`
     /// or `api-v2`. The agent has the sandbox's tools as
     /// `sandbox-<name>_<tool>`. It names the sandbox to
-    /// `delete_sandbox`, and is the agent's own: no other agent's
-    /// sandbox is in its way.
+    /// `delete_sandbox`. No two sandboxes of one agent have one name;
+    /// another agent's sandbox is not in its way.
     #[schemars(length(min = 1, max = 24), pattern(r"^[a-z0-9]+(-[a-z0-9]+)*$"))]
     pub name: String,
     /// Memory beyond the sandbox's own 128 MiB, in bytes. Absent, 0.
@@ -122,6 +122,8 @@ fn stated(sandbox: &Sandbox) -> Value {
 /// 5. The answer is `name`; `prefix`, what the agent has its tools
 ///    under; `template`, which with the agent names the sandbox on the
 ///    daemon; and `memory` and `disk`, what it has in all, in bytes.
+/// 6. A name the agent has a sandbox of already is refused, and
+///    nothing is made: see [`sandboxes`](crate::sandboxes).
 pub async fn deploy(state: &Shared, owner: Owner, parameters: Deploy) -> Result<Value, String> {
     if let Some(why) = refused(&parameters.name) {
         return Err(why);
@@ -133,9 +135,15 @@ pub async fn deploy(state: &Shared, owner: Owner, parameters: Deploy) -> Result<
     let (namespace, name) = (register::namespace()?, parameters.name.as_str());
     let developer = register::own()?;
     let which = Which { namespace, owner: &owner, name };
+    // No two sandboxes of one agent have one name. The daemon says
+    // what the agent has, whichever Developer tool deployed it; this
+    // tool's own rows say what is being deployed or deleted now.
+    if sandbox::names(state, &owner.template, owner.index).await.map_err(|why| format!("the sandboxes this agent has could not be read, so none was deployed: {why}"))?.iter().any(|taken| taken == name) && state.store.one(&state.client, which).await?.is_none() {
+        return Err(format!("this agent has a sandbox named {name} already, which another Developer tool deployed, and no two of an agent's sandboxes have one name: delete it with the tool that deployed it, or choose another name"));
+    }
     // Rule 1.
     if !state.store.begin(&state.client, which, extra_memory, extra_disk).await? {
-        return Err(format!("this agent has a sandbox named {name} already: `list_sandboxes` lists them. A name is free once its sandbox is deleted, and not while it is `deleting`"));
+        return Err(format!("this agent has a sandbox named {name} already, and no two of an agent's sandboxes have one name: `list_sandboxes` lists the ones this tool deployed, and a Developer tool of another namespace may have deployed that one. A name is free once its sandbox is deleted, and not while it is `deleting`"));
     }
     let deployed = async {
         // Rule 2.

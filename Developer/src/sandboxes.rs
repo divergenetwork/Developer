@@ -7,10 +7,13 @@
 //!    template and its number, which the daemon states of every call
 //!    and no agent can forge. An agent lists and deletes its own, and
 //!    sees no other's.
-//! 2. **It has the name its agent gave it**, which is that agent's
-//!    alone: two agents may each have one named the same. The name
-//!    is taken until the sandbox is taken from its agent, and not
-//!    before.
+//! 2. **It has the name its agent gave it**, and no two sandboxes of
+//!    one agent have one name, whichever Developer tool deployed each:
+//!    an agent tells its sandboxes apart by their names, which are
+//!    what it has their tools under. So the name is one agent's
+//!    across every namespace: see [`NAMES`]. Two agents may each have
+//!    one named the same. The name is taken until the sandbox is taken
+//!    from its agent, and not before.
 //! 3. **It is kept under this tool's namespace**, as the GitHub
 //!    accounts are.
 //! 4. **A row is written before the daemon is asked for anything**,
@@ -43,6 +46,11 @@ pub const STATEMENT: &str = "create table if not exists sandboxes (
         created timestamptz not null default now(),
         primary key (namespace, agent_template, agent_index, name)
     )";
+
+/// Rule 2: an agent has one sandbox of a name, under any namespace.
+/// An agent may have a Developer tool of each of two namespaces, and
+/// the table's own key would let each deploy one of the same name.
+pub const NAMES: &str = "create unique index if not exists sandboxes_names on sandboxes (agent_template, agent_index, name)";
 
 /// A sandbox being made: the daemon has been asked, or is about to be.
 pub const DEPLOYING: &str = "deploying";
@@ -143,8 +151,8 @@ fn read(row: &PgRow) -> Result<Sandbox, sqlx::Error> {
 
 impl Store {
     /// Keep a sandbox that is about to be deployed: rule 4. `false`
-    /// where its agent has one of that name already, and nothing is
-    /// kept.
+    /// where its agent has one of that name already, under this
+    /// namespace or any other, and nothing is kept: rule 2.
     pub async fn begin(&self, client: &Client, which: Which<'_>, extra_memory: u64, extra_disk: u64) -> Result<bool, String> {
         let kept = sqlx::query("insert into sandboxes (namespace, agent_template, agent_index, name, extra_memory, extra_disk, status) values ($1, $2, $3, $4, $5, $6, $7) on conflict do nothing")
             .bind(which.namespace)
@@ -237,6 +245,13 @@ mod tests {
     #[test]
     fn a_sandbox_is_kept_by_its_namespace_its_agent_and_its_name() {
         assert!(STATEMENT.contains("primary key (namespace, agent_template, agent_index, name)"));
+    }
+
+    #[test]
+    fn an_agent_has_one_sandbox_of_a_name_whatever_the_namespace() {
+        // The name is the agent's, with no namespace beside it.
+        assert!(NAMES.contains("unique index") && NAMES.ends_with("on sandboxes (agent_template, agent_index, name)"));
+        assert!(!NAMES.contains("namespace"));
     }
 
     #[test]

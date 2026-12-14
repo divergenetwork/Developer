@@ -146,6 +146,48 @@ pub async fn give(state: &Shared, template: &str, agent_template: &str, agent_in
     }
 }
 
+/// The name a sandbox was made with, as its template's arguments say
+/// it: `None` for arguments that say none.
+fn name_of(arguments: Option<&serde_json::Value>) -> Option<String> {
+    arguments?.get("name")?.as_str().map(str::to_string)
+}
+
+/// The names of the sandboxes that agent has on the daemon now,
+/// whichever Developer tool deployed each: every tool it owns that
+/// carries [`TAG`], by the `name` its template was made with.
+///
+/// This tool's own database knows the sandboxes of its own release. A
+/// Developer tool of another release keeps another, and its sandboxes
+/// stay on the agent when it is replaced: the daemon is who knows
+/// every one.
+pub async fn names(state: &Shared, agent_template: &str, agent_index: u64) -> Result<Vec<String>, String> {
+    use futures_util::StreamExt as _;
+    use tools::list::client::execute::execute;
+    use tools::list::client::request::{Filter, Frame as Request};
+    use tools::list::server::response::Frame as Answer;
+    let owner = diverge_sdk::daemon::reference::Owner::Agent(target::agent(agent_template, agent_index));
+    let request = &Request { filter: Filter { owners: vec![owner], all_tags: tags(), ..Filter::default() }, arguments: true, count: None, relay: None };
+    let (mut answers, cancel) = state.daemon.open(&state.client, "the agent's sandboxes", |handle| async move { execute(&handle, request).await }).await?;
+    let mut found: Vec<(String, Option<String>)> = Vec::new();
+    let outcome = loop {
+        match answers.next().await {
+            Some(Ok(Answer::Added(listed) | Answer::Changed(listed))) => {
+                found.retain(|(id, _)| *id != listed.id);
+                let name = name_of(listed.template.as_ref().and_then(|shown| shown.arguments.as_ref()));
+                found.push((listed.id, name));
+            }
+            Some(Ok(Answer::Removed(listed))) => found.retain(|(id, _)| *id != listed.id),
+            Some(Ok(Answer::Listed)) => break Ok(found.into_iter().filter_map(|(_, name)| name).collect()),
+            Some(Ok(Answer::Forbidden)) => break Err("the daemon does not let this tool list the agent's sandboxes".to_string()),
+            Some(Ok(Answer::Error(error))) => break Err(error.0.to_string()),
+            Some(Err(error)) => break Err(error.to_string()),
+            None => break Err("the daemon ended the list before it was whole".to_string()),
+        }
+    };
+    let _ = cancel.cancel().await;
+    outcome
+}
+
 /// What taking a sandbox from its agent came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Taken {
@@ -212,6 +254,16 @@ mod tests {
         // Two names are two templates: an agent has a tool of each.
         assert_ne!(template("main", 0, 0, "ab"), template("other", 0, 0, "ab"));
         assert_eq!(prefix("main"), "sandbox-main");
+    }
+
+    #[test]
+    fn a_sandboxs_name_is_read_from_what_it_was_made_with() {
+        let made = template("api-v2", 0, 0, "ab");
+        assert_eq!(name_of(Some(&made.arguments)), Some("api-v2".to_string()));
+        // Arguments that were not answered, and ones that say no name, name nothing.
+        assert_eq!(name_of(None), None);
+        assert_eq!(name_of(Some(&json!({ "developer_template": "ab" }))), None);
+        assert_eq!(name_of(Some(&json!({ "name": 7 }))), None);
     }
 
     #[test]

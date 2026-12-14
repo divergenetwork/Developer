@@ -38,7 +38,7 @@ use crate::page::{self, Asked};
 
 /// Every statement that makes the table, in order; each `if not
 /// exists`, so ensuring it again changes nothing.
-const STATEMENTS: [&str; 11] = [
+const STATEMENTS: [&str; 12] = [
     "create table if not exists github_accounts (
         namespace text not null,
         id bigint not null,
@@ -50,6 +50,7 @@ const STATEMENTS: [&str; 11] = [
     )",
     // The sandboxes this tool deployed: see `sandboxes`.
     crate::sandboxes::STATEMENT,
+    crate::sandboxes::NAMES,
     // The images its agents pushed: see `owned`.
     crate::owned::IMAGES,
     crate::owned::BROUGHT,
