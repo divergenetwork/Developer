@@ -35,7 +35,7 @@ Lets an agent develop Diverge tools and agents by itself: write and
 build one in a sandbox, run it on your daemon, test it, and set up its
 release.
 
-It has not been run against a Diverge 1.0.4 daemon yet.
+It has not been run against a Diverge 1.0.5 daemon yet.
 
 ## Before you start
 

@@ -19,7 +19,7 @@ page says how to set it up and what an agent then has:
 - [Developer-Sandbox](Developer-Sandbox/.diverge/DIVERGE.md): the
   sandbox the agent deploys with it. You do not set one up yourself.
 
-Both are built for Diverge 1.0.4.
+Both are built for Diverge 1.0.5.
 
 What follows is for working on this repository.
 
