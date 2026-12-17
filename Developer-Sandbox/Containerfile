@@ -68,6 +68,8 @@ COPY --from=build /build/target/release/developer-sandbox /usr/local/bin/develop
 # by the proxy, and with them the sandbox's own folder,
 # `/.diverge/sandbox`, which holds everything that is the sandbox's and
 # not the agent's: where buildah keeps its storage, and the scaffolds.
+# The image's icons are there too, read by the registry when the image
+# is pushed.
 COPY Developer-Sandbox/.diverge /.diverge
 
 # The scaffolds `deploy_scaffold` unpacks, each a whole project, by its
