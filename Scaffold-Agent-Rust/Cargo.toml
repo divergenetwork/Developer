@@ -21,7 +21,7 @@ axum = { version = "0.8.9" }
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 # The MCP types a tool call and its answer are made of. The session
 # with the proxy is the SDK's.
-rmcp = { version = "3.11.0", default-features = false, features = ["client"] }
+rmcp = { version = "3.16.0", default-features = false, features = ["client"] }
 # `--schema` states the arguments'.
 schemars = { version = "1.2.3" }
 serde = { version = "1.0.229", features = ["derive"] }
