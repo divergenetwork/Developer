@@ -13,7 +13,7 @@ path = "src/main.rs"
 # proxy beside it (registration, the daemon, Postgres) and the caller
 # the daemon attests on every request. One exact version: it is the
 # version of Diverge the image is built for.
-diverge-sdk = { version = "1.0.6" }
+diverge-sdk = { version = "1.0.7" }
 # The program's door: `/register`, the MCP server at `/mcp`, the
 # frontend beneath `/frontend` and the API beneath `/api`.
 axum = { version = "0.8.9" }
