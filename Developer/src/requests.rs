@@ -1,5 +1,6 @@
-//! `list_requests` and `answer_request`: the questions that what the
-//! calling agent owns has asked, and their answers.
+//! `list_requests`, `wait_request` and `answer_request`: the questions
+//! that what the calling agent owns has asked, a wait for the next, and
+//! their answers.
 //!
 //! A program asks a question of accounts and of tools with the
 //! daemon's `requests`, and waits for one answer. Something under
@@ -76,6 +77,23 @@ pub struct List {
     /// How many to answer at most. Absent, 50.
     #[serde(default)]
     pub count: Option<u64>,
+}
+
+/// The longest `wait_request` waits, in seconds.
+pub const WAIT_MOST: u64 = 3600;
+
+/// `wait_request`'s parameters.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Wait {
+    /// How long to wait, in seconds: 1 to 3600. Required.
+    pub timeout_seconds: u64,
+    /// Wait only for a request made by this one, as `list_requests`
+    /// names who made a request: `{"type": "agent", "template",
+    /// "index"}` or `{"type": "tool", "template", "owner"}`. Absent,
+    /// any request the calling agent's own have made of this tool.
+    #[serde(default)]
+    pub from: Option<Value>,
 }
 
 /// `answer_request`'s parameters.
@@ -213,6 +231,50 @@ pub async fn list(state: &Shared, owner: &Owner, parameters: List) -> Result<Val
     Ok(page::answered("requests", requests, more_before, more_after))
 }
 
+/// `wait_request`: the first pending request that what `owner` owns
+/// made of this tool, and that `from` made where it names one, as soon
+/// as there is one, for `timeout_seconds` at most. One pending already
+/// is answered at once. Rules 1, 2 and 4: the listen is held for the
+/// whole wait, so a call to list or answer waits for it.
+pub async fn wait(state: &Shared, owner: &Owner, parameters: Wait) -> Result<Value, String> {
+    if !(1..=WAIT_MOST).contains(&parameters.timeout_seconds) {
+        return Err(format!("`timeout_seconds` is from 1 to {WAIT_MOST}, and {} is not", parameters.timeout_seconds));
+    }
+    let whose = Whose { namespace: register::namespace()?, owner };
+    let _one = LISTENING.lock().await;
+    let request = &Request { relay: None };
+    let (mut answers, responder) = state.daemon.open(&state.client, "the requests", |handle| async move { execute(&handle, request).await }).await?;
+    let end = Instant::now() + Duration::from_secs(parameters.timeout_seconds);
+    let outcome = loop {
+        match tokio::time::timeout_at(end, answers.next()).await {
+            Err(_) => break Ok(None),
+            Ok(Some(Ok(Answer::Request(heard)))) => {
+                // Rule 2, and `from`.
+                let Some(maker) = maker(&heard.from) else { continue };
+                if parameters.from.as_ref().is_some_and(|from| *from != maker.named()) {
+                    continue;
+                }
+                match mine(state, whose, &maker).await {
+                    Ok(true) => break Ok(Some((heard, maker))),
+                    Ok(false) => {}
+                    Err(why) => break Err(why),
+                }
+            }
+            Ok(Some(Ok(Answer::Withdrawn(_)))) => {}
+            Ok(Some(Ok(Answer::AlreadyOpen))) => break Err("this tool is listening for requests already, on another connection".to_string()),
+            Ok(Some(Ok(Answer::Forbidden))) => break Err("the daemon does not let this tool listen for requests".to_string()),
+            Ok(Some(Ok(Answer::Error(error)))) => break Err(error.0.to_string()),
+            Ok(Some(Err(error))) => break Err(error.to_string()),
+            Ok(None) => break Err("the daemon ended the listen".to_string()),
+        }
+    };
+    let _ = responder.cancel().await;
+    match outcome.map_err(|why| format!("the requests could not be heard: {why}"))? {
+        Some((heard, maker)) => Ok(json!({ "request": { "id": heard.id.0, "from": maker.named(), "respondable": heard.respondable, "request": heard.request } })),
+        None => Ok(json!({ "request": null, "timed_out": true })),
+    }
+}
+
 /// `answer_request`: rules 1 to 5. The answer is `answered`, true.
 pub async fn answer(state: &Shared, owner: &Owner, parameters: Respond) -> Result<Value, String> {
     let id = parameters.id.trim().to_string();
@@ -279,5 +341,15 @@ mod tests {
         assert!(serde_json::from_value::<Respond>(json!({ "id": "r1", "content": [{ "type": "text", "text": "Yes." }] })).is_ok());
         assert!(serde_json::from_value::<Respond>(json!({ "text": "Yes." })).is_err());
         assert!(serde_json::from_value::<Respond>(json!({ "id": "r1", "text": "Yes.", "to": "x" })).is_err());
+    }
+
+    #[test]
+    fn a_wait_needs_its_timeout_and_may_name_who_asks() {
+        assert!(serde_json::from_value::<Wait>(json!({})).is_err(), "the timeout is required");
+        let wait: Wait = serde_json::from_value(json!({ "timeout_seconds": 60 })).expect("a wait");
+        assert!(wait.from.is_none());
+        let wait: Wait = serde_json::from_value(json!({ "timeout_seconds": 3600, "from": { "type": "agent", "template": "ab", "index": 2 } })).expect("a wait from one");
+        assert_eq!(wait.from, Some(json!({ "type": "agent", "template": "ab", "index": 2 })));
+        assert!(serde_json::from_value::<Wait>(json!({ "timeout_seconds": 5, "for": 1 })).is_err());
     }
 }

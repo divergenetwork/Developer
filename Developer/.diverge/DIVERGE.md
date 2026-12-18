@@ -156,7 +156,7 @@ image needs gigabytes of each.
 | `api_request`, `frontend_request` | sends a request to a tool's API or to its website |
 | `logs` | the log of an agent or a tool |
 | `list_databases`, `query_database`, `delete_database` | the Postgres databases of what it made: lists them, runs SQL in one, deletes one |
-| `list_requests`, `answer_request` | the questions that what it made asks of this tool, and an answer to one. A question that takes no answer is listed, and cannot be answered |
+| `list_requests`, `wait_request`, `answer_request` | the questions that what it made asks of this tool, a wait for the next one (optionally from one maker, up to an hour), and an answer to one. A question that takes no answer is listed, and cannot be answered |
 | `start_usage_tracker`, `stop_usage_tracker`, `get_usage_tracker`, `list_usage_trackers`, `list_usage_samples` | measures the memory and disk something uses, for up to an hour |
 
 | GitHub and the registry | |
