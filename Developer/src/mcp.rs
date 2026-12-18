@@ -285,13 +285,13 @@ pub fn all() -> Vec<Tool> {
         ),
         tool::<requests::List>(
             "list_requests",
-            "The pending requests that what the calling agent owns has made of this Developer tool, as `requests`, by id. A request is a question a program puts to accounts and to tools with the daemon's `requests`, and waits on for one answer. Each has its `id`; `from`, who made it, as `{\"type\": \"agent\", ...}` or `{\"type\": \"tool\", ...}`; and `request`, what it asks, as content blocks. \
+            "The pending requests that what the calling agent owns has made of this Developer tool, as `requests`, by id. A request is a question a program puts to accounts and to tools with the daemon's `requests`, and waits on for one answer, or that takes none and stands until its maker takes it back. Each has its `id`; `from`, who made it, as `{\"type\": \"agent\", ...}` or `{\"type\": \"tool\", ...}`; `respondable`, whether it takes an answer; and `request`, what it asks, as content blocks. \
              Only a request whose maker the calling agent owns is listed: an agent it made, a tool that an agent it made has, or a tool `add_tool` gave the calling agent itself. And only one made of this tool is heard at all: the daemon tells a request to whom it was made of, so the maker names this Developer tool among whom it asks, and `get_tool_developer` says what names it. A request made of a person alone is seen in its maker's log, and is not listed here. \
              The daemon keeps no list to read, so each call listens for a moment, up to 5 seconds, and answers what was pending then. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `id` answered. `before` asks for the page that ends just before one.",
         ),
         tool::<requests::Respond>(
             "answer_request",
-            "Answer one pending request that something the calling agent owns made of this Developer tool: `id`, as `list_requests` lists it. The answer is `text`, where it is only text, or `content`, content blocks; not both. The maker's program receives it as the request's one answer. A request has one answer: one that was answered or withdrawn first is not answered again, and that is this tool's error. A request whose maker the calling agent does not own is answered as though it were not there. Answers `answered`, true, and `from`, who made it.",
+            "Answer one pending request that something the calling agent owns made of this Developer tool: `id`, as `list_requests` lists it. The answer is `text`, where it is only text, or `content`, content blocks; not both. The maker's program receives it as the request's one answer. A request has one answer: one that was answered or withdrawn first is not answered again, and that is this tool's error. One that takes no answer (`respondable` false) is refused. A request whose maker the calling agent does not own is answered as though it were not there. Answers `answered`, true, and `from`, who made it.",
         ),
         tool::<usage::Start>(
             "start_usage_tracker",

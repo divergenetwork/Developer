@@ -209,7 +209,7 @@ pub async fn list(state: &Shared, owner: &Owner, parameters: List) -> Result<Val
     owned.sort_by(|one, other| one.0.id.0.cmp(&other.0.id.0));
     let asked = Asked { after: parameters.after.as_deref(), before: parameters.before.as_deref(), count: parameters.count };
     let (page, more_before, more_after) = page::cut(owned, asked, |sorted, cursor| page::by_key(sorted, cursor.trim(), |(heard, _)| heard.id.0.as_str()))?;
-    let requests = page.iter().map(|(heard, maker)| json!({ "id": heard.id.0, "from": maker.named(), "request": heard.request })).collect();
+    let requests = page.iter().map(|(heard, maker)| json!({ "id": heard.id.0, "from": maker.named(), "respondable": heard.respondable, "request": heard.request })).collect();
     Ok(page::answered("requests", requests, more_before, more_after))
 }
 
@@ -222,6 +222,7 @@ pub async fn answer(state: &Shared, owner: &Owner, parameters: Respond) -> Resul
     let answered = match owned.into_iter().find(|(heard, _)| heard.id.0 == id) {
         // Rule 2: one that is not the caller's is as though it were not there.
         None => Err(format!("no request {id} that something this agent owns made of this tool is pending: `list_requests` lists the ones that are")),
+        Some((heard, _)) if !heard.respondable => Err(format!("the request {id} takes no answer: it stands until whoever asked takes it back")),
         Some((heard, maker)) => match responder.respond(heard.id, content).await {
             Ok(Delivery::Delivered) => Ok(json!({ "answered": true, "from": maker.named() })),
             // Rule 5.
@@ -239,7 +240,7 @@ mod tests {
     use super::*;
 
     fn told(id: &str, from: Value) -> Heard {
-        serde_json::from_value(json!({ "id": id, "request": [{ "type": "text", "text": "May I?" }], "from": from })).expect("a request")
+        serde_json::from_value(json!({ "id": id, "request": [{ "type": "text", "text": "May I?" }], "respondable": true, "from": from })).expect("a request")
     }
 
     #[test]

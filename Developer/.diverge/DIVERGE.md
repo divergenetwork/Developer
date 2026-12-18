@@ -78,8 +78,8 @@ and a code. Open the page, enter the code, and approve. GitHub names
 the application as GitHub CLI, and the sign-in reaches your
 repositories, organizations, gists and workflows.
 
-Nobody has to answer the request. It is withdrawn when you have signed
-in, or after about fifteen minutes.
+The request takes no answer: signing in at GitHub is the answer. It
+is withdrawn when you have signed in, or after about fifteen minutes.
 
 ### 3. To release: give the agent the identity tool, of the same namespace
 
@@ -156,7 +156,7 @@ image needs gigabytes of each.
 | `api_request`, `frontend_request` | sends a request to a tool's API or to its website |
 | `logs` | the log of an agent or a tool |
 | `list_databases`, `query_database`, `delete_database` | the Postgres databases of what it made: lists them, runs SQL in one, deletes one |
-| `list_requests`, `answer_request` | the questions that what it made asks of this tool, and an answer to one |
+| `list_requests`, `answer_request` | the questions that what it made asks of this tool, and an answer to one. A question that takes no answer is listed, and cannot be answered |
 | `start_usage_tracker`, `stop_usage_tracker`, `get_usage_tracker`, `list_usage_trackers`, `list_usage_samples` | measures the memory and disk something uses, for up to an hour |
 
 | GitHub and the registry | |
