@@ -514,7 +514,7 @@ dependencies = [
 
 [[package]]
 name = "developer"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "axum",
  "base64 0.23.1",
