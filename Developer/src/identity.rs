@@ -178,7 +178,7 @@ fn why(body: &[u8]) -> String {
 /// the body. Rules 1 and 2.
 async fn get(state: &Shared, path: String) -> Result<(u16, Vec<u8>), Refused> {
     let asked = ASKED.get().ok_or_else(|| (502, "the tool is not registered yet, so it has no identity tool to ask".to_string()))?;
-    let request = &Request { tool: Tool { template: asked.clone(), owner: Owner::Template }, head: Head { method: "GET".to_string(), path, headers: Vec::new() }, relay: None };
+    let request = &Request { tool: Tool { template: asked.clone(), owner: Owner::Template }, head: Head { method: "GET".to_string(), path, headers: Vec::new() }, relay: None, via: None };
     let unreachable = |why: String| (502, why);
     let (mut answers, api) = state.daemon.open(&state.client, "the identity tool", |handle| async move { execute(&handle, request).await }).await.map_err(unreachable)?;
     // The request has no body.

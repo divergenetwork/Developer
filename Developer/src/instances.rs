@@ -181,7 +181,7 @@ macro_rules! family {
                 use $family::tag::client::request::Frame as Request;
                 use $family::tag::server::response::Frame as Answer;
                 let what = KIND.called();
-                let request = &Request { $member: named(name), tags: vec![register::tag()?], relay: None };
+                let request = &Request { $member: named(name), tags: vec![register::tag()?], relay: None, via: None };
                 match state.daemon.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await? {
                     Answer::Tagged => Ok(true),
                     Answer::NotFound => Ok(false),
@@ -196,7 +196,7 @@ macro_rules! family {
                 use $family::get::client::request::Frame as Request;
                 use $family::get::server::response::Frame as Answer;
                 let what = KIND.called();
-                let request = &Request { $member: reference, relay: None };
+                let request = &Request { $member: reference, relay: None, via: None };
                 match state.daemon.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await? {
                     Answer::Found(record) => Ok(Some(record)),
                     Answer::NotFound => Ok(None),
@@ -216,7 +216,7 @@ macro_rules! family {
                 }
                 let what = KIND.called();
                 let keys = made.iter().filter_map(|made| made.index.map(|index| Key { template: made.template.clone(), index })).collect();
-                let request = &Request { filter: Filter { $keys: keys, ..Filter::default() }, count: None, relay: None };
+                let request = &Request { filter: Filter { $keys: keys, ..Filter::default() }, count: None, relay: None, via: None };
                 let (mut answers, cancel) = state.daemon.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await?;
                 let mut found: Vec<$record> = Vec::new();
                 let same = |one: &$record, other: &$record| one.template == other.template && one.index == other.index;
@@ -244,7 +244,7 @@ macro_rules! family {
                 use $family::delete::client::request::Frame as Request;
                 use $family::delete::server::response::Frame as Answer;
                 let what = KIND.called();
-                let request = &Request { $member: reference, relay: None };
+                let request = &Request { $member: reference, relay: None, via: None };
                 match state.daemon.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await? {
                     Answer::Deleted | Answer::NotFound => Ok(Deleted::Gone),
                     Answer::$held => Ok(Deleted::Held),
@@ -358,7 +358,7 @@ pub async fn create_agent(state: &Shared, owner: &Owner, parameters: Create) -> 
     let whose = Whose { namespace: register::namespace()?, owner };
     let (template, name) = begun(state, whose, &parameters).await?;
     let pool = state.store.pool(&state.client).await?;
-    let request = &Request { inner: inner(&template, parameters.provider.as_ref()), name: Some(name.clone()), relay: None };
+    let request = &Request { inner: inner(&template, parameters.provider.as_ref()), name: Some(name.clone()), relay: None, via: None };
     let unmade = match state.daemon.open(&state.client, "the agent", |handle| async move { execute(&handle, request).await }).await {
         Ok(Answer::Created) => None,
         Ok(Answer::InUse) => Some(format!("the daemon has an agent named {name} already: a name is no other's")),
@@ -427,7 +427,7 @@ pub async fn developer(state: &Shared) -> Result<Value, String> {
     use diverge_sdk::daemon::endpoints::tools::get::client::request::Frame as Request;
     use diverge_sdk::daemon::endpoints::tools::get::server::response::Frame as Answer;
     let (template, owner) = register::this()?;
-    let request = &Request { tool: crate::target::tool(template, Some(&(owner.template.clone(), owner.index))), arguments: false, relay: None };
+    let request = &Request { tool: crate::target::tool(template, Some(&(owner.template.clone(), owner.index))), arguments: false, relay: None, via: None };
     match state.daemon.open(&state.client, "this tool", |handle| async move { execute(&handle, request).await }).await? {
         Answer::Found(record) => Ok(stated(&record)),
         Answer::NotFound => Err("the daemon has no record of this tool that it may read".to_string()),

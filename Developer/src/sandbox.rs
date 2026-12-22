@@ -104,7 +104,7 @@ pub async fn make_template(state: &Shared, template: Template) -> Result<String,
     use tools::templates::create::client::execute::execute;
     use tools::templates::create::client::request::Frame as Request;
     use tools::templates::create::server::response::Frame as Answer;
-    let request = &Request { template, relay: None };
+    let request = &Request { template, relay: None, via: None };
     let id = match state.daemon.open(&state.client, "the sandbox's template", |handle| async move { execute(&handle, request).await }).await? {
         // One made before, by this tool or by any other, is the same
         // template: its id is its contents.
@@ -115,7 +115,7 @@ pub async fn make_template(state: &Shared, template: Template) -> Result<String,
     use tools::templates::tag::client::execute::execute as tag;
     use tools::templates::tag::client::request::Frame as Tag;
     use tools::templates::tag::server::response::Frame as Tagged;
-    let request = &Tag { id: id.clone(), tags: tags(), relay: None };
+    let request = &Tag { id: id.clone(), tags: tags(), relay: None, via: None };
     match state.daemon.open(&state.client, "the sandbox's template", |handle| async move { tag(&handle, request).await }).await? {
         Tagged::Tagged => Ok(id),
         Tagged::NotFound => Err("the sandbox's template was made, and is gone".to_string()),
@@ -137,7 +137,7 @@ pub async fn give(state: &Shared, template: &str, agent_template: &str, agent_in
     use tools::tag::client::execute::execute;
     use tools::tag::client::request::Frame as Request;
     use tools::tag::server::response::Frame as Answer;
-    let request = &Request { tool: target::tool(template, Some(&(agent_template.to_string(), agent_index))), tags: tags(), relay: None };
+    let request = &Request { tool: target::tool(template, Some(&(agent_template.to_string(), agent_index))), tags: tags(), relay: None, via: None };
     match state.daemon.open(&state.client, "the sandbox", |handle| async move { execute(&handle, request).await }).await? {
         Answer::Tagged => Ok(()),
         Answer::NotFound => Err("the sandbox was given to the agent, and is gone".to_string()),
@@ -166,7 +166,7 @@ pub async fn names(state: &Shared, agent_template: &str, agent_index: u64) -> Re
     use tools::list::client::request::{Filter, Frame as Request};
     use tools::list::server::response::Frame as Answer;
     let owner = diverge_sdk::daemon::reference::Owner::Agent(target::agent(agent_template, agent_index));
-    let request = &Request { filter: Filter { owners: vec![owner], all_tags: tags(), ..Filter::default() }, arguments: true, count: None, relay: None };
+    let request = &Request { filter: Filter { owners: vec![owner], all_tags: tags(), ..Filter::default() }, arguments: true, count: None, relay: None, via: None };
     let (mut answers, cancel) = state.daemon.open(&state.client, "the agent's sandboxes", |handle| async move { execute(&handle, request).await }).await?;
     let mut found: Vec<(String, Option<String>)> = Vec::new();
     let outcome = loop {
@@ -225,7 +225,7 @@ pub async fn take(state: &Shared, template: &str, agent_template: &str, agent_in
 pub async fn delete_template(state: &Shared, id: &str) {
     use tools::templates::delete::client::execute::execute;
     use tools::templates::delete::client::request::Frame as Request;
-    let request = &Request { id: id.to_string(), relay: None };
+    let request = &Request { id: id.to_string(), relay: None, via: None };
     let _ = state.daemon.open(&state.client, "the sandbox's template", |handle| async move { execute(&handle, request).await }).await;
 }
 

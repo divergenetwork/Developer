@@ -90,6 +90,7 @@ fn request(parameters: &Logs, of: Subject) -> Result<Request, String> {
         count: parameters.count,
         watch: None,
         relay: None,
+        via: None,
     })
 }
 

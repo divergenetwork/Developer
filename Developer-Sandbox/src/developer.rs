@@ -63,7 +63,7 @@ fn read(status: Option<u16>, body: &[u8]) -> Result<Vec<Account>, String> {
 async fn get(developer: &crate::Developer, path: String) -> Result<(Option<u16>, Vec<u8>), String> {
     let handle = Client::new().daemon().await.map_err(|error| format!("the daemon could not be reached: {error}"))?;
     let tool = Tool { template: developer.template.clone(), owner: Owner::Agent(Agent::TemplateIndex { template: developer.agent.clone(), index: developer.index }) };
-    let request = Request { tool, head: Head { method: "GET".to_string(), path, headers: Vec::new() }, relay: None };
+    let request = Request { tool, head: Head { method: "GET".to_string(), path, headers: Vec::new() }, relay: None, via: None };
     let (mut answers, api) = execute(&handle, &request).await.map_err(|error| format!("the Developer tool could not be asked: {error}"))?;
     // The request has no body, and is not served until that is said.
     api.end().await.map_err(|error| format!("the Developer tool could not be asked: {error}"))?;

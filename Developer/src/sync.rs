@@ -130,7 +130,7 @@ fn standing(record: &Record) -> Standing {
 
 /// Ask the daemon of the image `digest` on `provider`: rule 1.
 pub async fn seen(state: &Shared, provider: &Provider, digest: &str) -> Seen {
-    let request = &ImageAsked { provider: identity(provider), digest: digest.to_string(), relay: None };
+    let request = &ImageAsked { provider: identity(provider), digest: digest.to_string(), relay: None, via: None };
     match state.daemon.open(&state.client, "the image", |handle| async move { get_image(&handle, request).await }).await {
         Ok(ImageAnswer::Found(image)) => Seen::Found(Facts { platforms: image.platforms, manifest_platforms: image.manifest_platforms, bytes: image.bytes }),
         Ok(ImageAnswer::NotFound) => Seen::NotFound,
@@ -143,7 +143,7 @@ pub async fn seen(state: &Shared, provider: &Provider, digest: &str) -> Seen {
 /// Ask the daemon what `provider` is: rule 3. `None` where it did not
 /// say.
 pub async fn asked(state: &Shared, provider: &Provider) -> Option<Standing> {
-    let request = &ProviderAsked { identity: diverge_sdk::shared::Identity { issuer: provider.issuer.clone(), subject: provider.subject.clone() }, relay: None };
+    let request = &ProviderAsked { identity: diverge_sdk::shared::Identity { issuer: provider.issuer.clone(), subject: provider.subject.clone() }, relay: None, via: None };
     match state.daemon.open(&state.client, "the provider", |handle| async move { get_provider(&handle, request).await }).await {
         Ok(ProviderAnswer::Found(record)) => Some(standing(&record)),
         Ok(ProviderAnswer::NotFound) => Some(Standing::Down("the daemon has no record of that provider".to_string())),

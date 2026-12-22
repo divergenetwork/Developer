@@ -73,7 +73,7 @@ same namespace works as the same accounts.
 ### 2. Sign a GitHub account in
 
 Have the agent call `add_github_account`. You are sent a request, in
-the viewer or in `diverge run requests listen`, with a page at GitHub
+the viewer or in `diverge run requests list`, with a page at GitHub
 and a code. Open the page, enter the code, and approve. GitHub names
 the application as GitHub CLI, and the sign-in reaches your
 repositories, organizations, gists and workflows.
@@ -225,7 +225,7 @@ sandbox left behind stays on the agent, signed in to nothing.
 
 | what you see | why, and what to do |
 |---|---|
-| `add_github_account` says the request would go to nobody | nobody the agent named exists or is listening. Name yourself in `recipients`, and keep the viewer open or run `diverge run requests listen` |
+| `add_github_account` says the request would go to nobody | nobody the agent named exists, or may be asked. Name yourself in `recipients`, and find the request in the viewer or with `diverge run requests list` |
 | the sign-in was not made in time | the code is good for about fifteen minutes. Have the agent call `add_github_account` again |
 | a sandbox's `gh` is signed out | no account was signed in when the sandbox started. Sign one in, leave the sandbox unused until it stops, and have the agent use it again |
 | a build is killed, or the sandbox stops | the sandbox is too small. Delete it and deploy one with more `extra_memory` and `extra_disk` |

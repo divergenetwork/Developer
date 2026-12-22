@@ -1,7 +1,7 @@
 [package]
 name = "developer"
 publish = false
-version = "1.0.3"
+version = "1.0.4"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true

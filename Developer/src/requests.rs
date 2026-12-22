@@ -19,23 +19,22 @@
 //!    an agent it made, a tool that an agent it made has, or a tool
 //!    it was given by `add_tool`. Any other request this tool hears is
 //!    neither listed to the caller nor answered by it.
-//! 3. **Each call listens anew.** The daemon keeps no list to read: it
-//!    sends what is pending to one that begins to listen, and says
-//!    nothing when that is all. So a call listens, takes what arrives
-//!    until nothing has come for [`QUIET`], or for [`LONGEST`] in all,
-//!    and stops listening.
-//! 4. **One call listens at a time**, since the daemon lets a tool
-//!    listen once: a second call waits for the first.
+//! 3. **Each call lists anew.** The daemon lists what is pending made
+//!    of this tool, then says the list is whole: a call reads it to
+//!    there. A wait keeps the list open, and is told of each request
+//!    as it is made.
+//! 4. **Calls do not wait on one another.** The daemon lists to as
+//!    many as ask, each its own.
 //! 5. **A request has one answer.** One that was answered or withdrawn
 //!    first is not answered again, and that is the tool's error.
 
 use std::time::Duration;
 
 use diverge_sdk::daemon::creator::Creator;
-use diverge_sdk::daemon::endpoints::requests::listen::client::execute::{ExecuteStream, Responder, execute};
-use diverge_sdk::daemon::endpoints::requests::listen::client::request::Frame as Request;
-use diverge_sdk::daemon::endpoints::requests::listen::server::channel_response::Frame as Delivery;
-use diverge_sdk::daemon::endpoints::requests::listen::server::response::{Asked as Heard, Frame as Answer};
+use diverge_sdk::daemon::endpoints::requests::list::client::execute::{ExecuteStream, execute};
+use diverge_sdk::daemon::endpoints::requests::list::client::request::Frame as Request;
+use diverge_sdk::daemon::endpoints::requests::list::server::response::{Frame as Answer, Request as Heard};
+use diverge_sdk::daemon::endpoints::requests::respond;
 use diverge_sdk::daemon::key;
 use futures_util::StreamExt as _;
 use rmcp::model::ContentBlock;
@@ -51,16 +50,6 @@ use crate::state::Shared;
 use crate::target::Reached;
 use crate::instances::At;
 use crate::{message, register, tools};
-
-/// How long nothing must arrive for what is pending to be taken as
-/// all of it: rule 3.
-pub const QUIET: Duration = Duration::from_millis(750);
-
-/// How long a call listens at most: rule 3.
-pub const LONGEST: Duration = Duration::from_secs(5);
-
-/// Rule 4.
-static LISTENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// `list_requests`'s parameters.
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
@@ -138,14 +127,14 @@ async fn mine(state: &Shared, whose: Whose<'_>, maker: &Reached) -> Result<bool,
     }
 }
 
-/// What is taken of a listen: one frame of it, or that it went quiet.
+/// What is taken of a list: one frame of it, or its end.
 enum Taken {
-    /// A request was told, or told again.
+    /// A request is pending, or is pending still.
     Told(Heard),
-    /// The request of this id is wanted no more.
+    /// The request of this id is pending no more.
     Withdrawn(String),
-    /// Nothing more is coming.
-    Quiet,
+    /// The list is whole.
+    Whole,
 }
 
 /// What is pending, kept as each frame is taken: a request told twice
@@ -161,57 +150,60 @@ fn keep(pending: &mut Vec<Heard>, taken: Taken) -> bool {
             pending.retain(|known| known.id.0 != id);
             true
         }
-        Taken::Quiet => false,
+        Taken::Whole => false,
     }
 }
 
-/// Listen, and take what is pending: rule 3. The stream is the
-/// listen, and is kept for as long as an answer may be given on it.
-async fn heard(state: &Shared) -> Result<(Vec<Heard>, ExecuteStream, Responder), String> {
-    let request = &Request { relay: None };
-    let (mut answers, responder) = state.daemon.open(&state.client, "the requests", |handle| async move { execute(&handle, request).await }).await?;
-    let (mut pending, end) = (Vec::new(), Instant::now() + LONGEST);
+/// One frame of a list, as what it tells; an error for a list the
+/// daemon would not make.
+fn taken(frame: Option<Result<Answer, impl std::fmt::Display>>) -> Result<Taken, String> {
+    match frame {
+        Some(Ok(Answer::Added(heard) | Answer::Changed(heard))) => Ok(Taken::Told(heard)),
+        Some(Ok(Answer::Removed(gone))) => Ok(Taken::Withdrawn(gone.id.0)),
+        Some(Ok(Answer::Listed)) => Ok(Taken::Whole),
+        Some(Ok(Answer::Forbidden)) => Err("the daemon does not let this tool list its requests".to_string()),
+        Some(Ok(Answer::Error(error))) => Err(error.0.to_string()),
+        Some(Err(error)) => Err(error.to_string()),
+        None => Err("the daemon ended the list".to_string()),
+    }
+}
+
+/// The list opened, kept open for as long as the stream is.
+async fn opened(state: &Shared) -> Result<(ExecuteStream, diverge_sdk::daemon::client::Cancel), String> {
+    let request = &Request { count: None, relay: None, via: None };
+    state.daemon.open(&state.client, "the requests", |handle| async move { execute(&handle, request).await }).await
+}
+
+/// What is pending made of this tool, read to the list's end: rule 3.
+async fn heard(state: &Shared) -> Result<Vec<Heard>, String> {
+    let (mut answers, cancel) = opened(state).await?;
+    let mut pending = Vec::new();
     let outcome = loop {
-        let taken = match tokio::time::timeout_at(end.min(Instant::now() + QUIET), answers.next()).await {
-            Err(_) | Ok(None) => Taken::Quiet,
-            Ok(Some(Ok(Answer::Request(heard)))) => Taken::Told(heard),
-            Ok(Some(Ok(Answer::Withdrawn(withdrawn)))) => Taken::Withdrawn(withdrawn.id.0),
-            Ok(Some(Ok(Answer::AlreadyOpen))) => break Err("this tool is listening for requests already, on another connection".to_string()),
-            Ok(Some(Ok(Answer::Forbidden))) => break Err("the daemon does not let this tool listen for requests".to_string()),
-            Ok(Some(Ok(Answer::Error(error)))) => break Err(error.0.to_string()),
-            Ok(Some(Err(error))) => break Err(error.to_string()),
-        };
-        if !keep(&mut pending, taken) {
-            break Ok(());
+        match taken(answers.next().await) {
+            Ok(taken) => {
+                if !keep(&mut pending, taken) {
+                    break Ok(pending);
+                }
+            }
+            Err(why) => break Err(format!("the requests could not be listed: {why}")),
         }
     };
-    match outcome {
-        Ok(()) => Ok((pending, answers, responder)),
-        Err(why) => {
-            let _ = responder.cancel().await;
-            Err(format!("the requests could not be heard: {why}"))
-        }
-    }
+    let _ = cancel.cancel().await;
+    outcome
 }
 
 /// What is pending that is `owner`'s, each with who made it: rules 2
 /// and 3.
-async fn pending(state: &Shared, owner: &Owner) -> Result<(Vec<(Heard, Reached)>, ExecuteStream, Responder), String> {
+async fn pending(state: &Shared, owner: &Owner) -> Result<Vec<(Heard, Reached)>, String> {
     let whose = Whose { namespace: register::namespace()?, owner };
-    let (all, answers, responder) = heard(state).await?;
     let mut owned = Vec::new();
-    for heard in all {
+    for heard in heard(state).await? {
         let Some(maker) = maker(&heard.from) else { continue };
-        match mine(state, whose, &maker).await {
-            Ok(true) => owned.push((heard, maker)),
-            Ok(false) => {}
-            Err(why) => {
-                let _ = responder.cancel().await;
-                return Err(why);
-            }
+        if mine(state, whose, &maker).await? {
+            owned.push((heard, maker));
         }
     }
-    Ok((owned, answers, responder))
+    Ok(owned)
 }
 
 /// `list_requests`: a page of the pending requests that what `owner`
@@ -219,11 +211,7 @@ async fn pending(state: &Shared, owner: &Owner) -> Result<(Vec<(Heard, Reached)>
 /// `more_before` and `more_after`. Each has its `id`; `from`, who made
 /// it; and `request`, what it asks, as content blocks. Rules 1 to 4.
 pub async fn list(state: &Shared, owner: &Owner, parameters: List) -> Result<Value, String> {
-    let _one = LISTENING.lock().await;
-    let (mut owned, answers, responder) = pending(state, owner).await?;
-    // Rule 3.
-    let _ = responder.cancel().await;
-    drop(answers);
+    let mut owned = pending(state, owner).await?;
     owned.sort_by(|one, other| one.0.id.0.cmp(&other.0.id.0));
     let asked = Asked { after: parameters.after.as_deref(), before: parameters.before.as_deref(), count: parameters.count };
     let (page, more_before, more_after) = page::cut(owned, asked, |sorted, cursor| page::by_key(sorted, cursor.trim(), |(heard, _)| heard.id.0.as_str()))?;
@@ -234,21 +222,19 @@ pub async fn list(state: &Shared, owner: &Owner, parameters: List) -> Result<Val
 /// `wait_request`: the first pending request that what `owner` owns
 /// made of this tool, and that `from` made where it names one, as soon
 /// as there is one, for `timeout_seconds` at most. One pending already
-/// is answered at once. Rules 1, 2 and 4: the listen is held for the
-/// whole wait, so a call to list or answer waits for it.
+/// is answered at once. Rules 1 to 4: the list is kept open for the
+/// whole wait, and told of each request as it is made.
 pub async fn wait(state: &Shared, owner: &Owner, parameters: Wait) -> Result<Value, String> {
     if !(1..=WAIT_MOST).contains(&parameters.timeout_seconds) {
         return Err(format!("`timeout_seconds` is from 1 to {WAIT_MOST}, and {} is not", parameters.timeout_seconds));
     }
     let whose = Whose { namespace: register::namespace()?, owner };
-    let _one = LISTENING.lock().await;
-    let request = &Request { relay: None };
-    let (mut answers, responder) = state.daemon.open(&state.client, "the requests", |handle| async move { execute(&handle, request).await }).await?;
+    let (mut answers, cancel) = opened(state).await?;
     let end = Instant::now() + Duration::from_secs(parameters.timeout_seconds);
     let outcome = loop {
-        match tokio::time::timeout_at(end, answers.next()).await {
-            Err(_) => break Ok(None),
-            Ok(Some(Ok(Answer::Request(heard)))) => {
+        let Ok(frame) = tokio::time::timeout_at(end, answers.next()).await else { break Ok(None) };
+        match taken(frame) {
+            Ok(Taken::Told(heard)) => {
                 // Rule 2, and `from`.
                 let Some(maker) = maker(&heard.from) else { continue };
                 if parameters.from.as_ref().is_some_and(|from| *from != maker.named()) {
@@ -260,16 +246,12 @@ pub async fn wait(state: &Shared, owner: &Owner, parameters: Wait) -> Result<Val
                     Err(why) => break Err(why),
                 }
             }
-            Ok(Some(Ok(Answer::Withdrawn(_)))) => {}
-            Ok(Some(Ok(Answer::AlreadyOpen))) => break Err("this tool is listening for requests already, on another connection".to_string()),
-            Ok(Some(Ok(Answer::Forbidden))) => break Err("the daemon does not let this tool listen for requests".to_string()),
-            Ok(Some(Ok(Answer::Error(error)))) => break Err(error.0.to_string()),
-            Ok(Some(Err(error))) => break Err(error.to_string()),
-            Ok(None) => break Err("the daemon ended the listen".to_string()),
+            Ok(Taken::Withdrawn(_) | Taken::Whole) => {}
+            Err(why) => break Err(why),
         }
     };
-    let _ = responder.cancel().await;
-    match outcome.map_err(|why| format!("the requests could not be heard: {why}"))? {
+    let _ = cancel.cancel().await;
+    match outcome.map_err(|why| format!("the requests could not be listed: {why}"))? {
         Some((heard, maker)) => Ok(json!({ "request": { "id": heard.id.0, "from": maker.named(), "respondable": heard.respondable, "request": heard.request } })),
         None => Ok(json!({ "request": null, "timed_out": true })),
     }
@@ -279,22 +261,27 @@ pub async fn wait(state: &Shared, owner: &Owner, parameters: Wait) -> Result<Val
 pub async fn answer(state: &Shared, owner: &Owner, parameters: Respond) -> Result<Value, String> {
     let id = parameters.id.trim().to_string();
     let content = message::content(parameters.text, parameters.content)?;
-    let _one = LISTENING.lock().await;
-    let (owned, answers, responder) = pending(state, owner).await?;
-    let answered = match owned.into_iter().find(|(heard, _)| heard.id.0 == id) {
+    let owned = pending(state, owner).await?;
+    let not_pending = || format!("no request {id} that something this agent owns made of this tool is pending: `list_requests` lists the ones that are");
+    let Some((heard, maker)) = owned.into_iter().find(|(heard, _)| heard.id.0 == id) else {
         // Rule 2: one that is not the caller's is as though it were not there.
-        None => Err(format!("no request {id} that something this agent owns made of this tool is pending: `list_requests` lists the ones that are")),
-        Some((heard, _)) if !heard.respondable => Err(format!("the request {id} takes no answer: it stands until whoever asked takes it back")),
-        Some((heard, maker)) => match responder.respond(heard.id, content).await {
-            Ok(Delivery::Delivered) => Ok(json!({ "answered": true, "from": maker.named() })),
-            // Rule 5.
-            Ok(Delivery::NotDelivered) => Err(format!("the request {id} was answered or withdrawn first, and has no second answer")),
-            Err(error) => Err(format!("the answer to the request {id} could not be sent: {error}")),
-        },
+        return Err(not_pending());
     };
-    let _ = responder.cancel().await;
-    drop(answers);
-    answered
+    let not_respondable = || format!("the request {id} takes no answer: it stands until whoever asked takes it back");
+    if !heard.respondable {
+        return Err(not_respondable());
+    }
+    let request = &respond::client::request::Frame { id: heard.id, response: content, relay: None, via: None };
+    let said = state.daemon.open(&state.client, "the answer", |handle| async move { respond::client::execute::execute(&handle, request).await }).await;
+    match said {
+        Ok(respond::server::response::Frame::Responded) => Ok(json!({ "answered": true, "from": maker.named() })),
+        // Rule 5.
+        Ok(respond::server::response::Frame::NotFound) => Err(format!("the request {id} was answered or withdrawn first, and has no second answer")),
+        Ok(respond::server::response::Frame::NotRespondable) => Err(not_respondable()),
+        Ok(respond::server::response::Frame::Forbidden) => Err(format!("the daemon does not let this tool answer the request {id}")),
+        Ok(respond::server::response::Frame::Error(error)) => Err(format!("the answer to the request {id} could not be sent: {}", error.0)),
+        Err(why) => Err(format!("the answer to the request {id} could not be sent: {why}")),
+    }
 }
 
 #[cfg(test)]
@@ -302,7 +289,7 @@ mod tests {
     use super::*;
 
     fn told(id: &str, from: Value) -> Heard {
-        serde_json::from_value(json!({ "id": id, "request": [{ "type": "text", "text": "May I?" }], "respondable": true, "from": from })).expect("a request")
+        serde_json::from_value(json!({ "id": id, "request": [{ "type": "text", "text": "May I?" }], "respondable": true, "from": from, "created": "2026-12-21T00:00:00Z" })).expect("a request")
     }
 
     #[test]
@@ -328,8 +315,8 @@ mod tests {
         assert!(keep(&mut pending, Taken::Withdrawn("r2".to_string())));
         assert!(keep(&mut pending, Taken::Withdrawn("r9".to_string())));
         assert_eq!(pending.iter().map(|heard| heard.id.0.as_str()).collect::<Vec<_>>(), ["r1"]);
-        // Quiet ends the taking.
-        assert!(!keep(&mut pending, Taken::Quiet));
+        // The list's end ends the taking.
+        assert!(!keep(&mut pending, Taken::Whole));
     }
 
     #[test]

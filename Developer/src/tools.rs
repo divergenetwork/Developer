@@ -156,7 +156,7 @@ async fn change(state: &Shared, agent: reference::Agent, id: &str, operation: Op
     use diverge_sdk::daemon::endpoints::agents::edit::client::execute::execute;
     use diverge_sdk::daemon::endpoints::agents::edit::client::request::Frame as Request;
     use diverge_sdk::daemon::endpoints::agents::edit::server::response::{Frame as Answer, ToolRefusal};
-    let request = &Request { agent, patch: vec![operation], relay: None };
+    let request = &Request { agent, patch: vec![operation], relay: None, via: None };
     match state.daemon.open(&state.client, "the agent", |handle| async move { execute(&handle, request).await }).await.map_err(Refused::Failed)? {
         Answer::Edited => Ok(()),
         Answer::PartlyEdited { failed } => Err(match failed.into_iter().find(|failure| failure.template == id).map(|failure| failure.reason) {
@@ -197,7 +197,7 @@ async fn tag(state: &Shared, named: &Named) -> Result<bool, String> {
     use daemon::tag::client::execute::execute;
     use daemon::tag::client::request::Frame as Request;
     use daemon::tag::server::response::Frame as Answer;
-    let request = &Request { tool: reference(named), tags: vec![register::tag()?], relay: None };
+    let request = &Request { tool: reference(named), tags: vec![register::tag()?], relay: None, via: None };
     match state.daemon.open(&state.client, "the tool", |handle| async move { execute(&handle, request).await }).await? {
         Answer::Tagged => Ok(true),
         Answer::NotFound => Ok(false),
@@ -216,7 +216,7 @@ pub async fn read(state: &Shared, named: &Named) -> Result<Option<Listed>, Strin
     use daemon::get::client::execute::execute;
     use daemon::get::client::request::Frame as Request;
     use daemon::get::server::response::Frame as Answer;
-    let request = &Request { tool: reference(named), arguments: true, relay: None };
+    let request = &Request { tool: reference(named), arguments: true, relay: None, via: None };
     match state.daemon.open(&state.client, "the tool", |handle| async move { execute(&handle, request).await }).await? {
         Answer::Found(listed) => Ok(Some(listed)),
         Answer::NotFound => Ok(None),
@@ -244,7 +244,7 @@ pub async fn listed(state: &Shared, named: &[Named]) -> Result<Vec<Listed>, Stri
             },
         })
         .collect();
-    let request = &Request { filter: Filter { tools, ..Filter::default() }, arguments: false, count: None, relay: None };
+    let request = &Request { filter: Filter { tools, ..Filter::default() }, arguments: false, count: None, relay: None, via: None };
     let (mut answers, cancel) = state.daemon.open(&state.client, "the tools", |handle| async move { execute(&handle, request).await }).await?;
     let mut found: Vec<Listed> = Vec::new();
     let same = |one: &Listed, other: &Listed| one.id == other.id && one.owner == other.owner;

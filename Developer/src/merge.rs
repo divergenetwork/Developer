@@ -101,7 +101,7 @@ fn why(answer: Option<Result<Answer, String>>) -> (String, bool) {
 /// Have the daemon merge `images` on `provider`: rule 2. The image
 /// made, or why none was, and whether anything may have moved.
 async fn merged(state: &Shared, provider: &Provider, images: &[Entry]) -> Result<Merged, (String, bool)> {
-    let request = &Request { provider: sync::identity(provider), images: images.iter().map(|entry| Part { digest: entry.digest.clone(), platforms: entry.platforms.clone() }).collect(), relay: None };
+    let request = &Request { provider: sync::identity(provider), images: images.iter().map(|entry| Part { digest: entry.digest.clone(), platforms: entry.platforms.clone() }).collect(), relay: None, via: None };
     let mut answers = state.daemon.open(&state.client, "the merge", |handle| async move { execute(&handle, request).await }).await.map_err(|why| (why, false))?;
     loop {
         match answers.next().await {

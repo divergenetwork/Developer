@@ -89,6 +89,7 @@ fn answered(answer: Answer) -> Result<Value, String> {
         Answer::NoStructuredDecisions => Err("the agent's image takes no structured decisions: `get_image_info` says what an image takes".to_string()),
         Answer::UnsupportedModalities(lacking) => Err(format!("the agent's image does not take every kind of content sent: {}", serde_json::to_value(&lacking).unwrap_or_default())),
         Answer::Forbidden => Err("the daemon does not let this tool message that agent".to_string()),
+        Answer::NotConnected => Err("the daemon holds no connection to this tool for that agent".to_string()),
         Answer::Error(error) => Err(error.0.to_string()),
         // What follows a delivery, to one that watches: this does not.
         Answer::Item(_) | Answer::Dropped => Err("the daemon answered as to one that watches, and the message was not watched".to_string()),
@@ -101,7 +102,7 @@ async fn send(state: &Shared, owner: &Owner, agent: &At, message: Message) -> Re
     let whose = Whose { namespace: register::namespace()?, owner };
     // Rule 1.
     let kept = instances::agent::owned(state, whose, agent).await?;
-    let request = &Request { agent: target::agent(&kept.template, agent.index), message, watch: None, relay: None };
+    let request = &Request { agent: target::agent(&kept.template, agent.index), message, watch: None, relay: None, account: None, via: None };
     let answer = state.daemon.open(&state.client, "the agent", |handle| async move { execute(&handle, request).await }).await?;
     answered(answer).map_err(|why| format!("the message was not delivered to the agent {} of the template {}: {why}", agent.index, kept.template))
 }
@@ -156,7 +157,7 @@ mod tests {
         let instructions = json!([{ "type": "text", "text": "Is it done?" }]);
         let asked: Decision = serde_json::from_value(json!({ "agent": agent, "text": "The build.", "questions": [{ "type": "noul", "id": "done", "instructions": instructions }] })).expect("a decision");
         let message = Message::StructuredDecisions { content: content(asked.text, asked.content).expect("content"), questions: asked.questions };
-        let sent = serde_json::to_value(&Request { agent: target::agent("ab", 0), message, watch: None, relay: None }).expect("JSON");
+        let sent = serde_json::to_value(&Request { agent: target::agent("ab", 0), message, watch: None, relay: None, account: None, via: None }).expect("JSON");
         assert_eq!(sent["type"], json!("structured_decisions"));
         assert_eq!(sent["questions"][0], json!({ "type": "noul", "id": "done", "instructions": instructions }));
         assert_eq!(sent["agent"], json!({ "template": "ab", "index": 0 }));

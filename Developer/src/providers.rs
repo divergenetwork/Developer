@@ -220,9 +220,6 @@ mod tests {
         serde_json::from_value(json!({
             "identity": { "issuer": "https://identity.diverge.network", "subject": "ronald.provider" },
             "direction": "incoming",
-            "announcement": false,
-            "accept_daemons": false,
-            "messageable": false,
             "enabled": enabled,
             "description": "the big one",
             "tags": ["gpu"],

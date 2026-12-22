@@ -514,7 +514,7 @@ dependencies = [
 
 [[package]]
 name = "developer"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -534,7 +534,7 @@ dependencies = [
 
 [[package]]
 name = "developer-sandbox"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "axum",
  "bytes",
@@ -587,9 +587,9 @@ dependencies = [
 
 [[package]]
 name = "diverge-sdk"
-version = "1.0.7"
+version = "1.0.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "005dbac01148394b58d3aca42a332ae8925690141b3c77696bdfbdf82e50dbe0"
+checksum = "464782f85910e50ef0af139955de107d64619835731b8e0eac4b2756817c9cd1"
 dependencies = [
  "aes-gcm",
  "axum",

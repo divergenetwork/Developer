@@ -156,7 +156,7 @@ fn why(answer: Option<Result<Answer, String>>, platforms: &[String]) -> String {
 /// answering what the provider asks where `from` is the client: the
 /// daemon's `images::push`, read to its end. Rules 4 and 6.
 pub async fn pushed<O: OciStore + 'static>(state: &Shared, provider: &Provider, digest: &str, platforms: &[String], from: From, store: Arc<O>) -> Result<Landed, String> {
-    let request = &Request { provider: sync::identity(provider), image: Image { digest: digest.to_string(), references: Vec::new() }, source: from, platforms: platforms.to_vec(), relay: None };
+    let request = &Request { provider: sync::identity(provider), image: Image { digest: digest.to_string(), references: Vec::new() }, source: from, platforms: platforms.to_vec(), relay: None, via: None };
     let mut answers = state
         .daemon
         .open(&state.client, "the push", |handle| {
