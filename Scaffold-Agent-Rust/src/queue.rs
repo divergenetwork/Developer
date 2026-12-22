@@ -19,33 +19,48 @@
 //! 4. **One run, one queue.** [`Queue::open`] numbers the run, and a
 //!    close names the run it closes, so a close that arrives late
 //!    cannot touch the run that came after.
+//! 5. **Decisions have a queue of their own**, [`DECISIONS`], by the
+//!    same rules: a run a structured decision started takes further
+//!    decisions from it. A run has one of the two open, so the other
+//!    kind is refused `closed`, and waits at the proxy for the run's
+//!    end.
 
 use diverge_sdk::container_proxy::inside::agent::run::request::Message;
+use diverge_sdk::shared::containers::structured_decisions::Decision;
 use tokio::sync::Mutex;
 
-/// The queue. Closed to begin with: no run, no queue.
-pub static QUEUE: Queue = Queue { state: Mutex::const_new(State { messages: Vec::new(), closed: true, generation: 0 }) };
+/// The messages waiting for a chat run. Closed to begin with: no run,
+/// no queue.
+pub static QUEUE: Queue<Message> = Queue::new();
+
+/// The decisions waiting for a run a decision started: rule 5.
+pub static DECISIONS: Queue<Decision> = Queue::new();
 
 /// An `/enqueue` after the run closed: nothing was accepted.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Closed;
 
 /// The queue itself.
-pub struct Queue {
-    state: Mutex<State>,
+pub struct Queue<T> {
+    state: Mutex<State<T>>,
 }
 
 /// What the lock protects.
-struct State {
+struct State<T> {
     /// The messages accepted and not yet taken, in order.
-    messages: Vec<Message>,
+    messages: Vec<T>,
     /// Whether the run is over.
     closed: bool,
     /// Which run the queue is: rule 4.
     generation: u64,
 }
 
-impl Queue {
+impl<T> Queue<T> {
+    /// A queue, closed: no run, no queue.
+    pub const fn new() -> Self {
+        Queue { state: Mutex::const_new(State { messages: Vec::new(), closed: true, generation: 0 }) }
+    }
+
     /// The next run's queue: open, and one run on.
     pub async fn open(&self) -> u64 {
         let mut state = self.state.lock().await;
@@ -57,7 +72,7 @@ impl Queue {
 
     /// Accept the messages, behind whatever already waits: rule 1. Or
     /// [`Closed`], rule 3.
-    pub async fn enqueue(&self, messages: Vec<Message>) -> Result<(), Closed> {
+    pub async fn enqueue(&self, messages: Vec<T>) -> Result<(), Closed> {
         let mut state = self.state.lock().await;
         if state.closed {
             return Err(Closed);
@@ -67,7 +82,7 @@ impl Queue {
     }
 
     /// The run's look for more: rule 2.
-    pub async fn take_or_close(&self) -> Option<Vec<Message>> {
+    pub async fn take_or_close(&self) -> Option<Vec<T>> {
         let mut state = self.state.lock().await;
         if state.messages.is_empty() {
             state.closed = true;
@@ -94,11 +109,11 @@ impl Queue {
 /// closed: its own last look, a failure, or its caller gone. `Drop`
 /// cannot wait, so the close runs on a task of its own, which is why
 /// it names its run.
-pub struct CloseOnDrop(pub u64);
+pub struct CloseOnDrop<T: Send + Sync + 'static>(pub &'static Queue<T>, pub u64);
 
-impl Drop for CloseOnDrop {
+impl<T: Send + Sync + 'static> Drop for CloseOnDrop<T> {
     fn drop(&mut self) {
-        tokio::spawn(QUEUE.close(self.0));
+        tokio::spawn(self.0.close(self.1));
     }
 }
 
@@ -109,8 +124,8 @@ mod tests {
     use super::*;
 
     /// A queue of a test's own, closed as [`QUEUE`] begins.
-    fn queue() -> Queue {
-        Queue { state: Mutex::const_new(State { messages: Vec::new(), closed: true, generation: 0 }) }
+    fn queue() -> Queue<Message> {
+        Queue::new()
     }
 
     fn message(key: &str) -> Message {

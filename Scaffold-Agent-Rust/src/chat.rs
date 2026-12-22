@@ -34,7 +34,7 @@ use crate::{daemon, register, tools};
 pub async fn run(state: Shared, claim: Claim, generation: u64, first: Option<Vec<Message>>, out: Out) -> Option<()> {
     // Both held for the run's life: one run at a time, and its queue
     // closed however it ends.
-    let (_claim, _closing) = (claim, CloseOnDrop(generation));
+    let (_claim, _closing) = (claim, CloseOnDrop(&QUEUE, generation));
     let mut calls = 0;
     let mut turn = match first {
         Some(messages) => Some(messages),

@@ -1,15 +1,17 @@
-//! A structured decision's run: a prompt and typed questions, answered
+//! A structured decision's run: prompts and typed questions, answered
 //! with probabilities.
 //!
 //! The rules:
 //!
-//! 1. **The decision is said back first**, as one chunk, before
-//!    anything else: that is the decision taken.
-//! 2. **The answer is one chunk**: for every question, by its id, the
-//!    probabilities and nothing else. The daemon works out the choice
-//!    and the score from them.
-//! 3. **The run ends after the answer.** Nothing is enqueued onto a
-//!    decision's run.
+//! 1. **Each decision is said back first**, as one chunk, before
+//!    anything else of it: that is the decision taken.
+//! 2. **Its answer is one chunk**, under the decision's `key`: for
+//!    every question, by its id, the probabilities and nothing else.
+//!    The daemon works out the choice and the score from them.
+//! 3. **Decisions join the run.** The proxy enqueues further decisions
+//!    while the run goes on ([`DECISIONS`]), and the run takes them
+//!    once it has answered the ones before. Its last look finds none,
+//!    closes the queue in the same step, and the run ends.
 //!
 //! The scaffold reads nothing of the decision and answers every
 //! question evenly. A real agent puts the decision's `content` and
@@ -22,6 +24,7 @@ use rust_decimal::Decimal;
 
 use crate::chunks::Out;
 use crate::claim::Claim;
+use crate::queue::{CloseOnDrop, DECISIONS};
 
 /// One part in `parts`, as a probability.
 fn even(parts: usize) -> Decimal {
@@ -47,15 +50,24 @@ pub fn answers(questions: &[Question]) -> IndexMap<String, Answer> {
         .collect()
 }
 
-/// The run.
-pub async fn run(claim: Claim, decision: Decision, out: Out) -> Option<()> {
-    // Held for the run's life: one run at a time.
-    let _claim = claim;
-    let decisions = answers(&decision.questions);
-    // Rule 1.
-    out.say(AgenticLoopChunk::UserStructuredDecisions(UserStructuredDecisionsChunk { r#type: Default::default(), decision, meta: None })).await?;
-    // Rule 2.
-    out.say(AgenticLoopChunk::StructuredDecisionsResponse(StructuredDecisionsResponseChunk { r#type: Default::default(), decisions, meta: None })).await
+/// The run. `generation` is the run's number, from
+/// [`DECISIONS.open`](crate::queue::Queue::open).
+pub async fn run(claim: Claim, generation: u64, decision: Decision, out: Out) -> Option<()> {
+    // Held for the run's life: one run at a time, and the queue closed
+    // however it ends.
+    let (_claim, _closing) = (claim, CloseOnDrop(&DECISIONS, generation));
+    let mut taken = vec![decision];
+    loop {
+        for decision in taken {
+            let (key, decisions) = (decision.key.clone(), answers(&decision.questions));
+            // Rule 1.
+            out.say(AgenticLoopChunk::UserStructuredDecisions(UserStructuredDecisionsChunk { r#type: Default::default(), decision, meta: None })).await?;
+            // Rule 2.
+            out.say(AgenticLoopChunk::StructuredDecisionsResponse(StructuredDecisionsResponseChunk { r#type: Default::default(), key: Some(key), decisions, meta: None })).await?;
+        }
+        // Rule 3: the last look, or the decisions that joined.
+        taken = DECISIONS.take_or_close().await?;
+    }
 }
 
 #[cfg(test)]

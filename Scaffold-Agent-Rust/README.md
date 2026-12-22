@@ -11,7 +11,7 @@ with fixed words, and does once each thing an agent can do.
 | A run | `POST /run`, answered as a stream of chunks; one at a time | `src/run.rs`, `src/claim.rs` |
 | Chat | every message said back, then answered | `src/chat.rs` |
 | Messages mid-run | `POST /enqueue`, taken as one more turn | `src/run.rs`, `src/queue.rs` |
-| Structured decisions | every question answered with probabilities | `src/decision.rs` |
+| Structured decisions | every question answered with probabilities, each decision under its `key`; more taken by `POST /enqueue` mid-run | `src/decision.rs`, `src/queue.rs` |
 | A run of its own | asked for with the word `later` | `src/chat.rs` |
 | Tools | the ones it is served, listed, and one called | `src/tools.rs` |
 | Databases | a count of its own, and one shared by its image | `src/store.rs` |
@@ -130,7 +130,8 @@ curl -sS -N -X POST http://127.0.0.1:18080/run -H 'Content-Type: application/jso
   -d '{"type":"structured_decisions","key":"d1","content":[{"type":"text","text":"Ship it?"}],"questions":[{"type":"noul","id":"ship","instructions":[]}]}'
 ```
 
-The second answers two chunks: the decision said back, and the answer.
+The second answers two chunks: the decision said back, and the answer
+under its `key`.
 
 What needs the proxy is not there on your machine: the tools, the
 databases, the daemon, a run of its own. A chat run says each of those

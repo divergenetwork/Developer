@@ -19,7 +19,7 @@ use tokio::sync::mpsc;
 
 use crate::chunks::{Out, notification};
 use crate::claim::Claim;
-use crate::queue::QUEUE;
+use crate::queue::{DECISIONS, QUEUE};
 use crate::state::Shared;
 use crate::{chat, decision, register};
 
@@ -42,7 +42,7 @@ fn empty(messages: &[Message]) -> bool {
 /// | `type` | the run |
 /// |---|---|
 /// | `chat` | messages, answered: [`chat`] |
-/// | `structured_decisions` | one decision, answered with probabilities: [`decision`] |
+/// | `structured_decisions` | decisions, answered with probabilities: [`decision`] |
 /// | `autonomous` | nothing handed: a run the agent asked for itself, also [`chat`] |
 ///
 /// The rules:
@@ -80,7 +80,7 @@ pub async fn run(State(state): State<Shared>, Json(request): Json<Request>) -> R
     let work = match request {
         Request::Chat { messages } => tokio::spawn(chat::run(state, claim, QUEUE.open().await, Some(messages), Out(sender))),
         Request::Autonomous => tokio::spawn(chat::run(state, claim, QUEUE.open().await, None, Out(sender))),
-        Request::StructuredDecisions(decision) => tokio::spawn(decision::run(claim, decision, Out(sender))),
+        Request::StructuredDecisions(decision) => tokio::spawn(decision::run(claim, DECISIONS.open().await, decision, Out(sender))),
     };
     // Rule 5: a run that panicked says so, and its stream ends.
     tokio::spawn(async move {
@@ -92,21 +92,28 @@ pub async fn run(State(state): State<Shared>, Json(request): Json<Request>) -> R
     Ok(Sse::new(futures_util::stream::unfold(receiver, |mut receiver| async move { receiver.recv().await.map(|chunk| (Ok(event(&chunk)), receiver)) })))
 }
 
-/// `POST /enqueue`: messages for the run in progress, answered at
-/// once. The rules:
+/// `POST /enqueue`: messages for the chat run in progress, or one
+/// decision for the decision run in progress, answered at once. The
+/// rules:
 ///
 /// 1. Messages the agent will not take are `400`, none accepted.
-/// 2. `204` is every message accepted: the run takes them when it has
-///    finished the turn it is on.
-/// 3. A run that has taken its last look, or no run at all, is
-///    `409 {"kind":"closed"}`, none accepted: the proxy keeps them,
-///    and starts the next run on them.
+/// 2. `204` is everything accepted: the run takes it when it has
+///    finished what it is on.
+/// 3. A run that has taken its last look, a run of the other kind, or
+///    no run at all, is `409 {"kind":"closed"}`, nothing accepted: the
+///    proxy keeps it, and starts the next run on it.
 pub async fn enqueue(Json(request): Json<enqueue::request::Request>) -> Result<StatusCode, Refusal> {
-    // Rule 1.
-    if empty(&request.messages) {
-        return Err(refused(StatusCode::BAD_REQUEST, "content", "a message needs content"));
-    }
-    match QUEUE.enqueue(request.messages).await {
+    let accepted = match request {
+        enqueue::request::Request::Chat { messages } => {
+            // Rule 1.
+            if empty(&messages) {
+                return Err(refused(StatusCode::BAD_REQUEST, "content", "a message needs content"));
+            }
+            QUEUE.enqueue(messages).await
+        }
+        enqueue::request::Request::StructuredDecisions(decision) => DECISIONS.enqueue(vec![decision]).await,
+    };
+    match accepted {
         // Rule 2.
         Ok(()) => Ok(StatusCode::NO_CONTENT),
         // Rule 3.
