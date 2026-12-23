@@ -188,7 +188,7 @@ async fn tag(state: &Shared, compartment: &Compartment) -> Result<bool, String> 
     use daemon::tag::client::execute::execute;
     use daemon::tag::client::request::Frame as Request;
     use daemon::tag::server::response::Frame as Answer;
-    let request = &Request { compartment: compartment.clone(), tags: vec![register::tag()?], relay: None, via: None };
+    let request = &Request { compartment: compartment.clone(), tags: vec![register::tag()?], relay: None };
     match state.daemon.open(&state.client, "the database", |handle| async move { execute(&handle, request).await }).await? {
         Answer::Tagged => Ok(true),
         Answer::NotFound => Ok(false),
@@ -202,7 +202,7 @@ async fn read(state: &Shared, compartment: &Compartment) -> Result<Option<daemon
     use daemon::get::client::execute::execute;
     use daemon::get::client::request::Frame as Request;
     use daemon::get::server::response::Frame as Answer;
-    let request = &Request { compartment: compartment.clone(), relay: None, via: None };
+    let request = &Request { compartment: compartment.clone(), relay: None };
     match state.daemon.open(&state.client, "the database", |handle| async move { execute(&handle, request).await }).await? {
         Answer::Found(listed) => Ok(Some(listed)),
         Answer::NotFound => Ok(None),
@@ -230,7 +230,7 @@ async fn connect(state: &Shared, compartment: &Compartment) -> Result<(tokio_pos
     use daemon::connect::client::execute::execute;
     use daemon::connect::client::request::Frame as Request;
     use daemon::connect::server::response::Frame as Answer;
-    let request = &Request { compartment: compartment.clone(), relay: None, via: None };
+    let request = &Request { compartment: compartment.clone(), relay: None };
     let (answers, connection) = state.daemon.open(&state.client, "the database", |handle| async move { execute(&handle, request).await }).await?;
     let inward = answers.map(|answer| match answer {
         Ok(Answer::Bytes(bytes)) => Ok(bytes),
@@ -406,7 +406,7 @@ pub async fn delete(state: &Shared, owner: &Owner, parameters: Delete) -> Result
     use daemon::delete::client::request::Frame as Request;
     use daemon::delete::server::response::Frame as Answer;
     let (reached, compartment) = reach(state, owner, &parameters.database).await?;
-    let (scope, request) = (parameters.database.scope, &Request { compartment, relay: None, via: None });
+    let (scope, request) = (parameters.database.scope, &Request { compartment, relay: None });
     let what = format!("the `{}` database of {}", scope.word(), reached.called());
     match state.daemon.open(&state.client, "the database", |handle| async move { execute(&handle, request).await }).await? {
         Answer::Deleted => Ok(json!({ "deleted": true })),

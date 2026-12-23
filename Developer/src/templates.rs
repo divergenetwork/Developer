@@ -212,7 +212,7 @@ macro_rules! family {
                 use daemon::create::client::request::Frame as Request;
                 use daemon::create::server::response::Frame as Answer;
                 let what = KIND.called();
-                let request = &Request { template, relay: None, via: None };
+                let request = &Request { template, relay: None };
                 let (id, created) = match state.daemon.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await? {
                     Answer::Created(id) => (id, true),
                     Answer::Exists(id) => (id, false),
@@ -222,7 +222,7 @@ macro_rules! family {
                 use daemon::tag::client::execute::execute as tag;
                 use daemon::tag::client::request::Frame as Tag;
                 use daemon::tag::server::response::Frame as Tagged;
-                let request = &Tag { id: id.clone(), tags: vec![register::tag()?], relay: None, via: None };
+                let request = &Tag { id: id.clone(), tags: vec![register::tag()?], relay: None };
                 match state.daemon.open(&state.client, what, |handle| async move { tag(&handle, request).await }).await? {
                     Tagged::Tagged => Ok((id, created)),
                     Tagged::NotFound => Err(format!("the {what} was made, and is gone")),
@@ -238,7 +238,7 @@ macro_rules! family {
                 use daemon::get::client::request::Frame as Request;
                 use daemon::get::server::response::Frame as Answer;
                 let what = KIND.called();
-                let request = &Request { id: id.to_string(), arguments: true, relay: None, via: None };
+                let request = &Request { id: id.to_string(), arguments: true, relay: None };
                 match state.daemon.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await? {
                     Answer::Found(listed) => Ok(Some(listed)),
                     Answer::NotFound => Ok(None),
@@ -257,7 +257,7 @@ macro_rules! family {
                     return Ok(Vec::new());
                 }
                 let what = KIND.called();
-                let request = &Request { filter: Filter { ids: ids.to_vec(), ..Filter::default() }, arguments: false, count: None, relay: None, via: None };
+                let request = &Request { filter: Filter { ids: ids.to_vec(), ..Filter::default() }, arguments: false, count: None, relay: None };
                 let (mut answers, cancel) = state.daemon.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await?;
                 let mut found: Vec<daemon::list::server::response::Listed> = Vec::new();
                 let outcome = loop {
@@ -284,7 +284,7 @@ macro_rules! family {
                 use daemon::delete::client::request::Frame as Request;
                 use daemon::delete::server::response::Frame as Answer;
                 let what = KIND.called();
-                let request = &Request { id: id.to_string(), relay: None, via: None };
+                let request = &Request { id: id.to_string(), relay: None };
                 match state.daemon.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await? {
                     Answer::Deleted | Answer::NotFound => Ok(Deleted::Gone),
                     Answer::InUse => Ok(Deleted::InUse),

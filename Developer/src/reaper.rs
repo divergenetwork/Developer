@@ -115,7 +115,7 @@ async fn run(state: &Shared) {
     };
     // Rule 4. Where the list cannot be opened, the interval alone is
     // what tries again.
-    let request = &Request { filter: Filter { all_tags: vec![sandbox::TAG.to_string()], ..Filter::default() }, arguments: false, count: None, relay: None, via: None };
+    let request = &Request { filter: Filter { all_tags: vec![sandbox::TAG.to_string()], ..Filter::default() }, arguments: false, count: None, relay: None };
     let mut held = state.daemon.open(&state.client, "this tool's sandboxes", |handle| async move { execute(&handle, request).await }).await.ok();
     loop {
         let Ok(owed) = state.store.owed(&state.client, namespace, &owner).await else {

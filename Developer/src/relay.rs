@@ -109,7 +109,7 @@ impl Asks for Sandbox {
             Some(body) => vec![("content-type".to_string(), "application/json".to_string()), ("content-length".to_string(), body.len().to_string())],
             None => Vec::new(),
         };
-        let request = &Request { tool: crate::target::tool(&self.template, Some(&self.agent)), head: Head { method: method.to_string(), path, headers }, relay: None, via: None };
+        let request = &Request { tool: crate::target::tool(&self.template, Some(&self.agent)), head: Head { method: method.to_string(), path, headers }, relay: None };
         let (mut answers, api) = self.state.daemon.open(&self.state.client, "the sandbox", |handle| async move { execute(&handle, request).await }).await?;
         let unsent = |error| format!("the sandbox could not be asked: {error}");
         if let Some(body) = &body {

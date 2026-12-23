@@ -126,7 +126,7 @@ fn done(answer: Result<Answer, String>) -> Result<(), String> {
 /// Have the daemon delete the image `digest` from `provider`, or only
 /// `platforms` of it.
 async fn deleted(state: &Shared, provider: &Provider, digest: &str, platforms: &[String]) -> Result<(), String> {
-    let request = &Request { provider: sync::identity(provider), digest: digest.to_string(), platforms: platforms.to_vec(), relay: None, via: None };
+    let request = &Request { provider: sync::identity(provider), digest: digest.to_string(), platforms: platforms.to_vec(), relay: None };
     done(state.daemon.open(&state.client, "the deletion", |handle| async move { execute(&handle, request).await }).await)
 }
 

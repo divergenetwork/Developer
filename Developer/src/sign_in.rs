@@ -95,7 +95,7 @@ pub async fn add(state: &Shared, parameters: Add) -> Result<Value, String> {
     // Rule 4.
     let seconds = parameters.timeout_seconds.map_or(device.expires_in, |asked| asked.min(device.expires_in));
     // Rule 2.
-    let request = &Request { request: vec![ContentBlock::text(asked(&device.verification_uri, &device.user_code, device.expires_in / 60))], to: parameters.recipients.map_or(To::All, To::Only), respondable: false, relay: None, via: None };
+    let request = &Request { request: vec![ContentBlock::text(asked(&device.verification_uri, &device.user_code, device.expires_in / 60))], to: parameters.recipients.map_or(To::All, To::Only), respondable: false, relay: None };
     let (mut answers, withdraw) = state.daemon.open(&state.client, "the request to sign in", |handle| async move { execute(&handle, request).await }).await?;
     made(&mut answers).await?;
     // Rule 3.

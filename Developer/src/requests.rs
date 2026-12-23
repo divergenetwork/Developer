@@ -170,7 +170,7 @@ fn taken(frame: Option<Result<Answer, impl std::fmt::Display>>) -> Result<Taken,
 
 /// The list opened, kept open for as long as the stream is.
 async fn opened(state: &Shared) -> Result<(ExecuteStream, diverge_sdk::daemon::client::Cancel), String> {
-    let request = &Request { count: None, relay: None, via: None };
+    let request = &Request { count: None, relay: None };
     state.daemon.open(&state.client, "the requests", |handle| async move { execute(&handle, request).await }).await
 }
 
@@ -271,7 +271,7 @@ pub async fn answer(state: &Shared, owner: &Owner, parameters: Respond) -> Resul
     if !heard.respondable {
         return Err(not_respondable());
     }
-    let request = &respond::client::request::Frame { id: heard.id, response: content, relay: None, via: None };
+    let request = &respond::client::request::Frame { id: heard.id, response: content, relay: None };
     let said = state.daemon.open(&state.client, "the answer", |handle| async move { respond::client::execute::execute(&handle, request).await }).await;
     match said {
         Ok(respond::server::response::Frame::Responded) => Ok(json!({ "answered": true, "from": maker.named() })),

@@ -16,7 +16,7 @@
 //!    content sent, refuses the message, and the answer says which.
 
 use diverge_sdk::daemon::endpoints::agents::message::client::execute::execute;
-use diverge_sdk::daemon::endpoints::agents::message::client::request::{Frame as Request, Message};
+use diverge_sdk::daemon::endpoints::agents::message::client::request::{Frame as Request, Message, Recipient};
 use diverge_sdk::daemon::endpoints::agents::message::server::response::Frame as Answer;
 use diverge_sdk::shared::containers::structured_decisions::Question;
 use rmcp::model::ContentBlock;
@@ -102,7 +102,7 @@ async fn send(state: &Shared, owner: &Owner, agent: &At, message: Message) -> Re
     let whose = Whose { namespace: register::namespace()?, owner };
     // Rule 1.
     let kept = instances::agent::owned(state, whose, agent).await?;
-    let request = &Request { agent: target::agent(&kept.template, agent.index), message, watch: None, relay: None, account: None, via: None };
+    let request = &Request { agent: Recipient::Here(target::agent(&kept.template, agent.index)), message, watch: None, relay: None, account: None };
     let answer = state.daemon.open(&state.client, "the agent", |handle| async move { execute(&handle, request).await }).await?;
     answered(answer).map_err(|why| format!("the message was not delivered to the agent {} of the template {}: {why}", agent.index, kept.template))
 }
@@ -157,7 +157,7 @@ mod tests {
         let instructions = json!([{ "type": "text", "text": "Is it done?" }]);
         let asked: Decision = serde_json::from_value(json!({ "agent": agent, "text": "The build.", "questions": [{ "type": "noul", "id": "done", "instructions": instructions }] })).expect("a decision");
         let message = Message::StructuredDecisions { content: content(asked.text, asked.content).expect("content"), questions: asked.questions };
-        let sent = serde_json::to_value(&Request { agent: target::agent("ab", 0), message, watch: None, relay: None, account: None, via: None }).expect("JSON");
+        let sent = serde_json::to_value(&Request { agent: Recipient::Here(target::agent("ab", 0)), message, watch: None, relay: None, account: None }).expect("JSON");
         assert_eq!(sent["type"], json!("structured_decisions"));
         assert_eq!(sent["questions"][0], json!({ "type": "noul", "id": "done", "instructions": instructions }));
         assert_eq!(sent["agent"], json!({ "template": "ab", "index": 0 }));

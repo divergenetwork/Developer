@@ -571,7 +571,7 @@ macro_rules! counted {
     ($state:expr, $family:ident, $count:ident, $member:ident, $reference:expr) => {{
         use daemon::$family::$count::client::execute::execute;
         use daemon::$family::$count::client::request::Frame as Request;
-        let request = &Request { $member: $reference, relay: None, via: None };
+        let request = &Request { $member: $reference, relay: None };
         read($state.daemon.open(&$state.client, "the usage", |handle| async move { execute(&handle, request).await }).await)
     }};
 }
@@ -592,7 +592,7 @@ async fn run(state: Shared, id: i64, reached: Reached) {
     // long as something else keeps this tool's container up.
     let mut held = match register::tag() {
         Ok(tag) => {
-            let request = &Held { filter: Filter { all_tags: vec![tag], ..Filter::default() }, arguments: false, count: None, relay: None, via: None };
+            let request = &Held { filter: Filter { all_tags: vec![tag], ..Filter::default() }, arguments: false, count: None, relay: None };
             state.daemon.open(&state.client, "this tool's tools", |handle| async move { execute(&handle, request).await }).await.ok()
         }
         Err(_) => None,

@@ -76,7 +76,7 @@ fn answered(part: Part, mut document: Value, digest: &str, platforms: &[String])
 /// The document of the image `digest`, whole, as JSON, and the
 /// platforms it was found for: rules 3 and 4.
 pub async fn document(state: &Shared, digest: &str, references: Vec<Reference>) -> Result<(Value, Vec<String>), String> {
-    let request = &Request { image: Image { digest: digest.to_string(), references }, platforms: None, ignore: Vec::new(), relay: None, via: None };
+    let request = &Request { image: Image { digest: digest.to_string(), references }, platforms: None, ignore: Vec::new(), relay: None };
     // A refusal is an answer, and is not asked for twice.
     let reading = state
         .daemon

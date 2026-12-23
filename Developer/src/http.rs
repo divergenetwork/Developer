@@ -197,7 +197,7 @@ macro_rules! send {
         use daemon::$family::$door::client::execute::execute;
         use daemon::$family::$door::client::request::Frame as Request;
         use daemon::$family::$door::server::response::Frame as Answer;
-        let request = &Request { $member: $reference, head: $head, relay: None, via: None };
+        let request = &Request { $member: $reference, head: $head, relay: None };
         let (mut answers, sending) = $state.daemon.open(&$state.client, "the tool", |handle| async move { execute(&handle, request).await }).await?;
         let unsent = |error| format!("the request could not be sent: {error}");
         if let Some(body) = &$body {

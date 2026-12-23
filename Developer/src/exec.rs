@@ -140,7 +140,7 @@ macro_rules! run {
         use daemon::$family::exec::client::execute::execute;
         use daemon::$family::exec::client::request::Frame as Request;
         use daemon::$family::exec::server::response::Frame as Answer;
-        let request = &Request { $member: $reference, command: $command, relay: None, via: None };
+        let request = &Request { $member: $reference, command: $command, relay: None };
         let (mut answers, cancel) = $state.daemon.open(&$state.client, "the command", |handle| async move { execute(&handle, request).await }).await?;
         let (mut out, mut err) = (Kept::default(), Kept::default());
         let ended = loop {
