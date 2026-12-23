@@ -16,7 +16,7 @@ Nothing was run. This is from reading the source on 2026-12-09.
 
 - The identity tool keeps accounts in its template's database: 8 MCP tools and 3 API routes.
 - The registry tool has 23 MCP tools over `registry.diverge.network`, and keeps no account.
-- The registry tool asks the identity tool's API for a token, through the daemon. It asks one tool
+- The registry tool asks the identity tool's API for a token, through the civilization. It asks one tool
   only: the **dependency** template of the pinned digest, its own namespace, no extras, no provider.
 - Pinned by digest: `IDENTITY_DIGEST` in `Registry-Diverge-Network/src/auth.rs:52`. The template id
   for `my-team` is also in a unit test (`auth.rs:242`) and in the registry tool's `DIVERGE.md`.
@@ -59,7 +59,7 @@ Use a namespace made for the test, as `devtest-<random>`, and one test account (
 7. `set_account_username`: a bad name, a taken name, and an account that has one, each refused. The
    success, once, on a fresh account.
 8. `add_identity` with one fixed name, twice: the login that makes, then the one that replaces. A
-   bad `name` and an account with no username refused. `list_identities`: `on_daemon` true.
+   bad `name` and an account with no username refused. `list_identities`: `on_civilization` true.
    `list_refresh_tokens`, then `delete_refresh_token` twice: true, then false.
 9. The API, as a tool: `fetch`, `surface: api`, `GET /api/accounts`; both token routes with
    `answer: shape`; an unknown account and an unknown username, 404.
@@ -81,7 +81,7 @@ Use a namespace made for the test, as `devtest-<random>`, and one test account (
 2. As nobody, `call_tool` each of the ten reads on a public repository. Refused: `page: 0`,
    `count: 0`, a name with `/`, a private repository.
 3. No identity tool: a second puppet declares Dr with a namespace nothing else uses.
-   `create_repository` answers that the daemon has no identity tool to ask.
+   `create_repository` answers that the civilization has no identity tool to ask.
 4. An account the identity tool does not keep: the 404, said. `a/b` as `account`: refused.
 5. With the account signed in and named (identity steps 5 and 7): `create_repository`, private;
    `set_repository_visibility`; `add_publisher` (ids from `gh api` in the sandbox),
@@ -110,7 +110,7 @@ None. A puppet is the agent that declares both tools, and Developer is the tool 
 - **Gives a fresh account** for the success of `set_account_username`: once for each time that is
   to be seen. A username is for good.
 - **Denies a sign-in** at the issuer, once, for "the sign-in was denied".
-- **Says which providers are safe.** `add_identity` signs an identity in on the daemon's host.
+- **Says which providers are safe.** `add_identity` signs an identity in on the civilization's host.
 
 ## What is not tested, and why
 
@@ -120,13 +120,13 @@ Each is under "What no toolset here does" in `TOOLS.md`.
   held or signed in as another subject. *Make a vendor fail on demand.* The unit tests cover what
   is said of each.
 - **A token renewed by exactly one of many callers.** What the issuer was sent is not seen.
-- **`Forbidden` and `NoApi`** from the daemon, and a dead connection dialled again. *Make the
-  daemon or a provider fail.* So is a provider with no Store, or none that uses the registry.
-- **An account or an agent calling the API.** *Be a caller the daemon cannot produce.* The program
+- **`Forbidden` and `NoApi`** from the civilization, and a dead connection dialled again. *Make the
+  civilization or a provider fail.* So is a provider with no Store, or none that uses the registry.
+- **An account or an agent calling the API.** *Be a caller the civilization cannot produce.* The program
   admits every caller that is not the public alike (`api.rs:71-79`), so a tool stands for them.
 - **The released identity tool's log and database**, where only a puppet declares it. *Read a
   released tool that only a puppet declares.* Its emptied database stays.
-- **Undoing** the username, and the identity left on the daemon's host. *Undo what a test did
+- **Undoing** the username, and the identity left on the civilization's host. *Undo what a test did
   outside Diverge.* One fixed identity name keeps that to one.
 - **Another platform** than the sandbox's. The release workflow builds both.
 
@@ -146,4 +146,4 @@ Each is under "What no toolset here does" in `TOOLS.md`.
 - **A sandbox digest is not the released one.** The registry tool that is tested pins another
   identity digest than the one that is released. Step 11 is what tests the released pair.
 - **A declaration with a provider, a mount or extra memory is another tool**, and the registry
-  tool answers only that the daemon has no identity tool (`auth.rs:190`).
+  tool answers only that the civilization has no identity tool (`auth.rs:190`).

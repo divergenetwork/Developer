@@ -9,10 +9,10 @@ a tool has.
 |---|---|---|
 | Arguments | one setting, `greeting`, checked at registration | `src/arguments.rs` |
 | Registration | `POST /register`, once; the permissions it asks for | `src/register.rs` |
-| MCP tools | `hello`, `greetings`, `daemon_version` | `src/mcp.rs` |
-| The caller | who the daemon says is calling, on a tool call and on a request | `src/caller.rs` |
+| MCP tools | `hello`, `greetings`, `civilization_version` | `src/mcp.rs` |
+| The caller | who the civilization says is calling, on a tool call and on a request | `src/caller.rs` |
 | Database | the greetings, in the tool's own Postgres | `src/store.rs` |
-| The daemon | its version, asked through the proxy | `src/daemon.rs` |
+| The civilization | its version, asked through the proxy | `src/civilization.rs` |
 | Frontend | a page that lists the greetings and adds one | `src/frontend.rs`, `src/page.html` |
 | API | `GET` and `POST /api/greetings` | `src/api.rs` |
 | The image | what it says of itself, and how it is built | `.diverge/DIVERGE.md`, `Containerfile` |
@@ -111,7 +111,7 @@ curl -sS -i -X POST http://127.0.0.1:18080/register -H 'Content-Type: applicatio
 schema refuses are `400`, with why. The tools list over `/mcp`.
 
 What needs the proxy is not there on your machine: the database and
-the daemon. A call of `daemon_version` fails saying so at once, and a
+the civilization. A call of `civilization_version` fails saying so at once, and a
 call of `hello` once the database's connection has timed out. Those
 are tested in Diverge.
 
@@ -126,10 +126,10 @@ prints.
 - **Arguments are checked at `/register`, and nowhere else.** What a
   refusal says is what a person reads as the start error.
 - **Nothing of the proxy's is touched before it is needed.** The
-  database and the daemon are reached on first use.
+  database and the civilization are reached on first use.
 - **No MCP session ends for being idle.** Both of the MCP library's
   session timeouts are off: see `serve` in `src/main.rs`.
-- **The caller is the one the daemon attests**, never one a request
+- **The caller is the one the civilization attests**, never one a request
   claims.
 - **The SDK is one exact version.** It is the version of Diverge the
   image is built for.

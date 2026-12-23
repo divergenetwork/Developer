@@ -4,7 +4,7 @@ The running list of the tools Developer was to gain, as each was decided. Where 
 is [`NEW_TOOLS_INIT.md`](NEW_TOOLS_INIT.md).
 
 **All 37 are built**: see [As built](#as-built) for what was settled in the
-building. None has been run against a daemon.
+building. None has been run against a civilization.
 
 A template and what is made from it are made separately: first the template, then an instance
 of it.
@@ -51,7 +51,7 @@ of it.
 
 - Every list is paged with `after`, `before` and `count`.
 - Standalone tools and dependency tools are separate. A dependency tool is not made here and
-  has no template or instance of its own to make: an agent declares it, and the daemon runs it.
+  has no template or instance of its own to make: an agent declares it, and the civilization runs it.
   It is named by its template's id and its owner.
 - Nothing deletes a dependency tool: it goes when no agent declares it any more.
 - `list_dependency_tools` may name an agent, which the caller must own. It then lists only that
@@ -64,13 +64,13 @@ of it.
 - `api_request` and `frontend_request` name the tool, a standalone tool by its template and
   index or a dependency tool by its template and its owner, and then the request as curl would:
   `method`, `path`, `headers`, `body`. Each answers the status, the headers and the body.
-- They are plain HTTP. A WebSocket is not supported yet, and gRPC cannot be: the daemon carries
+- They are plain HTTP. A WebSocket is not supported yet, and gRPC cannot be: the civilization carries
   a status, headers and a body to a tool, and no trailers.
 - The three `get_image_` tools read one image's `DIVERGE.md`, by its digest. It is three tools
   because the schema and the text are long: `get_image_info` answers everything else it states.
 - They are for any image, and not only one the calling agent owns. Everything else here is for
   what the caller owns.
-- `logs` is the daemon's own `logs` request, member for member: `of`, `logs_index_from`,
+- `logs` is the civilization's own `logs` request, member for member: `of`, `logs_index_from`,
   `logs_index_to`, `created_from`, `created_to`, `include` or `exclude`, `last` and `count`. It
   has no `watch`. `of` is required, and names something the caller owns.
 - **A dependency tool is the caller's where it is attached to an agent the caller owns**, whenever
@@ -86,7 +86,7 @@ of it.
   result is put beside the new tables, and a second query moves it into them.
 - `list_requests` and `answer_request` are for the requests made **by** something the caller
   owns, by the same ownership as everything here, and for no other request.
-- As the daemon stands, a request is told only to whom it was made of. So Developer hears, and
+- As the civilization stands, a request is told only to whom it was made of. So Developer hears, and
   can answer, a request of an owned thing only where that thing made it of Developer too, among
   whom it asked. One made of a person alone is seen in its maker's log, and is not Developer's
   to answer.
@@ -107,7 +107,7 @@ What the building settled, beyond the decisions above. The tool's own document,
   `developer-` and the first sixteen characters of its own template's id, and holds its grants
   over that tag.
 - To tag a dependency tool or a database, which it never made, it holds leave to put that tag on
-  any agent, tool, template, dependency tool and database on the daemon. That is wide. Its own
+  any agent, tool, template, dependency tool and database on the civilization. That is wide. Its own
   check of whose a thing is, made before every tagging, is what stands between a caller and what
   is not the caller's.
 
@@ -115,8 +115,8 @@ What the building settled, beyond the decisions above. The tool's own document,
 
 - Kept in one table, `made`, in the image's database, beside `sandboxes` and `images`.
 - A template is named by its content, so two agents may own the same one. It is deleted from the
-  daemon only by its last owner, and only where Developer created it.
-- An instance always has a name: the one given, or one Developer makes up. The daemon answers a
+  civilization only by its last owner, and only where Developer created it.
+- An instance always has a name: the one given, or one Developer makes up. The civilization answers a
   creation with no index, so each is made under its name, tagged, and read back by it.
 - A making that died part way is deleted at the next list.
 - The caller owns itself for `attach_`, `detach_` and `get_agent_instance_self` only.
@@ -124,7 +124,7 @@ What the building settled, beyond the decisions above. The tool's own document,
 
 **How a thing is named**
 
-- `exec`, `logs`, the request tools and the database tools name a thing as the daemon's `logs`
+- `exec`, `logs`, the request tools and the database tools name a thing as the civilization's `logs`
   does: `{"type": "agent" | "standalone_tool" | "dependency_tool", "template", …}`, with `index`,
   or with `owner` for a dependency tool.
 - The member that carries it is `in` for `exec`, `tool` for the two HTTP tools, and `of` for
@@ -162,14 +162,14 @@ What the building settled, beyond the decisions above. The tool's own document,
 
 - Five more tools: `start_usage_tracker`, `stop_usage_tracker`, `get_usage_tracker`,
   `list_usage_trackers` and `list_usage_samples`. Developer has 57.
-- A tracker asks the daemon for the memory and the disk of one thing the caller owns, every 5
+- A tracker asks the civilization for the memory and the disk of one thing the caller owns, every 5
   seconds and no other interval, for `duration_seconds`, at most 3600. Each answer is kept as a
   sample in the database.
 - The statistics, of each count: samples, min, max and when, mean, p50, p95, first and last,
   what the thing was allotted, and the peak as a part of that.
 - One thing has one running tracker of an agent's; an agent has at most 16 running, and keeps
   its last 100 ended.
-- While one runs, Developer holds a list open on the daemon, so that its own container is not
+- While one runs, Developer holds a list open on the civilization, so that its own container is not
   stopped as idle. A tracker that was running when the container stopped goes on at its next
   start.
 
@@ -178,5 +178,5 @@ What the building settled, beyond the decisions above. The tool's own document,
 - Unit tests cover every tool's parameters, whose a thing is, the delete rules, the answers'
   shapes and paging.
 - SQL tests run against a throwaway Postgres: the `made` table, and `query_database` with a
-  target between two real databases, over the same stream adapter the daemon's connection uses.
-- **No tool here has been run against a daemon.** Every daemon request they make is unrun.
+  target between two real databases, over the same stream adapter the civilization's connection uses.
+- **No tool here has been run against a civilization.** Every civilization request they make is unrun.

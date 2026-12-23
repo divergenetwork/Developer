@@ -5,7 +5,7 @@
 //!
 //! 1. **What is taken is said back first.** Every message's parts go
 //!    out as user chunks, each under the `key` the message came with,
-//!    before any of them is answered. That is how the daemon logs a
+//!    before any of them is answered. That is how the civilization logs a
 //!    message with its sender, and how a sender watching finds it.
 //! 2. **Every message is answered**, in order: see [`answer`].
 //! 3. **Then the run looks for more.** Messages that arrived while it
@@ -27,7 +27,7 @@ use crate::chunks::{Out, notification, said};
 use crate::claim::Claim;
 use crate::queue::{CloseOnDrop, QUEUE};
 use crate::state::Shared;
-use crate::{daemon, register, tools};
+use crate::{civilization, register, tools};
 
 /// The run. `first` is the messages `/run` was handed, or `None` for
 /// a run of the agent's own.
@@ -75,8 +75,8 @@ enum Asked<'a> {
     Call { tool: &'a str, arguments: Option<&'a str> },
     /// `later`: ask for a run of the agent's own.
     Later,
-    /// `daemon`: ask the daemon its version.
-    Daemon,
+    /// `civilization`: ask the civilization its version.
+    Civilization,
     /// Anything else: a greeting.
     Greeting,
 }
@@ -91,7 +91,7 @@ fn asked(text: &str) -> Asked<'_> {
             Asked::Call { tool, arguments: arguments.filter(|arguments| !arguments.is_empty()) }
         }
         "later" if rest.is_empty() => Asked::Later,
-        "daemon" if rest.is_empty() => Asked::Daemon,
+        "civilization" if rest.is_empty() => Asked::Civilization,
         _ => Asked::Greeting,
     }
 }
@@ -117,10 +117,10 @@ async fn answer(state: &Shared, text: &str, calls: &mut u64, out: &Out) -> Optio
             Ok(()) => out.say(said("I have asked for a run of my own. It begins when this one has ended.")).await,
             Err(error) => out.say(notification("autonomous", error.to_string(), false)).await,
         },
-        // The daemon, asked through the proxy.
-        Asked::Daemon => match daemon::version(&state.client).await {
-            Ok(version) => out.say(said(format!("The daemon I run under is Diverge {version}."))).await,
-            Err(why) => out.say(notification("daemon", why, false)).await,
+        // The civilization, asked through the proxy.
+        Asked::Civilization => match civilization::version(&state.client).await {
+            Ok(version) => out.say(said(format!("The civilization I run under is Diverge {version}."))).await,
+            Err(why) => out.say(notification("civilization", why, false)).await,
         },
         // The databases, and the tools, read.
         Asked::Greeting => {
@@ -148,7 +148,7 @@ mod tests {
         assert_eq!(asked("hello there"), Asked::Greeting);
         assert_eq!(asked("  later "), Asked::Later);
         assert_eq!(asked("later on"), Asked::Greeting);
-        assert_eq!(asked("daemon"), Asked::Daemon);
+        assert_eq!(asked("civilization"), Asked::Civilization);
         assert_eq!(asked("call"), Asked::Greeting);
         assert_eq!(asked("call memory_remember"), Asked::Call { tool: "memory_remember", arguments: None });
         assert_eq!(asked("call memory_remember {\"text\": \"hi\"}"), Asked::Call { tool: "memory_remember", arguments: Some("{\"text\": \"hi\"}") });

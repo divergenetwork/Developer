@@ -8,7 +8,7 @@
 //!    made has, or one it was given by `add_tool`. An agent has
 //!    neither an API nor a frontend. See [`target`](crate::target).
 //! 2. **The request is plain HTTP**: a method, a path with its query,
-//!    headers and a body. The daemon carries a status, headers and a
+//!    headers and a body. The civilization carries a status, headers and a
 //!    body back, and no trailers, so gRPC is not carried; and a
 //!    WebSocket is not carried here.
 //! 3. **The path is beneath the door it goes through**: `/api` for an
@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use diverge_sdk::daemon::endpoints as daemon;
+use diverge_sdk::civilization::endpoints as civilization;
 use diverge_sdk::shared::containers::api::request::Head;
 use futures_util::StreamExt as _;
 use serde::Deserialize;
@@ -194,11 +194,11 @@ fn answered(status: u16, headers: Vec<(String, String)>, body: Body) -> Value {
 /// such door.
 macro_rules! send {
     ($state:expr, $family:ident, $door:ident, $member:ident, $reference:expr, $head:expr, $body:expr, $none:ident) => {{
-        use daemon::$family::$door::client::execute::execute;
-        use daemon::$family::$door::client::request::Frame as Request;
-        use daemon::$family::$door::server::response::Frame as Answer;
+        use civilization::$family::$door::client::execute::execute;
+        use civilization::$family::$door::client::request::Frame as Request;
+        use civilization::$family::$door::server::response::Frame as Answer;
         let request = &Request { $member: $reference, head: $head, relay: None };
-        let (mut answers, sending) = $state.daemon.open(&$state.client, "the tool", |handle| async move { execute(&handle, request).await }).await?;
+        let (mut answers, sending) = $state.civilization.open(&$state.client, "the tool", |handle| async move { execute(&handle, request).await }).await?;
         let unsent = |error| format!("the request could not be sent: {error}");
         if let Some(body) = &$body {
             // A piece is at most what one frame carries.
@@ -210,8 +210,8 @@ macro_rules! send {
         let head = match answers.next().await {
             Some(Ok(Answer::Head(head))) => head,
             Some(Ok(Answer::Body(_))) => return Err("the tool answered a body before a status".to_string()),
-            Some(Ok(Answer::NotFound)) => return Err("the daemon no longer has that tool".to_string()),
-            Some(Ok(Answer::Forbidden)) => return Err("the daemon does not let this tool ask that tool".to_string()),
+            Some(Ok(Answer::NotFound)) => return Err("the civilization no longer has that tool".to_string()),
+            Some(Ok(Answer::Forbidden)) => return Err("the civilization does not let this tool ask that tool".to_string()),
             Some(Ok(Answer::$none)) => return Err("the tool's image serves none: its `DIVERGE.md` says whether it has an `api` and a `frontend`".to_string()),
             Some(Ok(Answer::Error(error))) => return Err(error.0.to_string()),
             Some(Err(error)) => return Err(format!("the answer did not arrive: {error}")),

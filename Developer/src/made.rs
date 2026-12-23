@@ -2,8 +2,8 @@
 //! the agent templates, the agents and the tool templates, and whose
 //! each is; and the tools an agent was given for itself.
 //!
-//! The daemon keeps the things themselves. What is kept here is whose
-//! each one is, since the daemon says of a record only what made it,
+//! The civilization keeps the things themselves. What is kept here is whose
+//! each one is, since the civilization says of a record only what made it,
 //! and what made every one of these is this tool.
 //!
 //! The rules:
@@ -16,14 +16,14 @@
 //!    made one, and each owns it. A template is one row for each
 //!    owner.
 //! 3. **What this tool created is kept apart**, in
-//!    `created_templates`: a template the daemon said was new when
+//!    `created_templates`: a template the civilization said was new when
 //!    this tool made it. Only such a one is ever deleted from the
-//!    daemon by this tool, and only by its last owner: one that was
+//!    civilization by this tool, and only by its last owner: one that was
 //!    there before is not this tool's to delete, whoever owns it here.
-//! 4. **An instance is one agent's**: an agent, known as the daemon
+//! 4. **An instance is one agent's**: an agent, known as the civilization
 //!    knows it, by its template's id and its number among the agents
 //!    of that template.
-//! 5. **A row is written before the daemon is asked to make an
+//! 5. **A row is written before the civilization is asked to make an
 //!    instance**, with the name it is made under and no number yet,
 //!    and is given its number once it is made. One with no number is
 //!    not made yet, and is listed to nobody. One left so, by a making
@@ -45,7 +45,7 @@ use crate::store::failed;
 
 /// What was made: rules 1 to 6. `index` and `name` are null for a
 /// template. For an instance, `name` is the name it was made under on
-/// the daemon, which no other record there has, and `index` is null
+/// the civilization, which no other record there has, and `index` is null
 /// until it is made: rule 5.
 pub const MADE: &str = "create table if not exists made (
         seq bigint generated always as identity primary key,
@@ -74,7 +74,7 @@ pub const CREATED: &str = "create table if not exists created_templates (
 
 /// How long an instance may be without a number before it is taken
 /// for one whose making died with its container, in seconds. A making
-/// is a handful of requests to the daemon.
+/// is a handful of requests to the civilization.
 const ABANDONED: f64 = 600.0;
 
 /// What kind of thing a row is of.
@@ -121,7 +121,7 @@ pub struct Made {
     pub template: String,
     /// Its number among the things of that template, once it is made.
     pub index: Option<u64>,
-    /// The name it was made under on the daemon.
+    /// The name it was made under on the civilization.
     pub name: String,
     /// When its row was written, in seconds since 1970.
     pub created: i64,
@@ -189,7 +189,7 @@ pub async fn disown(connection: &mut PgConnection, whose: Whose<'_>, kind: Kind,
 }
 
 /// How many other owners the template `template` of `kind` has than
-/// `whose`: under any namespace, since the daemon's templates are one
+/// `whose`: under any namespace, since the civilization's templates are one
 /// set for all of them.
 pub async fn others(connection: &mut PgConnection, whose: Whose<'_>, kind: Kind, template: &str) -> Result<u64, String> {
     sqlx::query_scalar::<_, i64>("select count(*) from made where kind = $1 and template = $2 and name is null and not (namespace = $3 and agent_template = $4 and agent_index = $5)")
@@ -215,7 +215,7 @@ pub async fn created(connection: &mut PgConnection, kind: Kind, template: &str) 
     sqlx::query_scalar("select exists(select 1 from created_templates where kind = $1 and template = $2)").bind(kind.word()).bind(template).fetch_one(connection).await.map_err(failed)
 }
 
-/// The template `template` of `kind` is on the daemon no longer, so
+/// The template `template` of `kind` is on the civilization no longer, so
 /// nothing is kept of who created it.
 pub async fn uncreate(connection: &mut PgConnection, kind: Kind, template: &str) -> Result<(), String> {
     sqlx::query("delete from created_templates where kind = $1 and template = $2").bind(kind.word()).bind(template).execute(connection).await.map_err(failed)?;
@@ -246,7 +246,7 @@ pub async fn place(pool: &PgPool, kind: Kind, name: &str, index: u64) -> Result<
     Ok(())
 }
 
-/// The instance of `kind` made under `name` is gone from the daemon,
+/// The instance of `kind` made under `name` is gone from the civilization,
 /// or was never made: forget it.
 pub async fn forget(pool: &PgPool, kind: Kind, name: &str) -> Result<(), String> {
     sqlx::query("delete from made where kind = $1 and name = $2").bind(kind.word()).bind(name).execute(pool).await.map_err(failed)?;

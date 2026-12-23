@@ -17,7 +17,7 @@
 //! The rules:
 //!
 //! 1. **Only the Developer tool the sandbox was made with is served.**
-//!    The daemon states who is calling, in a header no caller writes:
+//!    The civilization states who is calling, in a header no caller writes:
 //!    it must be that tool, by its template and the agent that owns
 //!    it.
 //!    Anyone else is `403`, and so is everyone where the sandbox was
@@ -51,7 +51,7 @@ use bytes::Bytes;
 use diverge_sdk::provider::client::OciStore as _;
 use diverge_sdk::shared::containers::oci::prove::request::Request as Proving;
 use diverge_sdk::shared::containers::request::Image;
-use diverge_sdk::daemon::key;
+use diverge_sdk::civilization::key;
 use diverge_sdk::shared::mcp::attestation::{Caller, Tool};
 use futures_util::StreamExt as _;
 use serde::Deserialize;
@@ -227,7 +227,7 @@ pub(crate) mod tests {
 
     use super::*;
 
-    /// The header the daemon states a caller in.
+    /// The header the civilization states a caller in.
     pub(crate) fn stamped(caller: serde_json::Value) -> HeaderMap {
         let mut headers = HeaderMap::new();
         headers.insert(diverge_sdk::shared::mcp::KEY, HeaderValue::from_str(&caller.to_string()).expect("a header"));
@@ -235,7 +235,7 @@ pub(crate) mod tests {
     }
 
     /// A tool of the agent numbered `index` of the template `9f2c`, as
-    /// the daemon states it.
+    /// the civilization states it.
     pub(crate) fn tool(template: &str, index: u64) -> serde_json::Value {
         json!({ "kind": "tool", "tool": { "kind": "tool", "image": { "digest": "sha256:aa" }, "template": template, "owner": { "agent": { "template": "9f2c", "index": index } } }, "scope": "s" })
     }
@@ -340,7 +340,7 @@ pub(crate) mod tests {
         let exports = Exports::default();
         let refusal = asked_of(&exports, &stamped(tool(&"ab".repeat(32), 0)), 0).expect_err("a refusal");
         assert_eq!(refusal.status(), StatusCode::FORBIDDEN);
-        // The paths are beneath `/api`, which is all the daemon carries to a tool's API.
+        // The paths are beneath `/api`, which is all the civilization carries to a tool's API.
         for path in [EXPORTS, MANIFEST, BLOB, PROOF] {
             assert!(path.starts_with("/api/"), "{path}");
         }

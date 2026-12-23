@@ -12,11 +12,11 @@
 //!    [`tools`](crate::tools).
 //! 3. **The caller itself is not the caller's**, nor is any other tool
 //!    the caller has, this one and its sandboxes among them, nor
-//!    anything else on the daemon.
+//!    anything else on the civilization.
 //! 4. **What is not the caller's is answered as though it were not
 //!    there.**
 
-use diverge_sdk::daemon::reference;
+use diverge_sdk::civilization::reference;
 use serde::Deserialize;
 
 use crate::instances::{self, At};
@@ -25,7 +25,7 @@ use crate::register;
 use crate::sandboxes::Owner;
 use crate::state::Shared;
 
-/// A thing, as a caller names it, in the shape the daemon's own `logs`
+/// A thing, as a caller names it, in the shape the civilization's own `logs`
 /// names one.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -112,7 +112,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn a_thing_is_named_as_the_daemons_logs_name_one() {
+    fn a_thing_is_named_as_the_civilizations_logs_name_one() {
         let agent: Target = serde_json::from_value(json!({ "type": "agent", "template": "ab", "index": 2 })).expect("a target");
         assert_eq!(agent, Target::Agent { template: "ab".to_string(), index: 2 });
         // A tool is an agent's own, or the shared one.
@@ -136,7 +136,7 @@ mod tests {
     }
 
     #[test]
-    fn a_thing_reached_is_named_to_the_daemon_as_the_daemon_names_it() {
+    fn a_thing_reached_is_named_to_the_civilization_as_the_civilization_names_it() {
         assert_eq!(serde_json::to_value(agent("ab", 2)).expect("JSON"), json!({ "template": "ab", "index": 2 }));
         assert_eq!(serde_json::to_value(tool("cd", Some(&("ab".to_string(), 2)))).expect("JSON"), json!({ "template": "cd", "owner": { "agent": { "template": "ab", "index": 2 } } }));
         assert_eq!(serde_json::to_value(tool("cd", None)).expect("JSON"), json!({ "template": "cd", "owner": "template" }));

@@ -22,7 +22,7 @@ Nothing was run. This is from reading the source on 2026-12-09.
   tools, and may own puppets itself.
 - The tool makes a puppet only where it is a dependency tool shared by template, declared with
   its image and `{}` and nothing else (`register.rs:61-84`).
-- A puppet belongs to the agent that called `create_puppet`, by the caller the daemon attests.
+- A puppet belongs to the agent that called `create_puppet`, by the caller the civilization attests.
 - The tool keeps puppets, queues and what each owner was told in its template's database.
 
 ## To develop it in a sandbox
@@ -118,16 +118,16 @@ Nothing.
   stating the run again with nothing kept twice, commands in flight failing (`link.rs` rules 2,
   4 and 6; `stream.rs:22`). An open stream holds the tool. "Restarts", last row, and "What
   Diverge must gain", item 1: "a stream that is cut and dialled again".
-- **An eager puppet's own restart by the daemon,** other than by `kill_puppet`. The same places.
+- **An eager puppet's own restart by the civilization,** other than by `kill_puppet`. The same places.
 - **A creation that dies half way.** Only its leftover is tested, planted, in step 18. "What
   Diverge must gain", item 1.
-- **The daemon refusing what the tool was granted** (`puppet.rs:118,149,159,189,215`), and the
-  tool's connection to the daemon found dead (`daemon.rs:52-58`). "What no toolset here does":
-  make the daemon fail.
+- **The civilization refusing what the tool was granted** (`puppet.rs:118,149,159,189,215`), and the
+  tool's connection to the civilization found dead (`civilization.rs:52-58`). "What no toolset here does":
+  make the civilization fail.
 - **A second registration** of the tool or of a puppet. "What no toolset here does": reach what
-  the daemon stops first.
+  the civilization stops first.
 - **A tool or a person calling the tools of `PUT` as a dependency tool.** "What no toolset here
-  does": a caller the daemon cannot produce. The standalone case is step 19.
+  does": a caller the civilization cannot produce. The standalone case is step 19.
 - **`start_autonomous_run` losing a race** to a message that arrives first. It is a matter of
   milliseconds. The refusal from a run already open is tested instead.
 - **What a puppet's program prints.** "What Diverge must gain", item 2.
@@ -142,13 +142,13 @@ Nothing.
   mode, extras and dependencies leaves one for good.
 - **Puppets outlive their owner.** Nothing removes them when the owning agent is deleted, and
   only the owner may delete them. An eager one then runs for good, and holds the tool up.
-- **An owner is a template and an index** (`caller.rs:30-36`). If the daemon ever gives a new
+- **An owner is a template and an index** (`caller.rs:30-36`). If the civilization ever gives a new
   agent a deleted one's index, the new agent has the old one's puppets, queues and mute.
 - **A puppet in a run cannot be freed without the tool.** A tool that no longer starts leaves it
-  active, and the daemon deletes no active agent (`puppet.rs:199-202`).
+  active, and the civilization deletes no active agent (`puppet.rs:199-202`).
 - **Every puppet is served the 21 tools,** since it declares the tool. `README.md` does not say a
   puppet can be had to make puppets of its own.
 - **Any mode but `eager` is read back as lazy** (`puppets.rs:113`). A damaged row is not noticed.
-- **`list_puppets` asks the daemon once per puppet, one after another** (`tools.rs:215-217`). A
+- **`list_puppets` asks the civilization once per puppet, one after another** (`tools.rs:215-217`). A
   page of 50 is 50 requests.
 - **There was no report here before this one.** The digests in `puppet.rs` are those of 1.0.0.

@@ -2,7 +2,7 @@
 //! provider, or some of its platforms dropped from it there.
 //!
 //! An image is an agent's by this tool's own record: see
-//! [`owned`](crate::owned). A provider's Store is the daemon's, and is
+//! [`owned`](crate::owned). A provider's Store is the civilization's, and is
 //! one for every agent: so deleting an agent's image is not always
 //! deleting it from the provider. The rules:
 //!
@@ -30,9 +30,9 @@
 //!    two owners deleting at once do not each find the other still
 //!    there, and leave the image on the provider for nobody.
 
-use diverge_sdk::daemon::endpoints::images::delete::client::execute::execute;
-use diverge_sdk::daemon::endpoints::images::delete::client::request::Frame as Request;
-use diverge_sdk::daemon::endpoints::images::delete::server::response::Frame as Answer;
+use diverge_sdk::civilization::endpoints::images::delete::client::execute::execute;
+use diverge_sdk::civilization::endpoints::images::delete::client::request::Frame as Request;
+use diverge_sdk::civilization::endpoints::images::delete::server::response::Frame as Answer;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -108,7 +108,7 @@ fn plan(others: u64, brought: bool, asked: &[String], held: Option<&[String]>) -
     if left.is_empty() { Plan::Whole } else { Plan::Platforms { dropped: asked.to_vec(), left } }
 }
 
-/// What the daemon said of a deletion, as whether it is done: `Ok` for
+/// What the civilization said of a deletion, as whether it is done: `Ok` for
 /// done, and for an image the provider has not, which is none to
 /// delete; else why not. Rule 3.
 fn done(answer: Result<Answer, String>) -> Result<(), String> {
@@ -117,17 +117,17 @@ fn done(answer: Result<Answer, String>) -> Result<(), String> {
         Ok(Answer::InUse) => Err("a container is running from it".to_string()),
         Ok(Answer::PlatformNotHeld) => Err("the provider holds no such platform of it".to_string()),
         Ok(Answer::Unsupported) => Err("the provider keeps no Store".to_string()),
-        Ok(Answer::Forbidden) => Err("the daemon does not let this tool delete images on that provider".to_string()),
+        Ok(Answer::Forbidden) => Err("the civilization does not let this tool delete images on that provider".to_string()),
         Ok(Answer::Error(error)) => Err(error.0.to_string()),
         Err(why) => Err(why),
     }
 }
 
-/// Have the daemon delete the image `digest` from `provider`, or only
+/// Have the civilization delete the image `digest` from `provider`, or only
 /// `platforms` of it.
 async fn deleted(state: &Shared, provider: &Provider, digest: &str, platforms: &[String]) -> Result<(), String> {
     let request = &Request { provider: sync::identity(provider), digest: digest.to_string(), platforms: platforms.to_vec(), relay: None };
-    done(state.daemon.open(&state.client, "the deletion", |handle| async move { execute(&handle, request).await }).await)
+    done(state.civilization.open(&state.client, "the deletion", |handle| async move { execute(&handle, request).await }).await)
 }
 
 /// `delete_image`: rules 1 to 6.
@@ -229,6 +229,6 @@ mod tests {
         assert_eq!(done(Ok(Answer::NotFound)), Ok(()));
         assert!(done(Ok(Answer::InUse)).is_err_and(|why| why.contains("running from it")));
         assert!(done(Ok(Answer::PlatformNotHeld)).is_err());
-        assert!(done(Err("the daemon could not be reached".to_string())).is_err());
+        assert!(done(Err("the civilization could not be reached".to_string())).is_err());
     }
 }

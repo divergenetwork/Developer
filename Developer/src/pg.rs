@@ -1,7 +1,7 @@
 //! Postgres, spoken into a database of something an agent owns, over a
-//! connection the daemon carries: what `query_database` runs on.
+//! connection the civilization carries: what `query_database` runs on.
 //!
-//! The daemon carries Postgres's own protocol as bytes, any bytes of
+//! The civilization carries Postgres's own protocol as bytes, any bytes of
 //! it in any piece, and answers the handshake's authentication itself.
 //! So a Postgres client is handed a stream, and the stream is carried:
 //! see [`carried`].
@@ -14,7 +14,7 @@
 //! 2. **A slow reader slows the writer.** The stream between the
 //!    client and the carrier holds at most [`HELD`] bytes each way.
 //! 3. **Either end closing closes the other.** The client gone, the
-//!    connection is closed on the daemon. The daemon's side ended, the
+//!    connection is closed on the civilization. The civilization's side ended, the
 //!    client reads the end, and why is kept for whoever asks: see
 //!    [`Failure`].
 //! 4. **A query's answer is text**, each value as Postgres writes it,
@@ -111,7 +111,7 @@ pub fn carried<O: Outward>(outward: O, inward: impl Stream<Item = Result<Bytes, 
 }
 
 /// A Postgres client on `stream`, with its connection driven. The
-/// database the startup names is not read by the daemon, which was
+/// database the startup names is not read by the civilization, which was
 /// told the database when the connection was asked for.
 pub async fn client(stream: DuplexStream, failure: &Failure) -> Result<Client, String> {
     let mut config = Config::new();
@@ -284,9 +284,9 @@ mod tests {
         stream.read_exact(&mut read).await.expect("read");
         assert_eq!(&read, b"ready");
         // The far side ending with a reason: the client reads the end, and the reason is kept.
-        arriving.send(Err("the daemon has no such database".to_string())).expect("sent");
+        arriving.send(Err("the civilization has no such database".to_string())).expect("sent");
         assert_eq!(stream.read(&mut read).await.expect("the end"), 0);
-        assert_eq!(failure.lock().expect("the failure").clone(), Some("the daemon has no such database".to_string()));
+        assert_eq!(failure.lock().expect("the failure").clone(), Some("the civilization has no such database".to_string()));
         // The client gone: the connection is closed on the far side.
         drop(stream);
         assert_eq!(seen.recv().await, Some(None));

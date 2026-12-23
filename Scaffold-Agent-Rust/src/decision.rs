@@ -7,7 +7,7 @@
 //!    anything else of it: that is the decision taken.
 //! 2. **Its answer is one chunk**, under the decision's `key`: for
 //!    every question, by its id, the probabilities and nothing else.
-//!    The daemon works out the choice and the score from them.
+//!    The civilization works out the choice and the score from them.
 //! 3. **Decisions join the run.** The proxy enqueues further decisions
 //!    while the run goes on ([`DECISIONS`]), and the run takes them
 //!    once it has answered the ones before. Its last look finds none,

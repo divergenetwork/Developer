@@ -32,10 +32,10 @@
 # Developer
 
 Lets an agent develop Diverge tools and agents by itself: write and
-build one in a sandbox, run it on your daemon, test it, and set up its
+build one in a sandbox, run it on your civilization, test it, and set up its
 release.
 
-It has not been run against a Diverge 1.0.5 daemon yet.
+It has not been run against a Diverge 1.0.5 civilization yet.
 
 ## Before you start
 
@@ -147,7 +147,7 @@ image needs gigabytes of each.
 | `add_tool` | gives a tool of a template it made to an agent it made, or to itself |
 | `remove_tool` | takes one away again |
 | `get_tool`, `list_tools` | the tools its agents have, and the ones it gave itself |
-| `get_agent_instance_self`, `get_tool_developer` | the agent itself, and this tool, as the daemon has them |
+| `get_agent_instance_self`, `get_tool_developer` | the agent itself, and this tool, as the civilization has them |
 
 | running what it made | |
 |---|---|
@@ -214,7 +214,7 @@ namespace can list and remove those accounts, and works as them.
 - **The measurements** an agent asked for.
 
 A new release of this tool starts empty. Sign the accounts in again.
-What agents made through the older release stays on the daemon and on
+What agents made through the older release stays on the civilization and on
 its providers, and belongs to no agent here: delete it with the
 `diverge` CLI.
 
@@ -229,7 +229,7 @@ sandbox left behind stays on the agent, signed in to nothing.
 | the sign-in was not made in time | the code is good for about fifteen minutes. Have the agent call `add_github_account` again |
 | a sandbox's `gh` is signed out | no account was signed in when the sandbox started. Sign one in, leave the sandbox unused until it stops, and have the agent use it again |
 | a build is killed, or the sandbox stops | the sandbox is too small. Delete it and deploy one with more `extra_memory` and `extra_disk` |
-| `list_providers` lists none | no provider the daemon is connected to keeps an image Store. Enable one with `diverge provider images enable` |
+| `list_providers` lists none | no provider the civilization is connected to keeps an image Store. Enable one with `diverge provider images enable` |
 | `deploy_sandbox` says the agent has a sandbox of that name already | an agent's sandboxes each have a name of their own. Delete that one, with the Developer tool that deployed it, or have the agent choose another name |
 | `delete_sandbox` answers `retrying` | the agent is in the middle of a call into the sandbox. It is deleted by itself once that call is answered |
 | a registry tool says there is no identity tool | no agent has the identity tool of this namespace, or its template differs from step 3. Make it exactly as step 3 says |

@@ -51,10 +51,10 @@ An agent sees each tool as `scaffold-tool_<name>`.
 |---|---|
 | `hello` | greets `name`, or the world, and keeps the greeting |
 | `greetings` | the latest greetings kept, the newest first |
-| `daemon_version` | the version of the Diverge daemon it runs under |
+| `civilization_version` | the version of the Diverge civilization it runs under |
 
 A greeting is kept with who asked for it: the agent or the account the
-daemon says is calling.
+civilization says is calling.
 
 ## Frontend
 
@@ -76,5 +76,5 @@ of its own. A tool taken from its agent loses them.
 
 ## What it needs
 
-256 MiB of memory and 256 MiB of disk. It asks the daemon for no
+256 MiB of memory and 256 MiB of disk. It asks the civilization for no
 permission.

@@ -24,13 +24,13 @@
 //! # Nothing of the proxy's before it is needed
 //!
 //! The proxy may not be up until a request comes. So nothing here
-//! touches it at registration: the database and the daemon are reached
+//! touches it at registration: the database and the civilization are reached
 //! on first use.
 
 mod api;
 mod arguments;
 mod caller;
-mod daemon;
+mod civilization;
 mod databases;
 mod delete;
 mod deploy;
@@ -122,7 +122,7 @@ async fn serve() {
     let api = api::routes(state.clone());
     // The sandboxes still owed a deletion when the container last
     // stopped are tried again from its start: once it is registered,
-    // and a moment after, since neither the database nor the daemon is
+    // and a moment after, since neither the database nor the civilization is
     // reached before the registration is answered.
     let owed = state.clone();
     tokio::spawn(async move {

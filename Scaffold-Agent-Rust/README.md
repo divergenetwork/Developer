@@ -15,7 +15,7 @@ with fixed words, and does once each thing an agent can do.
 | A run of its own | asked for with the word `later` | `src/chat.rs` |
 | Tools | the ones it is served, listed, and one called | `src/tools.rs` |
 | Databases | a count of its own, and one shared by its image | `src/store.rs` |
-| The daemon | its version, asked through the proxy | `src/daemon.rs` |
+| The civilization | its version, asked through the proxy | `src/civilization.rs` |
 | The image | what it says of itself, and how it is built | `.diverge/DIVERGE.md`, `Containerfile` |
 | Releases | the image published to the Diverge registry, by hand, from GitHub | `.github/` |
 
@@ -27,7 +27,7 @@ By a message's first word:
 |---|---|
 | `call <tool> {…}` | calls that tool, and says the call and the tool's response |
 | `later` | asks for a run of its own, which begins when this one has ended |
-| `daemon` | says the daemon's version |
+| `civilization` | says the civilization's version |
 | anything else | greets, says how many messages it and its image have answered, and names the tools it is served |
 
 A structured decision is answered evenly: one half for a yes or no,
@@ -55,7 +55,7 @@ and the same probability for every option and every level.
    `src/store.rs`.
 5. **Say what a message may carry.** `chat` and `structured_decisions`
    in `.diverge/DIVERGE.md` say whether a message may carry an image,
-   audio or a file beside text. The daemon refuses what they rule out.
+   audio or a file beside text. The civilization refuses what they rule out.
    Leave one of the two out, as `false`, for an agent that does not
    take that kind of request.
 6. **Choose its mode.** `"mode": "lazy"` runs the container while
@@ -134,7 +134,7 @@ The second answers two chunks: the decision said back, and the answer
 under its `key`.
 
 What needs the proxy is not there on your machine: the tools, the
-databases, the daemon, a run of its own. A chat run says each of those
+databases, the civilization, a run of its own. A chat run says each of those
 failures as a notification and goes on, slowly where it waits for a
 database. Those are tested in Diverge.
 

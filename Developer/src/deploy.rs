@@ -14,7 +14,7 @@
 //!    `sandbox-<name>_<tool>`. One deleted is taken from the agent,
 //!    and is gone with that: a tool is there only while an agent has
 //!    it.
-//! 4. **A delete the daemon refuses is not given up.** The daemon
+//! 4. **A delete the civilization refuses is not given up.** The civilization
 //!    takes no tool from an agent in the middle of a call into it. The
 //!    sandbox stays listed, as `deleting`, and is tried again until
 //!    it goes: see [`reaper`](crate::reaper).
@@ -110,7 +110,7 @@ fn stated(sandbox: &Sandbox) -> Value {
 ///
 /// The rules:
 ///
-/// 1. It is kept before the daemon is asked for anything, so that a
+/// 1. It is kept before the civilization is asked for anything, so that a
 ///    deployment that fails, or dies with the container, is cleaned
 ///    up: see [`sandboxes`](crate::sandboxes).
 /// 2. The template is the sandbox's image, with its name, the memory
@@ -121,7 +121,7 @@ fn stated(sandbox: &Sandbox) -> Value {
 ///    is deleted, now or as soon as it can be.
 /// 5. The answer is `name`; `prefix`, what the agent has its tools
 ///    under; `template`, which with the agent names the sandbox on the
-///    daemon; and `memory` and `disk`, what it has in all, in bytes.
+///    civilization; and `memory` and `disk`, what it has in all, in bytes.
 /// 6. A name the agent has a sandbox of already is refused, and
 ///    nothing is made: see [`sandboxes`](crate::sandboxes).
 pub async fn deploy(state: &Shared, owner: Owner, parameters: Deploy) -> Result<Value, String> {
@@ -135,7 +135,7 @@ pub async fn deploy(state: &Shared, owner: Owner, parameters: Deploy) -> Result<
     let (namespace, name) = (register::namespace()?, parameters.name.as_str());
     let developer = register::own()?;
     let which = Which { namespace, owner: &owner, name };
-    // No two sandboxes of one agent have one name. The daemon says
+    // No two sandboxes of one agent have one name. The civilization says
     // what the agent has, whichever Developer tool deployed it; this
     // tool's own rows say what is being deployed or deleted now.
     if sandbox::names(state, &owner.template, owner.index).await.map_err(|why| format!("the sandboxes this agent has could not be read, so none was deployed: {why}"))?.iter().any(|taken| taken == name) && state.store.one(&state.client, which).await?.is_none() {
@@ -170,7 +170,7 @@ pub async fn deploy(state: &Shared, owner: Owner, parameters: Deploy) -> Result<
 /// `list_sandboxes`: the sandboxes the calling agent deployed, as
 /// `sandboxes`, sorted by `name`, with `more_before` and `more_after`.
 /// Each has `name`; `prefix`, what its tools are named under;
-/// `template`, which with the agent names it on the daemon; `memory`
+/// `template`, which with the agent names it on the civilization; `memory`
 /// and `disk`, in bytes; `created`; and `status`, `attached` or
 /// `deleting`, with `waiting_on`, why it is not deleted yet.
 pub async fn list(state: &Shared, owner: Owner, parameters: List) -> Result<Value, String> {
@@ -190,11 +190,11 @@ fn answered(attempt: &reaper::Attempt) -> Value {
 }
 
 /// `delete_sandbox`: the sandbox `name` of the calling agent, taken
-/// from it, and so gone from the daemon.
+/// from it, and so gone from the civilization.
 ///
 /// The rules:
 ///
-/// 1. It is marked to be deleted before the daemon is asked for
+/// 1. It is marked to be deleted before the civilization is asked for
 ///    anything, so that nothing forgets it.
 /// 2. It is taken from the agent at once. The answer is `deleted`.
 /// 3. Where it is not deleted, the answer has `retrying`, why not: it

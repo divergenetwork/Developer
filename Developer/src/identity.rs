@@ -5,7 +5,7 @@
 //! sign-in that `identity.diverge.network` knows it by. This tool
 //! keeps no such account. The identity tool,
 //! Identity-Diverge-Network, does, and answers a token for one over
-//! its API, which this tool reaches through the daemon, as itself.
+//! its API, which this tool reaches through the civilization, as itself.
 //!
 //! The rules:
 //!
@@ -30,10 +30,10 @@
 
 use std::sync::OnceLock;
 
-use diverge_sdk::daemon::endpoints::tools::api::client::execute::execute;
-use diverge_sdk::daemon::endpoints::tools::api::client::request::Frame as Request;
-use diverge_sdk::daemon::endpoints::tools::api::server::response::Frame as Answer;
-use diverge_sdk::daemon::reference::{Owner, Tool};
+use diverge_sdk::civilization::endpoints::tools::api::client::execute::execute;
+use diverge_sdk::civilization::endpoints::tools::api::client::request::Frame as Request;
+use diverge_sdk::civilization::endpoints::tools::api::server::response::Frame as Answer;
+use diverge_sdk::civilization::reference::{Owner, Tool};
 use diverge_sdk::shared::canonical;
 use diverge_sdk::shared::containers::api::request::Head;
 use diverge_sdk::shared::containers::dependencies::Template;
@@ -74,7 +74,7 @@ pub fn template(namespace: &str) -> Template {
     }
 }
 
-/// The identity tool of `namespace`, as the daemon names it: the id of
+/// The identity tool of `namespace`, as the civilization names it: the id of
 /// [`template`], which is the lowercase hexadecimal SHA-256 of the
 /// template's canonical bytes, its image's references left out.
 pub fn id_of(namespace: &str) -> String {
@@ -174,13 +174,13 @@ fn why(body: &[u8]) -> String {
 }
 
 /// Ask the identity tool of this tool's namespace for `path` of its
-/// API: one request, through the daemon. It answers the status and
+/// API: one request, through the civilization. It answers the status and
 /// the body. Rules 1 and 2.
 async fn get(state: &Shared, path: String) -> Result<(u16, Vec<u8>), Refused> {
     let asked = ASKED.get().ok_or_else(|| (502, "the tool is not registered yet, so it has no identity tool to ask".to_string()))?;
     let request = &Request { tool: Tool { template: asked.clone(), owner: Owner::Template }, head: Head { method: "GET".to_string(), path, headers: Vec::new() }, relay: None };
     let unreachable = |why: String| (502, why);
-    let (mut answers, api) = state.daemon.open(&state.client, "the identity tool", |handle| async move { execute(&handle, request).await }).await.map_err(unreachable)?;
+    let (mut answers, api) = state.civilization.open(&state.client, "the identity tool", |handle| async move { execute(&handle, request).await }).await.map_err(unreachable)?;
     // The request has no body.
     api.end().await.map_err(|error| unreachable(format!("the identity tool could not be asked: {error}")))?;
     let (mut status, mut body) = (None, Vec::new());
@@ -188,9 +188,9 @@ async fn get(state: &Shared, path: String) -> Result<(u16, Vec<u8>), Refused> {
         match answer.map_err(|error| unreachable(format!("the identity tool's answer did not arrive: {error}")))? {
             Answer::Head(head) => status = Some(head.status),
             Answer::Body(bytes) => body.extend_from_slice(&bytes),
-            Answer::NotFound => return Err(unreachable("the daemon has no identity tool of this tool's namespace to ask: an agent is given it, made exactly as this tool's page says, and none has".to_string())),
-            Answer::Forbidden => return Err(unreachable("the daemon does not let this tool use the identity tool's API".to_string())),
-            Answer::NoApi => return Err(unreachable("the tool the daemon has under the identity tool's template serves no API".to_string())),
+            Answer::NotFound => return Err(unreachable("the civilization has no identity tool of this tool's namespace to ask: an agent is given it, made exactly as this tool's page says, and none has".to_string())),
+            Answer::Forbidden => return Err(unreachable("the civilization does not let this tool use the identity tool's API".to_string())),
+            Answer::NoApi => return Err(unreachable("the tool the civilization has under the identity tool's template serves no API".to_string())),
             Answer::Error(error) => return Err(unreachable(format!("the identity tool could not be asked: {}", error.0))),
         }
     }

@@ -99,7 +99,7 @@ Each is listed in TOOLS.md, under "What no toolset here does" unless another sec
   Fixed answers with `run_in_image` stand in. Codex is open source, so the answers can be taken
   from the protocol the README names, at the pinned version.
 - **What Codex sends OpenAI**: not seen. `config.toml` is the nearest thing, and it is read.
-- **What the daemon stops first, and the daemon failing**: as in the openrouter report. A file
+- **What the civilization stops first, and the civilization failing**: as in the openrouter report. A file
   block is among them: the image says it takes none.
 - **Codex or the container dying during a run**: "Restarts", and "What Diverge must gain", 1.
 - **The arm64 build**: another platform.
@@ -114,7 +114,7 @@ Each is listed in TOOLS.md, under "What no toolset here does" unless another sec
 - The keyring is dropped from `dependencies` only when wholly equal (`src/main.rs:387`), as in the
   openrouter report.
 - Tokens and the key are plain text in Postgres (`codex-unofficial-keyring/src/store.rs:55-59`),
-  and are tool arguments, so the daemon's log keeps them. Any agent that declares the keyring with
+  and are tool arguments, so the civilization's log keeps them. Any agent that declares the keyring with
   the two digests can add, delete or replace them.
 - Every rebuild leaves the old keyring's database, with its credentials, until it is deleted.
 - `image_generation` works only under a paid plan's token, to a model that takes images in

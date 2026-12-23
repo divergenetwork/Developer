@@ -7,7 +7,7 @@
 //! argument, prints the JSON Schema of its arguments.
 //!
 //! Its tools run any command in it, `buildah`, and push what it built
-//! to the daemon: see [`tools`]. Its image has `git` and `gh` too,
+//! to the civilization: see [`tools`]. Its image has `git` and `gh` too,
 //! which an agent runs by the `bash` tool, signed in as the GitHub
 //! accounts of the Developer tool the sandbox was made with: see
 //! [`github`].
@@ -37,7 +37,7 @@ use axum::Json;
 use axum::http::StatusCode;
 use diverge_sdk::container_proxy::inside::register::request::Request;
 use diverge_sdk::container_proxy::inside::register::response::Response;
-use diverge_sdk::daemon::key;
+use diverge_sdk::civilization::key;
 use diverge_sdk::shared::containers::request::Which;
 use diverge_sdk::shared::permission::{self, Grant, agents};
 use rmcp::model::{CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig};
@@ -76,12 +76,12 @@ pub struct Arguments {
 /// Whether `name` is a sandbox's name: lowercase letters and digits,
 /// in runs joined by single dashes, 24 characters at most. The rules:
 ///
-/// 1. **It is what the daemon would make of it.** An agent sees a
+/// 1. **It is what the civilization would make of it.** An agent sees a
 ///    tool's MCP tools under its server's name, lowercased, with every
 ///    other character made a dash and runs of dashes made one. A name
 ///    that is so already is seen exactly as it was given, so no two
 ///    names are ever seen alike.
-/// 2. **It has no underscore.** The daemon reads a tool's name up to
+/// 2. **It has no underscore.** The civilization reads a tool's name up to
 ///    its first underscore as the server's.
 /// 3. **It leaves room.** With `sandbox-` before it and the longest of
 ///    this image's tools after, a tool's whole name stays under the
@@ -182,7 +182,7 @@ async fn serve() {
     axum::serve(listener, app).await.expect("the server stopped unexpectedly");
 }
 
-/// What the sandbox asks of the daemon, and nothing else:
+/// What the sandbox asks of the civilization, and nothing else:
 ///
 /// `api` over the one Developer tool it was made with, and no other
 /// tool, which is how it has its GitHub accounts. A sandbox made with
@@ -210,7 +210,7 @@ async fn register(Json(request): Json<Request>) -> Result<(StatusCode, Json<Resp
     }
     // What was persisted is put back from here on, and `gh` and `git`
     // signed in, and every tool call waits for both. Not before:
-    // neither the database nor the daemon can be reached until this is
+    // neither the database nor the civilization can be reached until this is
     // answered.
     restore::begin();
     github::begin();

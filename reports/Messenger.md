@@ -17,9 +17,9 @@ Nothing was run. This is from reading the source on 2026-12-09, at version 1.0.0
 - Every read is `sql_query`, run as a Postgres role of the caller's own over four views. Every
   write is a tool of its own.
 - It keeps everything in its dependency template's database, in the schema `messenger`.
-- It asks the daemon for three things: `get` over itself, `list` over the templates of its attached
+- It asks the civilization for three things: `get` over itself, `list` over the templates of its attached
   agents, `message` over its attached agents.
-- Its agents are those the daemon lists on its own record: every agent whose last registration
+- Its agents are those the civilization lists on its own record: every agent whose last registration
   declared it. A puppet counts once its container has started once.
 - It tells an agent of unread messages by a chat message, at most once a minute.
 - `Messenger-Admin` is a stub that prints one line.
@@ -81,7 +81,7 @@ Tools are marked S (sandbox), D (Developer) or P (Puppeteer).
 ## Fixtures it needs
 
 One, for step 13: the scaffold agent, with `chat` taken out of its document and Messenger among its
-`dependencies`. The daemon answers Messenger `no_chat` for it, which Messenger retries.
+`dependencies`. The civilization answers Messenger `no_chat` for it, which Messenger retries.
 
 ## What a person does
 
@@ -91,9 +91,9 @@ Nothing.
 
 | What | Where TOOLS.md lists it |
 |---|---|
-| A caller that is a client, a tool or the public (`caller.rs:23-25`) | What no toolset here does: a caller the daemon cannot produce |
-| A second registration, in Diverge | What no toolset here does: what the daemon stops first. Step 2 tests it outside Diverge |
-| `forbidden` answers, a dead connection dialled again, `Unlisted`, a template not shown (`daemon.rs:44,68,100,117`, `sync.rs:70,109`) | What no toolset here does: make the daemon fail |
+| A caller that is a client, a tool or the public (`caller.rs:23-25`) | What no toolset here does: a caller the civilization cannot produce |
+| A second registration, in Diverge | What no toolset here does: what the civilization stops first. Step 2 tests it outside Diverge |
+| `forbidden` answers, a dead connection dialled again, `Unlisted`, a template not shown (`civilization.rs:44,68,100,117`, `sync.rs:70,109`) | What no toolset here does: make the civilization fail |
 | What it prints: a sync that failed, a notice not delivered (`sync.rs:49`, `notify.rs:120,147,151,172`) | What Diverge must gain, 2 |
 | A stop while a call or a delivery is in flight | What Diverge must gain, 1 |
 | The released image's database, log and record | What no toolset here does: a released tool only a puppet declares |
@@ -118,7 +118,7 @@ Nothing.
   own `reports/TOOLS.md` says so.
 - **Each `sql_query` opens a connection of its own** (`query.rs:50`), outside the pool of eight.
   Many slow queries at once are many connections.
-- **Failures are only printed.** Nothing an agent or the daemon's log shows says a sync failed.
-- **A garbled comment** at `daemon.rs:48-50`. `reports/TOOLS.md:3` speaks of two timeouts stripped
+- **Failures are only printed.** Nothing an agent or the civilization's log shows says a sync failed.
+- **A garbled comment** at `civilization.rs:48-50`. `reports/TOOLS.md:3` speaks of two timeouts stripped
   out, and one remains.
 - **No unit tests**, though the refusals and the SQL would take them.

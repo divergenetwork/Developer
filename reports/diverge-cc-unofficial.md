@@ -98,7 +98,7 @@ Each is listed in TOOLS.md, under "What no toolset here does" unless another sec
   stand in, and they are the repository's own reading of the records.
 - **npm unreachable**, where the cached install is used as it is: a network that is cut.
 - **What Claude Code sends Anthropic**: not seen.
-- **What the daemon stops first, and the daemon failing**: as in the openrouter report.
+- **What the civilization stops first, and the civilization failing**: as in the openrouter report.
 - **Claude Code or the container dying during a run**: "Restarts", "What Diverge must gain", 1.
 - **The arm64 build**, and installs kept apart by architecture: another platform.
 - **The next Claude Code.** The install is the latest: what passed today is not what runs tomorrow.
@@ -119,6 +119,6 @@ Each is listed in TOOLS.md, under "What no toolset here does" unless another sec
   is silently off.
 - The keyring is dropped from `dependencies` only when wholly equal (`src/main.rs:461`), as in the
   openrouter report.
-- Tokens and the key are plain text in Postgres, and are tool arguments, so the daemon's log keeps
+- Tokens and the key are plain text in Postgres, and are tool arguments, so the civilization's log keeps
   them. Any agent that declares the keyring with the two digests can add, delete or replace them.
 - No tests, where the strict reading of Claude Code's records is the part most likely to break.

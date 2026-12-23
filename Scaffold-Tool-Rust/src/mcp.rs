@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::state::Shared;
-use crate::{NAME, caller, daemon};
+use crate::{NAME, caller, civilization};
 
 /// The parameters of a tool that takes none.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -31,7 +31,7 @@ pub struct Hello {
 }
 
 /// Every tool's name, in the order they are listed.
-pub const NAMES: [&str; 3] = ["hello", "greetings", "daemon_version"];
+pub const NAMES: [&str; 3] = ["hello", "greetings", "civilization_version"];
 
 /// Every tool, as `tools/list` states them.
 ///
@@ -41,7 +41,7 @@ pub fn all() -> Vec<Tool> {
     vec![
         tool::<Hello>("hello", "Greet someone, and keep the greeting. Answers the greeting as it was kept: `id`, `said` and `greeter`, who asked for it."),
         tool::<Nothing>("greetings", "The latest greetings kept, the newest first, as `greetings`: each with `id`, `said` and `greeter`."),
-        tool::<Nothing>("daemon_version", "The version of the Diverge daemon this tool runs under."),
+        tool::<Nothing>("civilization_version", "The version of the Diverge civilization this tool runs under."),
     ]
 }
 
@@ -60,9 +60,9 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObje
                 parameters::<Nothing>(arguments)?;
                 json!({ "greetings": state.store.latest(&state.client).await? })
             }
-            "daemon_version" => {
+            "civilization_version" => {
                 parameters::<Nothing>(arguments)?;
-                Value::String(daemon::version(&state.client).await?)
+                Value::String(civilization::version(&state.client).await?)
             }
             _ => return Err(format!("there is no tool named {name}")),
         })
@@ -105,7 +105,7 @@ impl ServerHandler for Server {
             return Err(ErrorData::invalid_params(format!("there is no tool named {}", request.name), None));
         }
         // rmcp moves a request's `_meta` into the context; the caller
-        // the daemon attested is read from whichever of the two has it.
+        // the civilization attested is read from whichever of the two has it.
         let attested = |meta: &MetaObject| meta.0.contains_key(diverge_sdk::shared::mcp::KEY);
         let meta = match request.meta.as_ref() {
             Some(meta) if !attested(&context.meta) && attested(meta) => meta,

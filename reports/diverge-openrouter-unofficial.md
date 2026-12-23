@@ -101,10 +101,10 @@ Each is listed in TOOLS.md, under "What no toolset here does" unless another sec
 
 - **What the agent sends OpenRouter**, option by option: not seen. Serialisation tests with
   `run_in_image` stand in. Nor other vendor failures: an error mid-stream, a network that is cut.
-- **What the daemon stops first**: the program's own refusal of a structured decision, of a run of
+- **What the civilization stops first**: the program's own refusal of a structured decision, of a run of
   its own, of a second run beside one, of a second registration, and the keyring's `409`.
-  **The daemon failing**: no keyring found, forbidden, no API, a lost connection, a lost report.
-- **A person or a tool calling the keyring's MCP tools**: a caller the daemon cannot produce.
+  **The civilization failing**: no keyring found, forbidden, no API, a lost connection, a lost report.
+- **A person or a tool calling the keyring's MCP tools**: a caller the civilization cannot produce.
 - **The container stopping during a run, and a caller that leaves the stream**: "Restarts", and
   "What Diverge must gain", 1.
 - **The arm64 build**: another platform.
@@ -115,12 +115,12 @@ Each is listed in TOOLS.md, under "What no toolset here does" unless another sec
   asked of the keyring at every run. Left over from 1.0.0, when the key was an argument.
 - The agent drops a listed copy of its keyring only if the whole template is equal, references
   included (`src/main.rs:490`). The same keyring listed with other references has the same id and
-  stays, and the daemon refuses a template declared twice. Read, not run.
+  stays, and the civilization refuses a template declared twice. Read, not run.
 - `Agent` has no `deny_unknown_fields`, and its schema no `additionalProperties: false`. A misspelt
   optional argument is silently ignored.
 - `status()` knows 401 and 402 only: any other refusal of a key is told to nobody. And a
   conversation that fails to save mid-stream ends the run with no report (`src/main.rs:377-380`).
-- The key is a tool argument, so the daemon's log keeps it, and it is plain text in Postgres
+- The key is a tool argument, so the civilization's log keeps it, and it is plain text in Postgres
   (`store.rs:33`). Any agent that declares the keyring with the two published digests can replace
   the key and list its runs (`caller.rs:55-56`). Every rebuild leaves the old database, key and all.
 - No tests. `.diverge/DIVERGE.md` is copied by hand from `--schema`, and nothing checks it. Nothing

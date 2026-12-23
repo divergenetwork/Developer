@@ -3,13 +3,13 @@
 //! their answers.
 //!
 //! A program asks a question of accounts and of tools with the
-//! daemon's `requests`, and waits for one answer. Something under
+//! civilization's `requests`, and waits for one answer. Something under
 //! development that asks one is answered here, by the agent that
 //! develops it, in the place of whoever it would ask.
 //!
 //! The rules:
 //!
-//! 1. **Only a request made of this tool is heard.** The daemon tells
+//! 1. **Only a request made of this tool is heard.** The civilization tells
 //!    a request to whom it was made of, and to no other. So a request
 //!    is here only where its maker named this Developer tool among
 //!    whom it asked: `get_tool_developer` says what names it.
@@ -19,23 +19,23 @@
 //!    an agent it made, a tool that an agent it made has, or a tool
 //!    it was given by `add_tool`. Any other request this tool hears is
 //!    neither listed to the caller nor answered by it.
-//! 3. **Each call lists anew.** The daemon lists what is pending made
+//! 3. **Each call lists anew.** The civilization lists what is pending made
 //!    of this tool, then says the list is whole: a call reads it to
 //!    there. A wait keeps the list open, and is told of each request
 //!    as it is made.
-//! 4. **Calls do not wait on one another.** The daemon lists to as
+//! 4. **Calls do not wait on one another.** The civilization lists to as
 //!    many as ask, each its own.
 //! 5. **A request has one answer.** One that was answered or withdrawn
 //!    first is not answered again, and that is the tool's error.
 
 use std::time::Duration;
 
-use diverge_sdk::daemon::creator::Creator;
-use diverge_sdk::daemon::endpoints::requests::list::client::execute::{ExecuteStream, execute};
-use diverge_sdk::daemon::endpoints::requests::list::client::request::Frame as Request;
-use diverge_sdk::daemon::endpoints::requests::list::server::response::{Frame as Answer, Request as Heard};
-use diverge_sdk::daemon::endpoints::requests::respond;
-use diverge_sdk::daemon::key;
+use diverge_sdk::civilization::creator::Creator;
+use diverge_sdk::civilization::endpoints::requests::list::client::execute::{ExecuteStream, execute};
+use diverge_sdk::civilization::endpoints::requests::list::client::request::Frame as Request;
+use diverge_sdk::civilization::endpoints::requests::list::server::response::{Frame as Answer, Request as Heard};
+use diverge_sdk::civilization::endpoints::requests::respond;
+use diverge_sdk::civilization::key;
 use futures_util::StreamExt as _;
 use rmcp::model::ContentBlock;
 use serde::Deserialize;
@@ -102,14 +102,14 @@ pub struct Respond {
 
 /// Who made a request, as one of the things an agent may own; `None`
 /// for a maker that is none of them: a person, or a tool on another
-/// daemon. Rule 2.
+/// civilization. Rule 2.
 fn maker(from: &Creator) -> Option<Reached> {
     match from {
         Creator::Agent(agent) => Some(Reached::Agent { template: agent.template.clone(), index: agent.index }),
         Creator::Tool(tool) => match &tool.owner {
             key::Owner::Agent(agent) => Some(Reached::Tool { template: tool.template.clone(), owner: Some((agent.template.clone(), agent.index)) }),
             key::Owner::Template => Some(Reached::Tool { template: tool.template.clone(), owner: None }),
-            key::Owner::Daemon(_) => None,
+            key::Owner::Civilization(_) => None,
         },
         Creator::Client(_) => None,
     }
@@ -155,23 +155,23 @@ fn keep(pending: &mut Vec<Heard>, taken: Taken) -> bool {
 }
 
 /// One frame of a list, as what it tells; an error for a list the
-/// daemon would not make.
+/// civilization would not make.
 fn taken(frame: Option<Result<Answer, impl std::fmt::Display>>) -> Result<Taken, String> {
     match frame {
         Some(Ok(Answer::Added(heard) | Answer::Changed(heard))) => Ok(Taken::Told(heard)),
         Some(Ok(Answer::Removed(gone))) => Ok(Taken::Withdrawn(gone.id.0)),
         Some(Ok(Answer::Listed)) => Ok(Taken::Whole),
-        Some(Ok(Answer::Forbidden)) => Err("the daemon does not let this tool list its requests".to_string()),
+        Some(Ok(Answer::Forbidden)) => Err("the civilization does not let this tool list its requests".to_string()),
         Some(Ok(Answer::Error(error))) => Err(error.0.to_string()),
         Some(Err(error)) => Err(error.to_string()),
-        None => Err("the daemon ended the list".to_string()),
+        None => Err("the civilization ended the list".to_string()),
     }
 }
 
 /// The list opened, kept open for as long as the stream is.
-async fn opened(state: &Shared) -> Result<(ExecuteStream, diverge_sdk::daemon::client::Cancel), String> {
+async fn opened(state: &Shared) -> Result<(ExecuteStream, diverge_sdk::civilization::client::Cancel), String> {
     let request = &Request { count: None, relay: None };
-    state.daemon.open(&state.client, "the requests", |handle| async move { execute(&handle, request).await }).await
+    state.civilization.open(&state.client, "the requests", |handle| async move { execute(&handle, request).await }).await
 }
 
 /// What is pending made of this tool, read to the list's end: rule 3.
@@ -272,13 +272,13 @@ pub async fn answer(state: &Shared, owner: &Owner, parameters: Respond) -> Resul
         return Err(not_respondable());
     }
     let request = &respond::client::request::Frame { id: heard.id, response: content, relay: None };
-    let said = state.daemon.open(&state.client, "the answer", |handle| async move { respond::client::execute::execute(&handle, request).await }).await;
+    let said = state.civilization.open(&state.client, "the answer", |handle| async move { respond::client::execute::execute(&handle, request).await }).await;
     match said {
         Ok(respond::server::response::Frame::Responded) => Ok(json!({ "answered": true, "from": maker.named() })),
         // Rule 5.
         Ok(respond::server::response::Frame::NotFound) => Err(format!("the request {id} was answered or withdrawn first, and has no second answer")),
         Ok(respond::server::response::Frame::NotRespondable) => Err(not_respondable()),
-        Ok(respond::server::response::Frame::Forbidden) => Err(format!("the daemon does not let this tool answer the request {id}")),
+        Ok(respond::server::response::Frame::Forbidden) => Err(format!("the civilization does not let this tool answer the request {id}")),
         Ok(respond::server::response::Frame::Error(error)) => Err(format!("the answer to the request {id} could not be sent: {}", error.0)),
         Err(why) => Err(format!("the answer to the request {id} could not be sent: {why}")),
     }

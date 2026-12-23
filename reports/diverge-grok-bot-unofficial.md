@@ -113,12 +113,12 @@ Use a vendor account made for tests: `exec` and `query_database` reach its sign-
   written: *What Diverge must gain*, 2. The install is followed at `/frontend/status` instead.
 - **The vendor failing**: the release feed unreadable, the package not fetched, a webhook that
   times out, a changed traffic format: *What no toolset here does*, "Make a vendor fail on demand".
-- **Refusals the daemon makes first**: the agent's own refusal of a structured decision, arguments
-  outside the schema, a second registration: "Reach what the daemon stops first".
+- **Refusals the civilization makes first**: the agent's own refusal of a structured decision, arguments
+  outside the schema, a second registration: "Reach what the civilization stops first".
 - **The tool's MCP tools called by a client, a tool or the public; a person at the desktop**: "Be a
-  caller the daemon cannot produce". The person's visit is the test of the second.
-- **The daemon or the database not answering** (`Unreached`, a request lost, `store`, `sync`):
-  "Make the daemon or a provider fail".
+  caller the civilization cannot produce". The person's visit is the test of the second.
+- **The civilization or the database not answering** (`Unreached`, a request lost, `store`, `sync`):
+  "Make the civilization or a provider fail".
 - **The released, multi-platform digests**: "Build for another platform". They are deployed with
   `references` after the workflow, as "The released images" says.
 

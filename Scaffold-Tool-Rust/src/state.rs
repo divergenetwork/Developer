@@ -12,7 +12,7 @@ use crate::store::{Greeting, Store};
 /// database's pool.
 #[derive(Default)]
 pub struct State {
-    /// The proxy, as one client: the daemon and Postgres.
+    /// The proxy, as one client: the civilization and Postgres.
     pub client: Client,
     /// The greetings.
     pub store: Store,

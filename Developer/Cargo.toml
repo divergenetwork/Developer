@@ -27,7 +27,7 @@ sqlx = { workspace = true }
 # registry, for a repository and its publisher.
 reqwest = { workspace = true }
 # The identity tool is named by the hash of its template, as the
-# daemon names it.
+# civilization names it.
 sha2 = { version = "=0.11.1" }
 # The answers to a request the tool puts, read as they come.
 futures-util = { workspace = true, features = ["sink"] }
@@ -40,7 +40,7 @@ base64 = { version = "=0.23.1" }
 # `sync`: the pool, made once. `time` and `macros`: a sign-in is waited
 # for beside its timeout.
 tokio = { workspace = true, features = ["sync", "time", "macros", "io-util"] }
-# Postgres's own protocol, spoken over a connection the daemon carries
+# Postgres's own protocol, spoken over a connection the civilization carries
 # into a database of something an agent owns: `query_database`. `sqlx`
 # dials its own sockets, and cannot be handed one.
 tokio-postgres = { version = "0.7.13", default-features = false }

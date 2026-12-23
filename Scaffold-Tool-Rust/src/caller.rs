@@ -1,7 +1,7 @@
-//! Who is calling: as the daemon attests it, never as the request
+//! Who is calling: as the civilization attests it, never as the request
 //! says.
 //!
-//! The daemon stamps every request that reaches the tool with its
+//! The civilization stamps every request that reaches the tool with its
 //! caller, in place of anything the caller sent: on a tool call, in
 //! the call's `_meta`; on a frontend or an API request, in the
 //! `diverge.network` header.
@@ -28,7 +28,7 @@ fn named(caller: Caller) -> String {
 
 /// The caller of a tool call, from its `_meta`.
 pub fn of_call(meta: &MetaObject) -> Result<String, String> {
-    attestation::request(meta).map(named).map_err(|error| format!("the call carries no caller the daemon attested: {error}"))
+    attestation::request(meta).map(named).map_err(|error| format!("the call carries no caller the civilization attested: {error}"))
 }
 
 /// The caller of a frontend or an API request, from its header. A

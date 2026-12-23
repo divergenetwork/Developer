@@ -63,7 +63,7 @@ which is how that tool has an image out of it (exists).
 
 **The sandbox's image becomes eager** (changed), so that it runs for as
 long as it is attached to its agent. Today it is lazy, and is stopped
-once nothing has used it for the daemon's idle time, ten seconds by
+once nothing has used it for the civilization's idle time, ten seconds by
 default: it loses its clone and its build cache with it. An eager
 sandbox holds its memory until it is deleted. `persist_path` is still
 what carries work across a restart.
@@ -105,7 +105,7 @@ A target is **the caller's own** where any of these is so:
 2. its image is one the caller owns: one it pushed through Developer,
    from a sandbox of its own;
 3. an agent that is the caller's own declares it as a dependency;
-4. something that is the caller's own created it, as the daemon records;
+4. something that is the caller's own created it, as the civilization records;
 5. it was the caller's own before, by any of these: Developer's tag
    stays on it.
 
@@ -126,8 +126,8 @@ conversation that made it.
 | `deploy_agent` | Makes an agent from an image: `image` (a digest, and optionally `references`, for one that is only in a public registry), `arguments`, `extra_memory`, `extra_disk`, and optionally `provider` and `name`. Answers `template` and `index`. An agent whose image is eager starts at once. |
 | `deploy_tool` | Makes a standalone tool from an image, the same way, with optionally `expose`, and attaches it to the agents in `attach_to`: any agent the caller names but itself, a puppet among them. |
 | `attach_tool`, `detach_tool` | Attaches a standalone tool that is the caller's own to one more agent the caller names, or detaches it. |
-| `list_deployments` | Everything the caller deployed here, and everything those created, found by who the daemon says created it: each with whether its container is up and whether it is in a run. |
-| `get_deployment` | Any target that is the caller's own, in full: whether it is up and in a run; the last error in its log; its arguments; its memory and disk in use; the agents attached to it; the permissions it registered with; its exposures, each with its public URL or why it is closed; and, for an agent, the dependency tools the daemon keeps for it, each by its id with the same. |
+| `list_deployments` | Everything the caller deployed here, and everything those created, found by who the civilization says created it: each with whether its container is up and whether it is in a run. |
+| `get_deployment` | Any target that is the caller's own, in full: whether it is up and in a run; the last error in its log; its arguments; its memory and disk in use; the agents attached to it; the permissions it registered with; its exposures, each with its public URL or why it is closed; and, for an agent, the dependency tools the civilization keeps for it, each by its id with the same. |
 | `restart_deployment` | Ends the container of a target that is the caller's own, so that its next start is seen. See [Restarts](#restarts) for what it can do today. `timeout_seconds` is required. |
 | `delete_deployment` | Deletes a target that is the caller's own: a tool is detached first, and an agent's or a standalone tool's template goes with the last of it, with that template's database. With `created: true`, what it created is deleted first. An agent's own dependency tool goes with it, database and all. The database of a dependency template it declared stays, until `delete_database`. |
 | `list_databases` | The databases of targets that are the caller's own: an image's, a template's, a dependency template's, an instance's. |
@@ -140,9 +140,9 @@ conversation that made it.
 |---|---|
 | `message_agent` | Sends any agent a chat message: `content`, as blocks, or `text`. With `wait`, true by default, it answers the part of the agent's log that is the message's, from the message said back to the run's end. `timeout_seconds` is required: when it runs out the answer is `timed_out`, true, with what came so far, and the message stays sent. A message that reached no run is answered with why: `no_chat`, `unsupported_modalities`, `dropped`, or the error. A puppet is messaged with `wait` false: it says nothing back until it is read. |
 | `ask_structured_decision` | Sends any agent a structured decision: `content` and `questions`. It has `wait` and `timeout_seconds` as `message_agent` has. Waited for, it answers the agent's `answers` and that part of its log, or why none came: `no_structured_decisions` among them. Not waited for, the answer is read later with `read_log`: that is how a decision is put to an agent that asks puppets, which the caller must work while it runs. |
-| `read_log` | The log of a target that is the caller's own. `after`, `last` and `types` choose the entries. `wait_for`, with `timeout_seconds`, waits until an entry of a given type, or containing given text, has come: `undeployed` is how a stop is waited for. A log is the daemon's record: starts and stops, errors, what was said, tool calls with their arguments, and the requests the program made of the daemon, each with whether it was allowed. **It is not what the program printed.** |
+| `read_log` | The log of a target that is the caller's own. `after`, `last` and `types` choose the entries. `wait_for`, with `timeout_seconds`, waits until an entry of a given type, or containing given text, has come: `undeployed` is how a stop is waited for. A log is the civilization's record: starts and stops, errors, what was said, tool calls with their arguments, and the requests the program made of the civilization, each with whether it was allowed. **It is not what the program printed.** |
 | `exec` | Runs a command in the container of a target that is the caller's own, and answers its exit status, output and error output. It starts a container that is down. `timeout_seconds` is required. |
-| `fetch` | One HTTP request to a tool that is the caller's own. `surface` is `api` or `frontend`, through the daemon, where the tool sees Developer, a tool, as its caller; or `public`, through the internet to the tool's exposure, where it sees the public. `method`, `path` (the program's own, as `/api/ping`, on every surface), `headers`, `body`. It follows no redirect. `timeout_seconds` is required, and a body still open then is answered as far as it came, and the request let go. `upgrade`, true, asks for a WebSocket, and answers whether it was given and the first messages. `answer` is `full`, `shape` (every string as its length, for an answer that carries a credential) or `status`. |
+| `fetch` | One HTTP request to a tool that is the caller's own. `surface` is `api` or `frontend`, through the civilization, where the tool sees Developer, a tool, as its caller; or `public`, through the internet to the tool's exposure, where it sees the public. `method`, `path` (the program's own, as `/api/ping`, on every surface), `headers`, `body`. It follows no redirect. `timeout_seconds` is required, and a body still open then is answered as far as it came, and the request let go. `upgrade`, true, asks for a WebSocket, and answers whether it was given and the first messages. `answer` is `full`, `shape` (every string as its length, for an answer that carries a credential) or `status`. |
 
 ### In Developer: people and requests (all new)
 
@@ -164,7 +164,7 @@ conversation that made it.
    HTTP request, a statement.
 3. **Nothing here calls another tool's MCP tools.** A tool under test is
    called by a puppet, with Puppeteer's `call_tool`.
-4. **A credential under test is not kept secret.** The daemon logs every
+4. **A credential under test is not kept secret.** The civilization logs every
    tool call with its arguments. So a key that is put into a keyring
    through its tool is in that keyring's log, in the puppet's, in
    Puppeteer's, and in the developing agent's own, whoever put it there.
@@ -204,14 +204,14 @@ sandbox, built, pushed and deployed as anything else is.
 
 ## Restarts
 
-The daemon has no request that ends a container and keeps its record,
+The civilization has no request that ends a container and keeps its record,
 and a command run beside a program cannot end it. So `restart_deployment`
 does what can be done:
 
 | The target | What it does |
 |---|---|
 | Lazy, and nothing holds it | Waits for it to stop: `undeployed` in its log. Its next use starts it. |
-| Lazy, and it does not stop | Answers what Developer can see of what holds it: whether it, or an agent it serves, is in a run, and the requests it made of the daemon since it started. The caller ends those first: a puppet's run with `end_run`. |
+| Lazy, and it does not stop | Answers what Developer can see of what holds it: whether it, or an agent it serves, is in a run, and the requests it made of the civilization since it started. The caller ends those first: a puppet's run with `end_run`. |
 | An eager standalone tool | Detaches it from every agent and every template, waits for it to stop, and attaches it again. |
 | A shared dependency tool of an agent the caller deployed | Deletes that agent, which is refused while it is in a run, waits for the tool to stop, and deploys the agent again with the same arguments. The tool is the same one, with its template's database. It stops only where no other agent declares it. The agent comes back under a new index, with a new database of its own. |
 | A dependency tool that is one agent's own | The same, but it is no restart: the tool goes with its agent, and the new agent's is a new one, with only its template's and its image's databases kept. |
@@ -312,20 +312,20 @@ sandbox: the published digest is read from the workflow's run, with
 - **Make a vendor fail on demand**: a spent plan, a limit reached, a
   network that is cut. Those are tested against fixed answers, with
   `run_in_image`. Nor is what an image sends its vendor seen.
-- **Be a caller the daemon cannot produce**: a tool or a person calling a
+- **Be a caller the civilization cannot produce**: a tool or a person calling a
   dependency tool's MCP tools; an account calling a tool, or using its
   frontend in a browser.
-- **Reach what the daemon stops first**: a request it refuses before the
+- **Reach what the civilization stops first**: a request it refuses before the
   program sees it, a second registration.
-- **Make the daemon or a provider fail**: a connection to the daemon
+- **Make the civilization or a provider fail**: a connection to the civilization
   found dead, a refusal of something the program was granted, a failure
   the source says cannot happen; a provider that is disconnected,
   disabled, without a Store, or full.
 - **Read a released tool that only a puppet declares**, beyond what its
   tools answer, or delete its database.
-- **Test a relay**, which needs a second daemon.
+- **Test a relay**, which needs a second civilization.
 - **Undo what a test did outside Diverge**: a username taken for good at
-  the identity service, an identity signed in on the daemon's host, a
+  the identity service, an identity signed in on the civilization's host, a
   GitHub repository.
 - **Build for another platform** than the sandbox's own. A release goes
   through the repository's GitHub workflow, which `gh workflow run`
@@ -336,11 +336,11 @@ sandbox: the published digest is read from the workflow's run, with
 Each round, one reader per group of repositories read the source again
 and walked through developing and testing every image with only these
 tools and Puppeteer's, and one more held every proposed tool to the
-daemon's API.
+civilization's API.
 
 | Round | Result | What changed because of it |
 |---|---|---|
-| 1 | Messenger passed with conditions; every other repository failed on some step; three tools could not be built as written. | Developer is a standalone tool. `run_in_image` replaces a build stage. `whoami`, `query_database`, `answer_next_request`, `delete_registry_repository`. `fetch` gained `public`, `upgrade`, a time limit and `shape`. `deploy_*` gained `references`, `name`, `expose`. `get_deployment` reaches any own target and answers exposures and permissions. `list_requests` hears only what is made of Developer. Fixtures. Restarts split by what the daemon can do. The grant is by tag. Secrets are said not to be secret. |
+| 1 | Messenger passed with conditions; every other repository failed on some step; three tools could not be built as written. | Developer is a standalone tool. `run_in_image` replaces a build stage. `whoami`, `query_database`, `answer_next_request`, `delete_registry_repository`. `fetch` gained `public`, `upgrade`, a time limit and `shape`. `deploy_*` gained `references`, `name`, `expose`. `get_deployment` reaches any own target and answers exposures and permissions. `list_requests` hears only what is made of Developer. Fixtures. Restarts split by what the civilization can do. The grant is by tag. Secrets are said not to be secret. |
 | 2 | Messenger, Python-Agent, the three model agents and the Grok Bot passed. Developer, the network tools, Objective-Superintelligence and Puppeteer failed narrowly. Two claims could not be built as written. | A dependency is never given a provider: rule 7. A puppet is said not to be the caller's own, and what was own stays own. `delete_deployment` reaches any own target. `ask_person` may name a tool. Developer listens only while it is asked to. `deploy_sandbox` takes a provider. The restart of an agent's dependency tool. A second tag for messaging. Grants to see anything and who created it. More fixtures, and more said under what no toolset does. |
 | 3 | The network tools, Objective-Superintelligence and Puppeteer passed. Developer failed by one behaviour that was neither tested nor listed. Two claims about restarts were wrong. | A provider that cannot take a push is listed as not testable. The restart of an agent's dependency tool says what is kept and what is new. A sandbox is not restarted by its own `bash`. `answer_next_request` answers at once; `list_requests` has `listen_seconds`. |
 | 4 | All ten repositories that have source pass, each confirmed against this text, and every tool is buildable as written. Demo and Sorcerer have no source to check. | Nothing. The reports were written from this version. |

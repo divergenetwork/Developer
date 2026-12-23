@@ -53,7 +53,7 @@ use crate::developer::{self, Account};
 use crate::{paths, persist};
 
 /// How long after the registration is answered the first attempt is
-/// made: the proxy lets the program reach the daemon once it has the
+/// made: the proxy lets the program reach the civilization once it has the
 /// answer, which is a moment after the program has given it.
 const SETTLE: Duration = Duration::from_millis(200);
 

@@ -2,7 +2,7 @@
 //! agent owns is using, asked for again and again for a while, kept,
 //! and read back as statistics.
 //!
-//! The daemon answers how much a container is using at the instant it
+//! The civilization answers how much a container is using at the instant it
 //! is asked, and keeps nothing of it: no last answer, no peak, no
 //! mean. A tracker asks every few seconds and keeps each answer, so
 //! that an agent can run something and then read what it cost.
@@ -15,7 +15,7 @@
 //!    that started it, and no other agent reads it or stops it.
 //! 2. **It runs for the time it was started with**, at most
 //!    [`LONGEST`] seconds, and is stopped sooner by its agent. Every
-//!    [`EVERY`] seconds, and no other interval, it asks the daemon for
+//!    [`EVERY`] seconds, and no other interval, it asks the civilization for
 //!    the memory and for the disk, and keeps one sample of both.
 //! 3. **One thing has one running tracker of an agent's.** Starting
 //!    another stops the first. An agent has at most [`RUNNING`]
@@ -33,17 +33,17 @@
 //!    running when the container stopped goes on when it next starts,
 //!    with no samples of the time between.
 //! 8. **While a tracker runs, this tool holds a list open on the
-//!    daemon**, which is what keeps its own container from being
+//!    civilization**, which is what keeps its own container from being
 //!    stopped as idle with a tracker still running.
 //! 9. **An agent keeps its last [`KEPT`] ended trackers.** An older
 //!    one is forgotten, with its samples, when a new one is started.
 
 use std::time::Duration;
 
-use diverge_sdk::daemon::endpoints as daemon;
-use diverge_sdk::daemon::endpoints::tools::list::client::request::{Filter, Frame as Held};
-use diverge_sdk::daemon::endpoints::tools::list::server::response::Frame as Change;
-use diverge_sdk::daemon::usage::Frame as Counted;
+use diverge_sdk::civilization::endpoints as civilization;
+use diverge_sdk::civilization::endpoints::tools::list::client::request::{Filter, Frame as Held};
+use diverge_sdk::civilization::endpoints::tools::list::server::response::Frame as Change;
+use diverge_sdk::civilization::usage::Frame as Counted;
 use futures_util::StreamExt as _;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -520,7 +520,7 @@ pub async fn samples(pool: &PgPool, id: i64, after: Option<u64>, before: Option<
     Ok((stated, more.get(0), more.get(1)))
 }
 
-/// What the daemon answered of one count.
+/// What the civilization answered of one count.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Read {
     /// The count, in bytes.
@@ -535,19 +535,19 @@ enum Read {
     Failed,
 }
 
-/// What the daemon's answer says.
+/// What the civilization's answer says.
 fn read(answer: Result<Counted, String>) -> Read {
     match answer {
         Ok(Counted::Usage(usage)) => Read::Bytes(usage.bytes),
         Ok(Counted::NotDeployed) => Read::NotDeployed,
         Ok(Counted::Unsupported) => Read::Unsupported,
-        Ok(Counted::NotFound) => Read::Gone("the daemon no longer has what it tracked"),
-        Ok(Counted::Forbidden) => Read::Gone("the daemon no longer lets this tool ask what it tracked"),
+        Ok(Counted::NotFound) => Read::Gone("the civilization no longer has what it tracked"),
+        Ok(Counted::Forbidden) => Read::Gone("the civilization no longer lets this tool ask what it tracked"),
         Ok(Counted::Error(_)) | Err(_) => Read::Failed,
     }
 }
 
-/// One sample, of what the daemon answered of the memory and of the
+/// One sample, of what the civilization answered of the memory and of the
 /// disk, and which of the two the provider does not count: rules 4 and
 /// 5. Why the tracker ends, where the thing is gone: rule 6.
 fn sampled(memory: &Read, disk: &Read) -> Result<(Sample, bool, bool), &'static str> {
@@ -564,19 +564,19 @@ fn sampled(memory: &Read, disk: &Read) -> Result<(Sample, bool, bool), &'static 
     Ok((Sample { deployed, memory: bytes(memory).filter(|_| deployed), disk: bytes(disk).filter(|_| deployed) }, *memory == Read::Unsupported, *disk == Read::Unsupported))
 }
 
-/// Ask the daemon for one count of one kind of thing: `$family` is the
+/// Ask the civilization for one count of one kind of thing: `$family` is the
 /// SDK's module of that kind's requests, `$count` the count's module
 /// in it, and `$member` the request's member that names the thing.
 macro_rules! counted {
     ($state:expr, $family:ident, $count:ident, $member:ident, $reference:expr) => {{
-        use daemon::$family::$count::client::execute::execute;
-        use daemon::$family::$count::client::request::Frame as Request;
+        use civilization::$family::$count::client::execute::execute;
+        use civilization::$family::$count::client::request::Frame as Request;
         let request = &Request { $member: $reference, relay: None };
-        read($state.daemon.open(&$state.client, "the usage", |handle| async move { execute(&handle, request).await }).await)
+        read($state.civilization.open(&$state.client, "the usage", |handle| async move { execute(&handle, request).await }).await)
     }};
 }
 
-/// The memory and the disk of `reached`, asked of the daemon now.
+/// The memory and the disk of `reached`, asked of the civilization now.
 async fn poll(state: &Shared, reached: &Reached) -> (Read, Read) {
     match reached {
         Reached::Agent { template, index } => (counted!(state, agents, memory_usage, agent, target::agent(template, *index)), counted!(state, agents, disk_usage, agent, target::agent(template, *index))),
@@ -587,13 +587,13 @@ async fn poll(state: &Shared, reached: &Reached) -> (Read, Read) {
 /// The task of one tracker: rules 2 and 4 to 8. It ends when the
 /// tracker does.
 async fn run(state: Shared, id: i64, reached: Reached) {
-    use daemon::tools::list::client::execute::execute;
+    use civilization::tools::list::client::execute::execute;
     // Rule 8. Where the list cannot be opened, the tracker runs for as
     // long as something else keeps this tool's container up.
     let mut held = match register::tag() {
         Ok(tag) => {
             let request = &Held { filter: Filter { all_tags: vec![tag], ..Filter::default() }, arguments: false, count: None, relay: None };
-            state.daemon.open(&state.client, "this tool's tools", |handle| async move { execute(&handle, request).await }).await.ok()
+            state.civilization.open(&state.client, "this tool's tools", |handle| async move { execute(&handle, request).await }).await.ok()
         }
         Err(_) => None,
     };
@@ -780,7 +780,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sample_is_what_the_daemon_answered_of_both_counts() {
+    fn a_sample_is_what_the_civilization_answered_of_both_counts() {
         let counted = |bytes| read(Ok(Counted::Usage(serde_json::from_value(json!({ "bytes": bytes })).expect("a count"))));
         // Both counted.
         assert_eq!(sampled(&counted(1024), &counted(4096)), Ok((Sample { deployed: true, memory: Some(1024), disk: Some(4096) }, false, false)));
@@ -791,7 +791,7 @@ mod tests {
         // A provider that counts one and not the other.
         assert_eq!(sampled(&counted(1024), &read(Ok(Counted::Unsupported))), Ok((Sample { deployed: true, memory: Some(1024), disk: None }, false, true)));
         // One that could not be asked this once is a sample without it.
-        assert_eq!(sampled(&read(Err("the daemon is away".to_string())), &counted(4096)), Ok((Sample { deployed: true, memory: None, disk: Some(4096) }, false, false)));
+        assert_eq!(sampled(&read(Err("the civilization is away".to_string())), &counted(4096)), Ok((Sample { deployed: true, memory: None, disk: Some(4096) }, false, false)));
         // A thing that is gone ends the tracker.
         assert!(sampled(&read(Ok(Counted::NotFound)), &counted(4096)).is_err());
         assert!(sampled(&counted(1024), &read(Ok(Counted::Forbidden))).is_err());
@@ -899,8 +899,8 @@ mod tests {
             assert_eq!((stop(&pool, mine, second).await, stop(&pool, mine, second).await), (Ok(true), Ok(false)));
             assert_eq!(tracker(&pool, mine, second).await.expect("read").expect("a tracker")["ended_because"], json!("it was stopped"));
             // A thing that is gone ends its tracker, with why.
-            end(&pool, fourth, "the daemon no longer has what it tracked").await.expect("ended");
-            assert_eq!(tracker(&pool, mine, fourth).await.expect("read").expect("a tracker")["ended_because"], json!("the daemon no longer has what it tracked"));
+            end(&pool, fourth, "the civilization no longer has what it tracked").await.expect("ended");
+            assert_eq!(tracker(&pool, mine, fourth).await.expect("read").expect("a tracker")["ended_because"], json!("the civilization no longer has what it tracked"));
             // One whose time ran out says that.
             sqlx::query("update usage_trackers set ends = started where id = $1").bind(fifth).execute(&pool).await.expect("ended");
             let timed = tracker(&pool, mine, fifth).await.expect("read").expect("a tracker");

@@ -79,7 +79,7 @@ It takes text, and no image, audio or file. By a message's first word:
 |---|---|
 | `call <tool> {…}` | calls that tool, by the name the agent is served it under, with those arguments |
 | `later` | asks for a run of its own, which begins when this one has ended |
-| `daemon` | says the daemon's version |
+| `civilization` | says the civilization's version |
 | anything else | greets, says how many messages it and its image have answered, and names the tools it is served |
 
 ## Structured decisions
@@ -95,5 +95,5 @@ conversation.
 
 ## What it needs
 
-256 MiB of memory and 256 MiB of disk. It asks the daemon for no
+256 MiB of memory and 256 MiB of disk. It asks the civilization for no
 permission.

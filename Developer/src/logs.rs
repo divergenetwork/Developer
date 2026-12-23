@@ -2,7 +2,7 @@
 //!
 //! The rules:
 //!
-//! 1. **It is the daemon's own `logs` request, member for member**:
+//! 1. **It is the civilization's own `logs` request, member for member**:
 //!    `of`, `logs_index_from`, `logs_index_to`, `created_from`,
 //!    `created_to`, `include` or `exclude`, `last` and `count`. It has
 //!    no `watch`: what is in the log now is answered, and the call
@@ -12,11 +12,11 @@
 //!    was given by `add_tool`. See [`target`](crate::target). An
 //!    account's log and an administrator's are not read here.
 //! 3. **Nothing is cut here.** `last` and `count` are what bound an
-//!    answer, as they bound the daemon's.
+//!    answer, as they bound the civilization's.
 
-use diverge_sdk::daemon::endpoints::logs::client::execute::execute;
-use diverge_sdk::daemon::endpoints::logs::client::request::{Every, Exclude, Frame as Request, Include, ItemType, Subject, Types};
-use diverge_sdk::daemon::endpoints::logs::server::response::Frame as Answer;
+use diverge_sdk::civilization::endpoints::logs::client::execute::execute;
+use diverge_sdk::civilization::endpoints::logs::client::request::{Every, Exclude, Frame as Request, Include, ItemType, Subject, Types};
+use diverge_sdk::civilization::endpoints::logs::server::response::Frame as Answer;
 use futures_util::StreamExt as _;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -66,7 +66,7 @@ pub struct Logs {
     pub count: Option<u64>,
 }
 
-/// A time, as the daemon takes one, from how `member` wrote it.
+/// A time, as the civilization takes one, from how `member` wrote it.
 fn time<T: DeserializeOwned>(member: &str, written: &Option<String>) -> Result<Option<T>, String> {
     written.as_deref().map(|text| serde_json::from_value(json!(text.trim())).map_err(|_| format!("`{member}` is a time as RFC 3339, as `2026-12-10T08:00:00Z`, and {text:?} is not"))).transpose()
 }
@@ -93,7 +93,7 @@ fn request(parameters: &Logs, of: Subject) -> Result<Request, String> {
     })
 }
 
-/// How the daemon's `logs` names what was reached.
+/// How the civilization's `logs` names what was reached.
 fn subject(reached: &Reached) -> Subject {
     match reached {
         Reached::Agent { template, index } => Subject::Agent(target::agent(template, *index)),
@@ -102,7 +102,7 @@ fn subject(reached: &Reached) -> Subject {
 }
 
 /// `logs`: rules 1 to 3. The answer is `items`, the log's items as
-/// the daemon has them, oldest first.
+/// the civilization has them, oldest first.
 pub async fn logs(state: &Shared, owner: &Owner, parameters: Logs) -> Result<Value, String> {
     // What is wrong with the request is said before anything is reached.
     request(&parameters, Subject::Agent(target::agent("", 0)))?;
@@ -110,14 +110,14 @@ pub async fn logs(state: &Shared, owner: &Owner, parameters: Logs) -> Result<Val
     let reached = target::reach(state, owner, &parameters.of).await?;
     let request = &request(&parameters, subject(&reached))?;
     let unread = |why: String| format!("the log of {} was not read: {why}", reached.called());
-    let (mut answers, cancel) = state.daemon.open(&state.client, "the log", |handle| async move { execute(&handle, request).await }).await.map_err(unread)?;
+    let (mut answers, cancel) = state.civilization.open(&state.client, "the log", |handle| async move { execute(&handle, request).await }).await.map_err(unread)?;
     let mut items = Vec::new();
     let outcome = loop {
         match answers.next().await {
             Some(Ok(Answer::Item(entry))) => items.push(serde_json::to_value(&entry).unwrap_or_default()),
             // What is in the log now was sent: rule 1.
             Some(Ok(Answer::Watch)) | None => break Ok(()),
-            Some(Ok(Answer::Forbidden)) => break Err("the daemon does not let this tool read that log".to_string()),
+            Some(Ok(Answer::Forbidden)) => break Err("the civilization does not let this tool read that log".to_string()),
             Some(Ok(Answer::Error(error))) => break Err(error.0.to_string()),
             Some(Err(error)) => break Err(error.to_string()),
         }
@@ -142,12 +142,12 @@ mod tests {
     }
 
     #[test]
-    fn the_request_is_the_daemons_own_without_a_watch() {
+    fn the_request_is_the_civilizations_own_without_a_watch() {
         let agent = || Subject::Agent(target::agent("ab", 3));
         // The least: whose log, and so every item of it.
         let least = request(&asked(json!({ "of": of() })).expect("parameters"), agent()).expect("a request");
         assert_eq!(serde_json::to_value(&least).expect("JSON"), json!({ "of": { "type": "agent", "template": "ab", "index": 3 } }));
-        // Every member, as the daemon takes it.
+        // Every member, as the civilization takes it.
         let whole = asked(json!({ "of": of(), "logs_index_from": 2, "logs_index_to": 9, "created_from": "2026-12-10T08:00:00Z", "created_to": "2026-12-10T09:00:00+00:00", "include": ["assistant_text_content", "error"], "last": 5, "count": 3 })).expect("parameters");
         let sent = serde_json::to_value(request(&whole, agent()).expect("a request")).expect("JSON");
         assert_eq!((sent["logs_index_from"].clone(), sent["logs_index_to"].clone(), sent["last"].clone(), sent["count"].clone()), (json!(2), json!(9), json!(5), json!(3)));

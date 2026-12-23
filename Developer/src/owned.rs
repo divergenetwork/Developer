@@ -2,8 +2,8 @@
 //! whose each is, and which of them this tool itself brought onto a
 //! provider.
 //!
-//! An image is in the daemon's Store on a provider, under its digest.
-//! The Store is the daemon's and no agent's: it says nothing of who
+//! An image is in the civilization's Store on a provider, under its digest.
+//! The Store is the civilization's and no agent's: it says nothing of who
 //! put an image there. What is kept here is that.
 //!
 //! The rules:
@@ -20,7 +20,7 @@
 //!    used twice: the newest image has the highest, and a list is paged
 //!    by it.
 //! 4. **What this tool brought onto a provider is kept apart**, in
-//!    `brought_images`: an image of a digest that the daemon said was
+//!    `brought_images`: an image of a digest that the civilization said was
 //!    not on that provider before this tool's push put it there. Only
 //!    such an image is ever removed from a provider by this tool: one
 //!    that was there before any agent pushed it is not this tool's to

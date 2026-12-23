@@ -11,9 +11,9 @@
 
 use std::time::Duration;
 
-use diverge_sdk::daemon::endpoints::requests::create::client::execute::execute;
-use diverge_sdk::daemon::endpoints::requests::create::client::request::{Frame as Request, Only, To};
-use diverge_sdk::daemon::endpoints::requests::create::server::response::Frame as Answer;
+use diverge_sdk::civilization::endpoints::requests::create::client::execute::execute;
+use diverge_sdk::civilization::endpoints::requests::create::client::request::{Frame as Request, Only, To};
+use diverge_sdk::civilization::endpoints::requests::create::server::response::Frame as Answer;
 use futures_util::StreamExt as _;
 use rmcp::model::ContentBlock;
 use serde::Deserialize;
@@ -48,8 +48,8 @@ fn asked(page: &str, code: &str, minutes: u64) -> String {
     )
 }
 
-/// The request, made: read to the daemon's `created`. A request that
-/// goes to nobody, or that the daemon does not let the tool make, is
+/// The request, made: read to the civilization's `created`. A request that
+/// goes to nobody, or that the civilization does not let the tool make, is
 /// the failure, and no sign-in is waited for.
 async fn made(answers: &mut (impl futures_util::Stream<Item = Result<Answer, impl std::fmt::Display>> + Unpin)) -> Result<(), String> {
     loop {
@@ -57,10 +57,10 @@ async fn made(answers: &mut (impl futures_util::Stream<Item = Result<Answer, imp
             Some(Ok(Answer::Created(_))) => Ok(()),
             Some(Ok(Answer::Responded(_))) => continue,
             Some(Ok(Answer::NoRecipient)) => Err("the request to sign in would go to nobody: none of the recipients named exists and may be asked".to_string()),
-            Some(Ok(Answer::Forbidden)) => Err("the daemon does not let the tool put a request to anyone".to_string()),
+            Some(Ok(Answer::Forbidden)) => Err("the civilization does not let the tool put a request to anyone".to_string()),
             Some(Ok(Answer::Error(error))) => Err(error.0.to_string()),
             Some(Err(error)) => Err(format!("the request to sign in could not be made: {error}")),
-            None => Err("the daemon ended the request to sign in before it was made".to_string()),
+            None => Err("the civilization ended the request to sign in before it was made".to_string()),
         };
     }
 }
@@ -96,7 +96,7 @@ pub async fn add(state: &Shared, parameters: Add) -> Result<Value, String> {
     let seconds = parameters.timeout_seconds.map_or(device.expires_in, |asked| asked.min(device.expires_in));
     // Rule 2.
     let request = &Request { request: vec![ContentBlock::text(asked(&device.verification_uri, &device.user_code, device.expires_in / 60))], to: parameters.recipients.map_or(To::All, To::Only), respondable: false, relay: None };
-    let (mut answers, withdraw) = state.daemon.open(&state.client, "the request to sign in", |handle| async move { execute(&handle, request).await }).await?;
+    let (mut answers, withdraw) = state.civilization.open(&state.client, "the request to sign in", |handle| async move { execute(&handle, request).await }).await?;
     made(&mut answers).await?;
     // Rule 3.
     let waited = async {

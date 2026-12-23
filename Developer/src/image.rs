@@ -9,14 +9,14 @@
 //!    `get_image_info` everything else it states.
 //! 2. **They are for any image**, and not only one the calling agent
 //!    owns. Everything else of this tool is for what the caller owns.
-//! 3. **The image is found wherever the daemon can find it**: on a
+//! 3. **The image is found wherever the civilization can find it**: on a
 //!    provider that holds it, or in a registry that `references`
 //!    names. One found nowhere is this tool's error.
 //! 4. **An image with no document is no agent and no tool**, and that
 //!    is this tool's error too.
 
-use diverge_sdk::daemon::endpoints::images::read::client::execute::{ExecuteError, execute};
-use diverge_sdk::daemon::endpoints::images::read::client::request::Frame as Request;
+use diverge_sdk::civilization::endpoints::images::read::client::execute::{ExecuteError, execute};
+use diverge_sdk::civilization::endpoints::images::read::client::request::Frame as Request;
 use diverge_sdk::shared::containers::info::response::Frame as Info;
 use diverge_sdk::shared::containers::request::{Image, Reference};
 use serde::Deserialize;
@@ -79,14 +79,14 @@ pub async fn document(state: &Shared, digest: &str, references: Vec<Reference>) 
     let request = &Request { image: Image { digest: digest.to_string(), references }, platforms: None, ignore: Vec::new(), relay: None };
     // A refusal is an answer, and is not asked for twice.
     let reading = state
-        .daemon
+        .civilization
         .open(&state.client, "the image", |handle| async move {
             match execute(&handle, request).await {
                 Ok(reading) => Ok(Ok(reading)),
                 // Rule 3.
-                Err(ExecuteError::NotFound) => Ok(Err("no provider the daemon reaches holds it, and no registry named holds it".to_string())),
-                Err(ExecuteError::Forbidden) => Ok(Err("the daemon does not let this tool read an image".to_string())),
-                Err(ExecuteError::Daemon(error)) => Ok(Err(error.0.to_string())),
+                Err(ExecuteError::NotFound) => Ok(Err("no provider the civilization reaches holds it, and no registry named holds it".to_string())),
+                Err(ExecuteError::Forbidden) => Ok(Err("the civilization does not let this tool read an image".to_string())),
+                Err(ExecuteError::Civilization(error)) => Ok(Err(error.0.to_string())),
                 Err(other) => Err(other),
             }
         })

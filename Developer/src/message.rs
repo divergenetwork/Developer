@@ -8,16 +8,16 @@
 //! 2. **They send, and that is all.** The answer says the message was
 //!    delivered, or why it was not. What the agent then says and does
 //!    is in its log, which `logs` reads.
-//! 3. **A message is what the daemon's own `agents message` takes**:
+//! 3. **A message is what the civilization's own `agents message` takes**:
 //!    content blocks, and for a structured decision the questions. A
 //!    message that is only text may be written as `text`.
 //! 4. **An agent takes what its image says it takes.** One whose image
 //!    takes no chat, or no structured decisions, or not the kinds of
 //!    content sent, refuses the message, and the answer says which.
 
-use diverge_sdk::daemon::endpoints::agents::message::client::execute::execute;
-use diverge_sdk::daemon::endpoints::agents::message::client::request::{Frame as Request, Message, Recipient};
-use diverge_sdk::daemon::endpoints::agents::message::server::response::Frame as Answer;
+use diverge_sdk::civilization::endpoints::agents::message::client::execute::execute;
+use diverge_sdk::civilization::endpoints::agents::message::client::request::{Frame as Request, Message, Recipient};
+use diverge_sdk::civilization::endpoints::agents::message::server::response::Frame as Answer;
 use diverge_sdk::shared::containers::structured_decisions::Question;
 use rmcp::model::ContentBlock;
 use serde::Deserialize;
@@ -81,18 +81,18 @@ pub fn content(text: Option<String>, content: Option<Vec<ContentBlock>>) -> Resu
     }
 }
 
-/// What the daemon's answer to a message says: rules 2 and 4.
+/// What the civilization's answer to a message says: rules 2 and 4.
 fn answered(answer: Answer) -> Result<Value, String> {
     match answer {
         Answer::Delivered => Ok(json!({ "delivered": true })),
         Answer::NoChat => Err("the agent's image takes no chat: `get_image_info` says what an image takes".to_string()),
         Answer::NoStructuredDecisions => Err("the agent's image takes no structured decisions: `get_image_info` says what an image takes".to_string()),
         Answer::UnsupportedModalities(lacking) => Err(format!("the agent's image does not take every kind of content sent: {}", serde_json::to_value(&lacking).unwrap_or_default())),
-        Answer::Forbidden => Err("the daemon does not let this tool message that agent".to_string()),
-        Answer::NotConnected => Err("the daemon holds no connection to this tool for that agent".to_string()),
+        Answer::Forbidden => Err("the civilization does not let this tool message that agent".to_string()),
+        Answer::NotConnected => Err("the civilization holds no connection to this tool for that agent".to_string()),
         Answer::Error(error) => Err(error.0.to_string()),
         // What follows a delivery, to one that watches: this does not.
-        Answer::Item(_) | Answer::Dropped => Err("the daemon answered as to one that watches, and the message was not watched".to_string()),
+        Answer::Item(_) | Answer::Dropped => Err("the civilization answered as to one that watches, and the message was not watched".to_string()),
     }
 }
 
@@ -103,7 +103,7 @@ async fn send(state: &Shared, owner: &Owner, agent: &At, message: Message) -> Re
     // Rule 1.
     let kept = instances::agent::owned(state, whose, agent).await?;
     let request = &Request { agent: Recipient::Here(target::agent(&kept.template, agent.index)), message, watch: None, relay: None, account: None };
-    let answer = state.daemon.open(&state.client, "the agent", |handle| async move { execute(&handle, request).await }).await?;
+    let answer = state.civilization.open(&state.client, "the agent", |handle| async move { execute(&handle, request).await }).await?;
     answered(answer).map_err(|why| format!("the message was not delivered to the agent {} of the template {}: {why}", agent.index, kept.template))
 }
 
@@ -152,7 +152,7 @@ mod tests {
     }
 
     #[test]
-    fn a_structured_decision_carries_its_questions_as_the_daemon_takes_them() {
+    fn a_structured_decision_carries_its_questions_as_the_civilization_takes_them() {
         let agent = json!({ "template": "ab", "index": 0 });
         let instructions = json!([{ "type": "text", "text": "Is it done?" }]);
         let asked: Decision = serde_json::from_value(json!({ "agent": agent, "text": "The build.", "questions": [{ "type": "noul", "id": "done", "instructions": instructions }] })).expect("a decision");

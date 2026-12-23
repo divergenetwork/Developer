@@ -69,15 +69,15 @@ pub fn all() -> Vec<Tool> {
             "list_providers",
             "The providers an image can be pushed to, in alphabetical order by subject: each with `provider`, its identity as `push_image` takes it; \
              its `description` and its `tags`, where it has them; and `store_free_bytes`, the room left in its Store. \
-             A provider a push would not work on is not listed: one the daemon is not connected to, one that is disabled, one that keeps no Store. \
+             A provider a push would not work on is not listed: one the civilization is not connected to, one that is disabled, one that keeps no Store. \
              `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `provider` answered. \
              `before` asks for the page that ends just before a provider.",
         ),
         tool::<push::Push>(
             "push_image",
-            "Push an image into the daemon's Store on a provider, where Diverge runs it from, and keep it as the calling agent's: an agent or a tool is then made from a template that names its digest, with no registry. `provider` is the provider's identity, as `list_providers` gives it. \
+            "Push an image into the civilization's Store on a provider, where Diverge runs it from, and keep it as the calling agent's: an agent or a tool is then made from a template that names its digest, with no registry. `provider` is the provider's identity, as `list_providers` gives it. \
              `source` is where the image is pushed from: `{\"sandbox\": <name>, \"digest\": <digest>}` is an image built in a sandbox the calling agent deployed, by the sandbox's name and the digest its `build_image` answered. The sandbox writes the image out, and this tool passes on what the provider asks for: only what the provider lacks moves, so a push after a small change is small. \
-             Or `{\"provider\": <a provider's identity>, \"digest\": <digest>}` is an image the calling agent already owns on another provider, as `list_images` lists it: the daemon copies it from provider to provider itself, and picks where it reads the bytes from among every place that holds that digest. \
+             Or `{\"provider\": <a provider's identity>, \"digest\": <digest>}` is an image the calling agent already owns on another provider, as `list_images` lists it: the civilization copies it from provider to provider itself, and picks where it reads the bytes from among every place that holds that digest. \
              Answers `digest`, the digest the image is held under, which is the one a template names and may differ from the one named where writing the image out changed it; `provider`; `platforms`; `pushed`, false where the provider held it already; and `bytes`, where anything moved. \
              The image is the calling agent's on that provider from then: `list_images` lists it.",
         ),
@@ -86,7 +86,7 @@ pub fn all() -> Vec<Tool> {
             "The images the calling agent owns, and no other agent's, as `images`, the newest first: an agent owns an image on a provider where it pushed it there with `push_image`, or made it there with `merge_images`. \
              Each has `seq`, its number here; `provider`, the provider it is on; `digest`; `platforms`, the ones the provider holds; `bytes`; `pushed`, when; and `origin`, where it came from. \
              Every image is asked of its provider as it is listed, and `state` says what was found: `accessible` for one that is there, which also has `manifest_platforms`, every platform its manifest names; \
-             `pending` for one pushed a moment ago that its provider does not list yet; and `inaccessible`, with `why`, for one whose provider cannot be asked now, because it is down, disabled or gone from the daemon. An inaccessible image is still the agent's, and is listed with what was last known of it. \
+             `pending` for one pushed a moment ago that its provider does not list yet; and `inaccessible`, with `why`, for one whose provider cannot be asked now, because it is down, disabled or gone from the civilization. An inaccessible image is still the agent's, and is listed with what was last known of it. \
              One that is gone from a provider that is there to be asked is the agent's no longer: it is forgotten then, and not listed. \
              `provider` and `digest` list only the images on that provider, or of that digest. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `seq` answered. `before` asks for the page that ends just before a `seq`.",
         ),
@@ -94,7 +94,7 @@ pub fn all() -> Vec<Tool> {
             "merge_images",
             "Make one image of the platforms of several, on a provider, from images the calling agent owns: an image for `linux/amd64` and one for `linux/arm64` become one image of both. `provider` is where it is made; `images` is one entry or more, each a `digest` as `list_images` gives it, on that provider or any other. \
              An entry's `platforms` takes only those platforms of its image, and absent takes every one it has: so one entry that takes some of an image's platforms splits them off, as an image of those alone. Two entries may not take one platform. \
-             The daemon merges on the provider, and no byte passes through this tool. An image the provider lacks is brought onto it first, and is the calling agent's there from then: `brought` lists those. \
+             The civilization merges on the provider, and no byte passes through this tool. An image the provider lacks is brought onto it first, and is the calling agent's there from then: `brought` lists those. \
              Answers `digest`, the image made, which is the same for the same entries on every provider; `provider`; `platforms`; `created`, false where the provider had that image already; and `bytes`, where anything moved. One entry that takes every platform of its image makes nothing new, and `digest` is that image's own. \
              The images merged stay as they are. The image made is the calling agent's on that provider: `list_images` lists it.",
         ),
@@ -152,7 +152,7 @@ pub fn all() -> Vec<Tool> {
         tool::<templates::CreateAgent>(
             "create_agent_template",
             "Make an agent template for the calling agent: what an agent is made from. `image` is the image an agent of it runs, by its `digest` as `push_image` answered it, and optionally `references`, the registries that hold it. \
-             `arguments` is what an agent of it is made with, as the image's schema says, which `get_image_schema` answers: `{}` where absent. `extra_memory` and `extra_disk` are bytes beyond the image's own, 0 where absent. `provider`, with the volumes of it to mount, and the two kinds of FUSE mount, are as the daemon's own templates take them. \
+             `arguments` is what an agent of it is made with, as the image's schema says, which `get_image_schema` answers: `{}` where absent. `extra_memory` and `extra_disk` are bytes beyond the image's own, 0 where absent. `provider`, with the volumes of it to mount, and the two kinds of FUSE mount, are as the civilization's own templates take them. \
              A template is named by what it says: its id is a hash of it. Making one that is there already makes nothing new and answers the same id. Answers `template`, the id, and `created`, false where it was there already. Either way it is the calling agent's from then, and `create_agent_instance` makes an agent from it.",
         ),
         tool::<templates::One>(
@@ -161,16 +161,16 @@ pub fn all() -> Vec<Tool> {
         ),
         tool::<templates::List>(
             "list_agent_templates",
-            "The agent templates the calling agent made, and no other agent's, as `templates`, by id: each with `template`, its id, and what it says, without its arguments, which `get_agent_template` answers. One the daemon no longer has is forgotten, and not listed. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `template` answered. `before` asks for the page that ends just before one.",
+            "The agent templates the calling agent made, and no other agent's, as `templates`, by id: each with `template`, its id, and what it says, without its arguments, which `get_agent_template` answers. One the civilization no longer has is forgotten, and not listed. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `template` answered. `before` asks for the page that ends just before one.",
         ),
         tool::<templates::One>(
             "delete_agent_template",
-            "Delete an agent template the calling agent made, by `template`, its id. It is deleted from the daemon only where the calling agent is its last owner and this tool created it: `removed_from_daemon` says whether it was. Where other agents own it too, or it was on the daemon before this tool made it, it stays there and only the calling agent's ownership ends: `left_because` says which. One that agents were made from is not deleted while they are there: that is this tool's error, and the agents are deleted first. Answers `deleted`, true.",
+            "Delete an agent template the calling agent made, by `template`, its id. It is deleted from the civilization only where the calling agent is its last owner and this tool created it: `removed_from_civilization` says whether it was. Where other agents own it too, or it was on the civilization before this tool made it, it stays there and only the calling agent's ownership ends: `left_because` says which. One that agents were made from is not deleted while they are there: that is this tool's error, and the agents are deleted first. Answers `deleted`, true.",
         ),
         tool::<templates::CreateTool>(
             "create_tool_template",
             "Make a tool template for the calling agent: what a tool is made from. `image` is the image a tool of it runs, by its `digest` as `push_image` answered it, and optionally `references`, the registries that hold it. \
-             `arguments` is what a tool of it is made with, as the image's schema says, which `get_image_schema` answers: `{}` where absent. `extra_memory` and `extra_disk` are bytes beyond the image's own, 0 where absent. `expose` is what a tool of it opens to the internet, its frontend, its API or both, on a provider that offers that: nothing where absent. `provider` and the two kinds of FUSE mount are as the daemon's own templates take them. \
+             `arguments` is what a tool of it is made with, as the image's schema says, which `get_image_schema` answers: `{}` where absent. `extra_memory` and `extra_disk` are bytes beyond the image's own, 0 where absent. `expose` is what a tool of it opens to the internet, its frontend, its API or both, on a provider that offers that: nothing where absent. `provider` and the two kinds of FUSE mount are as the civilization's own templates take them. \
              A template is named by what it says: its id is a hash of it. Making one that is there already makes nothing new and answers the same id. Answers `template`, the id, and `created`, false where it was there already. Either way it is the calling agent's from then, and `add_tool` gives an agent a tool of it.",
         ),
         tool::<templates::One>(
@@ -179,23 +179,23 @@ pub fn all() -> Vec<Tool> {
         ),
         tool::<templates::List>(
             "list_tool_templates",
-            "The tool templates the calling agent made, and no other agent's, as `templates`, by id: each with `template`, its id, and what it says, without its arguments, which `get_tool_template` answers. One the daemon no longer has is forgotten, and not listed. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `template` answered. `before` asks for the page that ends just before one.",
+            "The tool templates the calling agent made, and no other agent's, as `templates`, by id: each with `template`, its id, and what it says, without its arguments, which `get_tool_template` answers. One the civilization no longer has is forgotten, and not listed. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `template` answered. `before` asks for the page that ends just before one.",
         ),
         tool::<templates::One>(
             "delete_tool_template",
-            "Delete a tool template the calling agent made, by `template`, its id. It is deleted from the daemon only where the calling agent is its last owner and this tool created it: `removed_from_daemon` says whether it was. Where other agents own it too, or it was on the daemon before this tool made it, it stays there and only the calling agent's ownership ends: `left_because` says which. One that an agent has a tool of is not deleted while it does: that is this tool's error, and `remove_tool` takes the tool from each agent first. Answers `deleted`, true.",
+            "Delete a tool template the calling agent made, by `template`, its id. It is deleted from the civilization only where the calling agent is its last owner and this tool created it: `removed_from_civilization` says whether it was. Where other agents own it too, or it was on the civilization before this tool made it, it stays there and only the calling agent's ownership ends: `left_because` says which. One that an agent has a tool of is not deleted while it does: that is this tool's error, and `remove_tool` takes the tool from each agent first. Answers `deleted`, true.",
         ),
         tool::<instances::Create>(
             "create_agent_instance",
-            "Make an agent from an agent template the calling agent made, named by `template`, its id. `name` is the name it has on the daemon, which no other agent has: 1 to 64 of letters, digits, `-`, `_` and `.`; one is made up where absent. `provider` is the provider it runs on, by its identity, where its template names none: `list_providers` answers them. Answers `template`, `index`, its number among the agents of that template, and `name`. The agent is the calling agent's from then: an agent whose image is eager starts at once, and a lazy one at its first message.",
+            "Make an agent from an agent template the calling agent made, named by `template`, its id. `name` is the name it has on the civilization, which no other agent has: 1 to 64 of letters, digits, `-`, `_` and `.`; one is made up where absent. `provider` is the provider it runs on, by its identity, where its template names none: `list_providers` answers them. Answers `template`, `index`, its number among the agents of that template, and `name`. The agent is the calling agent's from then: an agent whose image is eager starts at once, and a lazy one at its first message.",
         ),
         tool::<instances::At>(
             "get_agent_instance",
-            "One agent the calling agent made, by `template` and `index`, as the daemon has it: whether it is deployed and active, its error if it has one, `tools`, the tool templates its record lists, `dependencies`, the ones its image declares, its tags and its usage. An agent reads only the ones it made.",
+            "One agent the calling agent made, by `template` and `index`, as the civilization has it: whether it is deployed and active, its error if it has one, `tools`, the tool templates its record lists, `dependencies`, the ones its image declares, its tags and its usage. An agent reads only the ones it made.",
         ),
         tool::<instances::List>(
             "list_agent_instances",
-            "The agents the calling agent made, and no other agent's, as `agents`, by template and by number in each, each as `get_agent_instance` answers one. `template` lists only the ones of one template. One the daemon no longer has is forgotten, and not listed. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the `template` and `index` of the last answered. `before` asks for the page that ends just before one.",
+            "The agents the calling agent made, and no other agent's, as `agents`, by template and by number in each, each as `get_agent_instance` answers one. `template` lists only the ones of one template. One the civilization no longer has is forgotten, and not listed. `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the `template` and `index` of the last answered. `before` asks for the page that ends just before one.",
         ),
         tool::<instances::At>(
             "delete_agent_instance",
@@ -215,7 +215,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool::<tools::One>(
             "get_tool",
-            "One tool, as the daemon has it. It is named by `template`, its template's id, and `owner`, the agent whose own it is, by its `template` and `index`; `owner` is absent for one that agents share. It is the calling agent's to read where an agent the calling agent made has it, given by `add_tool` or declared by that agent's image, whenever that tool was first started; or where the calling agent itself was given it by `add_tool`. No other tool the calling agent has is read here: not this one, and not a sandbox. Answers its image, its `arguments`, its `mode` and `scope`, `agents`, the agents that have it, whether it is deployed and active, and its `run` where its container runs. An agent that has never started has only the tools it was given: what its image declares it has once it has started.",
+            "One tool, as the civilization has it. It is named by `template`, its template's id, and `owner`, the agent whose own it is, by its `template` and `index`; `owner` is absent for one that agents share. It is the calling agent's to read where an agent the calling agent made has it, given by `add_tool` or declared by that agent's image, whenever that tool was first started; or where the calling agent itself was given it by `add_tool`. No other tool the calling agent has is read here: not this one, and not a sandbox. Answers its image, its `arguments`, its `mode` and `scope`, `agents`, the agents that have it, whether it is deployed and active, and its `run` where its container runs. An agent that has never started has only the tools it was given: what its image declares it has once it has started.",
         ),
         tool::<tools::List>(
             "list_tools",
@@ -223,7 +223,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool::<instances::Nothing>(
             "get_tool_developer",
-            "This Developer tool, the one the calling agent is using, as the daemon has it: its template, the agent whose own it is, whether it is deployed and active, and its `run` where its container runs. It takes no parameters.",
+            "This Developer tool, the one the calling agent is using, as the civilization has it: its template, the agent whose own it is, whether it is deployed and active, and its `run` where its container runs. It takes no parameters.",
         ),
         tool::<exec::Exec>(
             "exec",
@@ -244,8 +244,8 @@ pub fn all() -> Vec<Tool> {
         tool::<logs::Logs>(
             "logs",
             "Read the log of something the calling agent owns: what an agent was told and said and did, and when a container was deployed, became active and stopped. `of` is required: `{\"type\": \"agent\", \"template\", \"index\"}`, an agent the calling agent made; or `{\"type\": \"tool\", \"template\", \"owner\"}`, a tool that an agent it made has or that `add_tool` gave the calling agent itself, `owner` being the agent whose own it is, by its `template` and `index`, and absent for one that agents share. \
-             The rest is the daemon's own `logs` request, member for member. `logs_index_from` and `logs_index_to` bound it by an item's `logs_index`, inclusive, and `created_from` and `created_to` by its time, as RFC 3339. `include` reads only items of the listed kinds, by their `type`, and `exclude` every kind but those listed; not both. `last` begins at the last that many items the filter lets through, and `count` is how many to answer at most. \
-             Answers `items`, oldest first, each as the daemon has it, with its `logs_index`, its `created` and its `type`. Nothing is cut here: `last` and `count` are what bound an answer. It does not watch: what is in the log now is answered. To follow a log, ask again with `logs_index_from` one past the last `logs_index` answered.",
+             The rest is the civilization's own `logs` request, member for member. `logs_index_from` and `logs_index_to` bound it by an item's `logs_index`, inclusive, and `created_from` and `created_to` by its time, as RFC 3339. `include` reads only items of the listed kinds, by their `type`, and `exclude` every kind but those listed; not both. `last` begins at the last that many items the filter lets through, and `count` is how many to answer at most. \
+             Answers `items`, oldest first, each as the civilization has it, with its `logs_index`, its `created` and its `type`. Nothing is cut here: `last` and `count` are what bound an answer. It does not watch: what is in the log now is answered. To follow a log, ask again with `logs_index_from` one past the last `logs_index` answered.",
         ),
         tool::<image::One>(
             "get_image_info",
@@ -281,12 +281,12 @@ pub fn all() -> Vec<Tool> {
         ),
         tool::<databases::Delete>(
             "delete_database",
-            "Delete a database of something the calling agent owns, with everything in it: `database` names it by `of` and `scope`, as `list_databases` lists it. Only what the daemon lets be deleted is: an `image` database, once no template uses that image; `list_databases` says which are `deletable`. Every other goes with what it is of: an `instance` database with its agent, or with its tool when no agent has that tool any more, and a `template` database with its template. That is this tool's error, and says which. One with a connection open in it is not deleted either. Answers `deleted`, true.",
+            "Delete a database of something the calling agent owns, with everything in it: `database` names it by `of` and `scope`, as `list_databases` lists it. Only what the civilization lets be deleted is: an `image` database, once no template uses that image; `list_databases` says which are `deletable`. Every other goes with what it is of: an `instance` database with its agent, or with its tool when no agent has that tool any more, and a `template` database with its template. That is this tool's error, and says which. One with a connection open in it is not deleted either. Answers `deleted`, true.",
         ),
         tool::<requests::List>(
             "list_requests",
-            "The pending requests that what the calling agent owns has made of this Developer tool, as `requests`, by id. A request is a question a program puts to accounts and to tools with the daemon's `requests`, and waits on for one answer, or that takes none and stands until its maker takes it back. Each has its `id`; `from`, who made it, as `{\"type\": \"agent\", ...}` or `{\"type\": \"tool\", ...}`; `respondable`, whether it takes an answer; and `request`, what it asks, as content blocks. \
-             Only a request whose maker the calling agent owns is listed: an agent it made, a tool that an agent it made has, or a tool `add_tool` gave the calling agent itself. And only one made of this tool is heard at all: the daemon tells a request to whom it was made of, so the maker names this Developer tool among whom it asks, and `get_tool_developer` says what names it. A request made of a person alone is seen in its maker's log, and is not listed here. \
+            "The pending requests that what the calling agent owns has made of this Developer tool, as `requests`, by id. A request is a question a program puts to accounts and to tools with the civilization's `requests`, and waits on for one answer, or that takes none and stands until its maker takes it back. Each has its `id`; `from`, who made it, as `{\"type\": \"agent\", ...}` or `{\"type\": \"tool\", ...}`; `respondable`, whether it takes an answer; and `request`, what it asks, as content blocks. \
+             Only a request whose maker the calling agent owns is listed: an agent it made, a tool that an agent it made has, or a tool `add_tool` gave the calling agent itself. And only one made of this tool is heard at all: the civilization tells a request to whom it was made of, so the maker names this Developer tool among whom it asks, and `get_tool_developer` says what names it. A request made of a person alone is seen in its maker's log, and is not listed here. \
              `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `id` answered. `before` asks for the page that ends just before one.",
         ),
         tool::<requests::Wait>(
@@ -300,7 +300,7 @@ pub fn all() -> Vec<Tool> {
         tool::<usage::Start>(
             "start_usage_tracker",
             "Start tracking the memory and the disk that something the calling agent owns is using. `of` names it: `{\"type\": \"agent\", \"template\", \"index\"}`, an agent the calling agent made; or `{\"type\": \"tool\", \"template\", \"owner\"}`, a tool that an agent it made has or that `add_tool` gave the calling agent itself, `owner` being the agent whose own it is and absent for one that agents share. `duration_seconds` is how long the tracker runs, from 1 to 3600. It asks every 5 seconds, and no other interval. \
-             The daemon answers what a container is using at the instant it is asked, and keeps nothing of it: the tracker asks again and again, and keeps each answer as a sample. Asking starts nothing and keeps nothing running: a container that is not up is a sample that says so, with no count, so a lazy tool is counted only while it is up. One thing has one running tracker of an agent's: starting another stops the first, and `replaced` says which. An agent has at most 16 running at once. \
+             The civilization answers what a container is using at the instant it is asked, and keeps nothing of it: the tracker asks again and again, and keeps each answer as a sample. Asking starts nothing and keeps nothing running: a container that is not up is a sample that says so, with no count, so a lazy tool is counted only while it is up. One thing has one running tracker of an agent's: starting another stops the first, and `replaced` says which. An agent has at most 16 running at once. \
              Answers the tracker: `tracker`, its number; `of`; `state`, `running`; `started` and `ends`. `stop_usage_tracker` stops it sooner, `get_usage_tracker` reads its statistics while it runs and after, and `list_usage_samples` reads the samples themselves.",
         ),
         tool::<usage::One>(
@@ -323,7 +323,7 @@ pub fn all() -> Vec<Tool> {
     ]
 }
 
-/// Call the tool `name` with `arguments`. `meta` is what the daemon
+/// Call the tool `name` with `arguments`. `meta` is what the civilization
 /// stamped the call with, which says who is calling: a sandbox is the
 /// calling agent's. A tool's own failure is its error result, for the
 /// agent to read.

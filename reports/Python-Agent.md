@@ -15,7 +15,7 @@ Nothing was run. This is from reading the source on 2026-12-09, at version 1.0.1
 - An agent with no model. Every turn runs the `python` source against the conversation, the
   tools, the resources and, on a decision's run, the decision. What the source answers is the turn.
 - It takes chat and structured decisions, with image, audio and file content in each.
-- `dependencies` is answered to the daemon unchanged. It asks for no permission.
+- `dependencies` is answered to the civilization unchanged. It asks for no permission.
 - `requirements` are installed with pip from PyPI, and kept as an archive in the image's database,
   under a hash of the set. A set is checked for updates once it is 48 hours old.
 - The conversation is one row in the agent's own database, saved whenever it is at rest.
@@ -93,11 +93,11 @@ Nothing.
 |---|---|
 | pip with no network, or a pip that never ends | What no toolset here does: make a vendor fail on demand. Step 8 reaches the same branch another way |
 | A set whose newest version changes by itself | The same: PyPI is not ours to change. Step 8 plants the older set |
-| The MCP link to the proxy failing: connect, list, call (`loop/error.rs:13-45`) | What no toolset here does: make the daemon or a provider fail |
+| The MCP link to the proxy failing: connect, list, call (`loop/error.rs:13-45`) | What no toolset here does: make the civilization or a provider fail |
 | The database not answering; `python3`, pip or tar not starting; the disk failing at registration | The same |
 | A stop while a run is in progress, and what of the turn is kept | What Diverge must gain, 1 |
 | A hung run ended and the agent kept | Restarts: not possible today. It is deleted |
-| A run asked before registration, in Diverge | What no toolset here does: what the daemon stops first. Step 2 tests it outside Diverge |
+| A run asked before registration, in Diverge | What no toolset here does: what the civilization stops first. Step 2 tests it outside Diverge |
 
 The program prints nothing, so "What Diverge must gain", 2, costs nothing here.
 

@@ -20,7 +20,7 @@ rmcp = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-# A pushed image's blobs, as the daemon's push takes them: streams of
+# A pushed image's blobs, as the civilization's push takes them: streams of
 # bytes.
 bytes = { version = "1.12.2", default-features = false }
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }

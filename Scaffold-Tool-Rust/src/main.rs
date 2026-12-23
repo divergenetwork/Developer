@@ -19,13 +19,13 @@
 //! # Nothing of the proxy's before it is needed
 //!
 //! The proxy may not be up until a request comes. So nothing here
-//! touches it at registration: the database and the daemon are reached
+//! touches it at registration: the database and the civilization are reached
 //! on first use.
 
 mod api;
 mod arguments;
 mod caller;
-mod daemon;
+mod civilization;
 mod frontend;
 mod mcp;
 mod register;

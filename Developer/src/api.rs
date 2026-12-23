@@ -2,7 +2,7 @@
 //!
 //! A sandbox runs `gh` and `git`, and has no account of its own for
 //! them. It is made with this tool's template id, and asks here, over
-//! its own connection to the daemon, which says who is asking. It asks
+//! its own connection to the civilization, which says who is asking. It asks
 //! this tool alone.
 //!
 //! The rules:
@@ -14,9 +14,9 @@
 //!    with `id`, `login`, `token` and `scopes`. The token is the
 //!    account: whoever holds it can do what the account can, within
 //!    its scopes.
-//! 3. Every request carries its caller, stamped by the daemon. One
+//! 3. Every request carries its caller, stamped by the civilization. One
 //!    with none, and the public, is `403`: a token is never
-//!    published. Which callers reach the API at all is the daemon's
+//!    published. Which callers reach the API at all is the civilization's
 //!    to say, by who it grants `api` over this tool.
 //! 4. A failure to read the accounts is `502`. Each refusal is
 //!    `{"error":…}`.
@@ -78,7 +78,7 @@ async fn accounts(State(state): State<Shared>, headers: HeaderMap) -> Response {
 mod tests {
     use super::*;
 
-    /// Headers stamped with `caller`, as the daemon stamps a request.
+    /// Headers stamped with `caller`, as the civilization stamps a request.
     fn stamped(caller: &str) -> HeaderMap {
         let mut headers = HeaderMap::new();
         headers.insert(diverge_sdk::shared::mcp::KEY, caller.parse().expect("a header's value"));
@@ -86,11 +86,11 @@ mod tests {
     }
 
     #[test]
-    fn the_accounts_are_answered_to_a_caller_the_daemon_names_and_never_to_the_public() {
+    fn the_accounts_are_answered_to_a_caller_the_civilization_names_and_never_to_the_public() {
         assert!(admitted(&HeaderMap::new()).is_err());
         assert!(admitted(&stamped("not json")).is_err());
         assert!(admitted(&stamped(r#"{"kind":"client","identity":{"issuer":"https://identity.diverge.network","subject":"ronald.admin"},"scope":"x"}"#)).is_ok());
-        // A sandbox, as the daemon names a tool.
+        // A sandbox, as the civilization names a tool.
         let digest = format!("sha256:{}", "a".repeat(64));
         let sandbox = json!({ "kind": "tool", "tool": { "image": { "digest": digest }, "template": "b".repeat(64), "owner": { "agent": { "template": "c".repeat(64), "index": 0 } } }, "scope": "x" });
         assert!(admitted(&stamped(&sandbox.to_string())).is_ok(), "{:?}", admitted(&stamped(&sandbox.to_string())));

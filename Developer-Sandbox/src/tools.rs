@@ -1,6 +1,6 @@
 //! The tools: a project started from a scaffold, directories kept
 //! from one start to the next, an image built with `buildah`, listed,
-//! and pushed to the daemon.
+//! and pushed to the civilization.
 
 use std::sync::Arc;
 

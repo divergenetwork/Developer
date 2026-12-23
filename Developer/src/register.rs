@@ -1,5 +1,5 @@
 //! `POST /register`: the registration, once, and what the tool asks of
-//! the daemon.
+//! the civilization.
 
 use std::sync::OnceLock;
 
@@ -7,8 +7,8 @@ use axum::Json;
 use axum::http::StatusCode;
 use diverge_sdk::container_proxy::inside::register::request::Request;
 use diverge_sdk::container_proxy::inside::register::response::Response;
-use diverge_sdk::daemon::creator::Creator;
-use diverge_sdk::daemon::key;
+use diverge_sdk::civilization::creator::Creator;
+use diverge_sdk::civilization::key;
 use diverge_sdk::shared::containers::request::Which;
 use diverge_sdk::shared::permission::{self, Grant, Reach, Tagging, Tags, accounts, agents, agents_templates, images, postgres_compartments, providers, tools, tools_templates as templates};
 use serde_json::{Value, json};
@@ -44,7 +44,7 @@ pub fn tag() -> Result<String, String> {
     REGISTERED.get().map(|(request, _)| tag_of(&request.template)).ok_or_else(|| "the tool is not registered yet".to_string())
 }
 
-/// The registration, as the daemon made it: by what this tool is
+/// The registration, as the civilization made it: by what this tool is
 /// known.
 pub fn registered() -> Result<&'static Request, String> {
     REGISTERED.get().map(|(request, _)| request).ok_or_else(|| "the tool is not registered yet".to_string())
@@ -66,14 +66,14 @@ pub fn this_tool() -> Result<String, String> {
     Ok(format!("{}\n{}", request.template, serde_json::to_string(&request.which).unwrap_or_default()))
 }
 
-/// Whether `creator`, who made a record on the daemon, is this tool
+/// Whether `creator`, who made a record on the civilization, is this tool
 /// itself.
 pub fn is_this_tool(creator: &Creator) -> bool {
     registered().is_ok_and(|request| same(creator, &request.template, &request.which))
 }
 
 /// This tool's own template, by id, and the agent whose own it is. Its
-/// image's scope is `instance`, so the daemon registers every tool of
+/// image's scope is `instance`, so the civilization registers every tool of
 /// it with an agent as its owner, and the other arm is never taken: it
 /// is there because the owner is read from a value that has other
 /// shapes.
@@ -101,7 +101,7 @@ pub fn own() -> Result<&'static str, String> {
     this().map(|(template, _)| template)
 }
 
-/// What the tool asks of the daemon, and nothing else.
+/// What the tool asks of the civilization, and nothing else.
 ///
 /// **To put a request to anyone.**
 ///
@@ -135,7 +135,7 @@ pub fn own() -> Result<&'static str, String> {
 /// tool, which this one neither asks for nor reaches.
 ///
 /// **To keep the images its agents push.** An image is pushed into the
-/// daemon's Store on a provider, and this tool is who pushes it, so
+/// civilization's Store on a provider, and this tool is who pushes it, so
 /// that it knows whose each is:
 ///
 /// 1. Over images, on any provider: to push one, to ask whether one is
@@ -215,7 +215,7 @@ fn permissions(arguments: &Arguments, template: &str) -> Vec<Grant> {
 ///    tools of its own.
 ///
 /// Nothing of the proxy's is touched here: the database and the
-/// daemon are reached on first use.
+/// civilization are reached on first use.
 pub async fn register(Json(request): Json<Request>) -> Result<(StatusCode, Json<Response>), (StatusCode, Json<Value>)> {
     // Rule 1.
     let arguments = serde_json::from_value::<Arguments>(request.arguments.clone()).map_err(|error| error.to_string()).and_then(|arguments| arguments.refused().map_or(Ok(arguments), Err)).map_err(|error| (StatusCode::BAD_REQUEST, Json(json!({ "kind": "arguments", "error": error }))))?;

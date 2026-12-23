@@ -22,7 +22,7 @@
 
 use std::collections::BTreeMap;
 
-use diverge_sdk::daemon::endpoints as daemon;
+use diverge_sdk::civilization::endpoints as civilization;
 use diverge_sdk::shared::containers::exec::request::Request as Command;
 use futures_util::StreamExt as _;
 use serde::Deserialize;
@@ -94,7 +94,7 @@ enum Ended {
     TimedOut,
 }
 
-/// `cwd` as the daemon takes it: the path's components from the
+/// `cwd` as the civilization takes it: the path's components from the
 /// container's root.
 fn components(cwd: &str) -> Result<Vec<String>, String> {
     if !cwd.starts_with('/') {
@@ -137,11 +137,11 @@ fn answered(ended: Ended, out: &Kept, err: &Kept) -> Value {
 /// the request's member that names the container.
 macro_rules! run {
     ($state:expr, $family:ident, $member:ident, $reference:expr, $command:expr, $deadline:expr) => {{
-        use daemon::$family::exec::client::execute::execute;
-        use daemon::$family::exec::client::request::Frame as Request;
-        use daemon::$family::exec::server::response::Frame as Answer;
+        use civilization::$family::exec::client::execute::execute;
+        use civilization::$family::exec::client::request::Frame as Request;
+        use civilization::$family::exec::server::response::Frame as Answer;
         let request = &Request { $member: $reference, command: $command, relay: None };
-        let (mut answers, cancel) = $state.daemon.open(&$state.client, "the command", |handle| async move { execute(&handle, request).await }).await?;
+        let (mut answers, cancel) = $state.civilization.open(&$state.client, "the command", |handle| async move { execute(&handle, request).await }).await?;
         let (mut out, mut err) = (Kept::default(), Kept::default());
         let ended = loop {
             let next = match $deadline {
@@ -157,11 +157,11 @@ macro_rules! run {
                 Some(Ok(Answer::Stderr(bytes))) => err.take(&bytes),
                 Some(Ok(Answer::Exited(code))) => break Ok(Ended::Exited(code)),
                 Some(Ok(Answer::Signaled(signal))) => break Ok(Ended::Signaled(signal)),
-                Some(Ok(Answer::NotFound)) => break Err("the daemon no longer has it".to_string()),
-                Some(Ok(Answer::Forbidden)) => break Err("the daemon does not let this tool run a command there".to_string()),
+                Some(Ok(Answer::NotFound)) => break Err("the civilization no longer has it".to_string()),
+                Some(Ok(Answer::Forbidden)) => break Err("the civilization does not let this tool run a command there".to_string()),
                 Some(Ok(Answer::Error(error))) => break Err(error.0.to_string()),
                 Some(Err(error)) => break Err(error.to_string()),
-                None => break Err("the daemon ended the command's stream before the command ended".to_string()),
+                None => break Err("the civilization ended the command's stream before the command ended".to_string()),
             }
         };
         // A command that ended has nothing left to cancel.

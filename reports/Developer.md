@@ -46,7 +46,7 @@ Nothing was run: this is from reading the source on 2026-12-09. Nothing marked `
 ### scaffold-tool
 1. `read_image_document`. `deploy_tool` twice with `name`, `attach_to` P1; once more with `expose`.
    `get_deployment`: no permissions, the exposure's URL.
-2. P1 `list_tools`, `call_tool` `hello`, `greetings`, `daemon_version`. The second tool has its own
+2. P1 `list_tools`, `call_tool` `hello`, `greetings`, `civilization_version`. The second tool has its own
    greetings. A `greeting` argument changes the words; an unknown argument is the last start error.
 3. `fetch` `api`: GET and POST `/api/greetings` (201, greeter "a tool"). `fetch` `frontend`:
    `/frontend` (redirect), `/frontend/`, `/frontend/api/greetings`.
@@ -60,7 +60,7 @@ Nothing was run: this is from reading the source on 2026-12-09. Nothing marked `
 ### scaffold-agent
 1. `deploy_agent` twice: one with `name`, one with `greeting` and `dependencies`. `get_deployment`.
 2. `message_agent`: the greeting, both counters (the second agent shows the image's), the tools list.
-3. `daemon`; `call <tool> {…}`, with bad arguments, and of no such tool.
+3. `civilization`; `call <tool> {…}`, with bad arguments, and of no such tool.
 4. `later`, then `read_log` `wait_for` "a run of my own".
 5. Mid-run: attach a sandbox image; `message_agent` `wait` false with `call …_bash` and a `sleep`,
    then a second message. One run answers both.
@@ -129,7 +129,7 @@ Nothing was run: this is from reading the source on 2026-12-09. Nothing marked `
 - **What Diverge must gain, 2:** that no token is ever printed.
 - **What no toolset here does:**
   - An account as caller (`the account …` in the scaffold tool), and its page in a browser.
-  - A second registration; daemon refusals of what was granted (the `Forbidden` arms of
+  - A second registration; civilization refusals of what was granted (the `Forbidden` arms of
     `sandbox.rs`); a dead connection.
   - A provider that is disconnected, disabled, without a Store or full.
   - GitHub's and the registry's failures, an account signed out at its issuer: unit tests only.

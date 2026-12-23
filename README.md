@@ -35,7 +35,7 @@ into the directory an agent names.
 
 | folder | what it is |
 |---|---|
-| [`Scaffold-Tool-Rust`](Scaffold-Tool-Rust) | a tool in Rust: MCP tools, a frontend, an API, a database, and the daemon asked through the proxy |
+| [`Scaffold-Tool-Rust`](Scaffold-Tool-Rust) | a tool in Rust: MCP tools, a frontend, an API, a database, and the civilization asked through the proxy |
 | [`Scaffold-Agent-Rust`](Scaffold-Agent-Rust) | an agent in Rust, with no model: chat, messages mid-run, structured decisions, a run of its own, tool calls, and two databases |
 
 ## Releasing

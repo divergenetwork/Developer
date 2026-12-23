@@ -1,4 +1,4 @@
-//! `push_image`: an image put into the daemon's Store on a provider,
+//! `push_image`: an image put into the civilization's Store on a provider,
 //! and kept as the calling agent's.
 //!
 //! An agent or a tool is made from an image a provider holds. This is
@@ -14,9 +14,9 @@
 //!    passes each ask on. The digest pushed is the digest of the image
 //!    as the sandbox wrote it out, which is the one named unless
 //!    writing it out changed its manifest.
-//! 3. **From another provider, the daemon copies the image itself**,
+//! 3. **From another provider, the civilization copies the image itself**,
 //!    provider to provider, and no byte of it passes through this
-//!    tool. The daemon picks where the bytes come from, among every
+//!    tool. The civilization picks where the bytes come from, among every
 //!    place that holds that digest: the provider named is where the
 //!    agent owns the image, and cannot be made the one it is read from.
 //!    They are the same bytes, since an image is named by its digest.
@@ -24,8 +24,8 @@
 //!    agent's there**: see [`owned`](crate::owned). So does one that
 //!    found it there already, where nothing moved.
 //! 5. **This tool brought an image onto a provider only where the
-//!    daemon said it was not there before the push**, and the push then
-//!    put it there. Where the daemon could not say, it is taken to have
+//!    civilization said it was not there before the push**, and the push then
+//!    put it there. Where the civilization could not say, it is taken to have
 //!    been there: this tool never removes what it may not have brought.
 //! 6. **Any other end is the tool's error, in words**, and nothing is
 //!    kept. Where a layer did not arrive whole, that is what is said,
@@ -33,9 +33,9 @@
 
 use std::sync::Arc;
 
-use diverge_sdk::daemon::endpoints::images::push::client::execute::execute;
-use diverge_sdk::daemon::endpoints::images::push::client::request::{Frame as Request, Source as From};
-use diverge_sdk::daemon::endpoints::images::push::server::response::Frame as Answer;
+use diverge_sdk::civilization::endpoints::images::push::client::execute::execute;
+use diverge_sdk::civilization::endpoints::images::push::client::request::{Frame as Request, Source as From};
+use diverge_sdk::civilization::endpoints::images::push::server::response::Frame as Answer;
 use diverge_sdk::provider::client::{Manifest, OciStore};
 use diverge_sdk::shared::containers::oci::prove::request::Request as Proving;
 use diverge_sdk::shared::containers::request::Image;
@@ -84,7 +84,7 @@ pub enum Source {
     },
 }
 
-/// Nobody's images: what answers a provider where the daemon is the
+/// Nobody's images: what answers a provider where the civilization is the
 /// source, and so nothing is asked of whoever pushes.
 struct Nobody;
 
@@ -134,7 +134,7 @@ pub struct Landed {
 }
 
 /// Why a push did not end with the image on the provider: rule 6, in
-/// the daemon's word for it.
+/// the civilization's word for it.
 fn why(answer: Option<Result<Answer, String>>, platforms: &[String]) -> String {
     match answer {
         Some(Ok(Answer::InsufficientCapacity)) => "the provider's Store has no room for it".to_string(),
@@ -142,23 +142,23 @@ fn why(answer: Option<Result<Answer, String>>, platforms: &[String]) -> String {
         Some(Ok(Answer::ProofFailed)) => "the provider could not be shown that the image is held whole".to_string(),
         Some(Ok(Answer::Malformed)) => "the provider does not take the image as it was sent".to_string(),
         Some(Ok(Answer::Unsupported)) => "the provider keeps no Store".to_string(),
-        Some(Ok(Answer::Forbidden)) => "the daemon does not let this tool push to that provider".to_string(),
-        Some(Ok(Answer::NotFound)) => "the daemon has no record of that provider".to_string(),
+        Some(Ok(Answer::Forbidden)) => "the civilization does not let this tool push to that provider".to_string(),
+        Some(Ok(Answer::NotFound)) => "the civilization has no record of that provider".to_string(),
         Some(Ok(Answer::PlatformNotFound)) => format!("the provider did not find the platform {} in the image", platforms.join(", ")),
         Some(Ok(Answer::Error(error))) => error.0.to_string(),
         Some(Err(error)) => error,
-        // Not an end: said only where the daemon ended on one.
-        Some(Ok(Answer::Blob(_) | Answer::Added(_) | Answer::Pushed(_) | Answer::Exists(_))) | None => "the daemon ended the push before saying how it ended".to_string(),
+        // Not an end: said only where the civilization ended on one.
+        Some(Ok(Answer::Blob(_) | Answer::Added(_) | Answer::Pushed(_) | Answer::Exists(_))) | None => "the civilization ended the push before saying how it ended".to_string(),
     }
 }
 
 /// Push the image `digest`, of `platforms`, to `provider`, with `store`
 /// answering what the provider asks where `from` is the client: the
-/// daemon's `images::push`, read to its end. Rules 4 and 6.
+/// civilization's `images::push`, read to its end. Rules 4 and 6.
 pub async fn pushed<O: OciStore + 'static>(state: &Shared, provider: &Provider, digest: &str, platforms: &[String], from: From, store: Arc<O>) -> Result<Landed, String> {
     let request = &Request { provider: sync::identity(provider), image: Image { digest: digest.to_string(), references: Vec::new() }, source: from, platforms: platforms.to_vec(), relay: None };
     let mut answers = state
-        .daemon
+        .civilization
         .open(&state.client, "the push", |handle| {
             let store = store.clone();
             async move { execute(&handle, request, store).await }
@@ -176,7 +176,7 @@ pub async fn pushed<O: OciStore + 'static>(state: &Shared, provider: &Provider, 
 }
 
 /// The image that landed is `whose`, on `provider`: rules 4 and 5.
-/// `was_there` is whether the daemon said it was there before the push.
+/// `was_there` is whether the civilization said it was there before the push.
 pub async fn kept(state: &Shared, whose: Whose<'_>, provider: &Provider, landed: &Landed, was_there: bool, origin: &Value) -> Result<(), String> {
     let mut transaction = state.store.pool(&state.client).await?.begin().await.map_err(failed)?;
     owned::lock(&mut transaction, provider, &landed.digest).await?;
@@ -249,11 +249,11 @@ async fn from_provider(state: &Shared, owner: &Owner, provider: &Provider, from:
         _ => image.platforms,
     };
     if platforms.is_empty() {
-        return Err(format!("nothing is known of which platforms the image {digest} has, so there is nothing to ask the daemon to copy: its provider cannot be asked now"));
+        return Err(format!("nothing is known of which platforms the image {digest} has, so there is nothing to ask the civilization to copy: its provider cannot be asked now"));
     }
     // Rule 5, before anything moves.
     let was_there = !matches!(sync::seen(state, provider, digest).await, Seen::NotFound);
-    let landed = pushed(state, provider, digest, &platforms, From::Daemon, Arc::new(Nobody)).await.map_err(|why| format!("the image {digest} was not pushed: {why}"))?;
+    let landed = pushed(state, provider, digest, &platforms, From::Civilization, Arc::new(Nobody)).await.map_err(|why| format!("the image {digest} was not pushed: {why}"))?;
     kept(state, whose, provider, &landed, was_there, &json!({ "provider": { "issuer": from.issuer, "subject": from.subject } })).await?;
     Ok(answered(provider, &landed))
 }

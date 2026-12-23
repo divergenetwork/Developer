@@ -1,8 +1,8 @@
-//! The sandboxes owed a deletion, deleted as soon as the daemon lets
+//! The sandboxes owed a deletion, deleted as soon as the civilization lets
 //! them be.
 //!
 //! A sandbox is deleted by taking it from its agent: a tool is there
-//! only while an agent has it. The daemon takes no tool from an agent
+//! only while an agent has it. The civilization takes no tool from an agent
 //! in the middle of a call into it, so a sandbox that is working is
 //! waited for.
 //!
@@ -14,23 +14,23 @@
 //!    stops. This tool tries the sandboxes of its own agent, and no
 //!    other agent's.
 //! 2. **One task tries them all**, every [`INTERVAL`] seconds, and at
-//!    once when the daemon says one of this tool's sandboxes changed,
+//!    once when the civilization says one of this tool's sandboxes changed,
 //!    as when the call into it is answered.
 //! 3. **The task lives only while something is owed.** It is begun by
 //!    [`wake`], and ends when nothing is left.
-//! 4. **While it lives, it holds a list open on the daemon**, which is
+//! 4. **While it lives, it holds a list open on the civilization**, which is
 //!    how it hears of a change, and what keeps this tool's container
 //!    from being stopped as idle with a deletion still owed.
-//! 5. **A container that is stopped anyway**, as when the daemon
+//! 5. **A container that is stopped anyway**, as when the civilization
 //!    restarts, tries again when it next starts, which is when this
 //!    tool is next used: nothing wakes a tool that nobody uses.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use diverge_sdk::daemon::endpoints::tools::list::client::execute::execute;
-use diverge_sdk::daemon::endpoints::tools::list::client::request::{Filter, Frame as Request};
-use diverge_sdk::daemon::endpoints::tools::list::server::response::Frame as Listed;
+use diverge_sdk::civilization::endpoints::tools::list::client::execute::execute;
+use diverge_sdk::civilization::endpoints::tools::list::client::request::{Filter, Frame as Request};
+use diverge_sdk::civilization::endpoints::tools::list::server::response::Frame as Listed;
 use futures_util::StreamExt as _;
 
 use crate::sandbox::{self, Taken};
@@ -47,7 +47,7 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 /// What one try at deleting a sandbox came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attempt {
-    /// Whether it is gone from the daemon.
+    /// Whether it is gone from the civilization.
     pub deleted: bool,
     /// Why it is not, where it is not.
     pub waiting_on: Option<String>,
@@ -57,7 +57,7 @@ pub struct Attempt {
 /// of it. What it comes to is kept beside the sandbox, and one that is
 /// gone is forgotten.
 ///
-/// A sandbox whose template the daemon never made was never given to
+/// A sandbox whose template the civilization never made was never given to
 /// its agent, and there is nothing of it to take.
 pub async fn attempt(state: &Shared, namespace: &str, sandbox: &Sandbox) -> Attempt {
     let owner = &sandbox.owner;
@@ -116,7 +116,7 @@ async fn run(state: &Shared) {
     // Rule 4. Where the list cannot be opened, the interval alone is
     // what tries again.
     let request = &Request { filter: Filter { all_tags: vec![sandbox::TAG.to_string()], ..Filter::default() }, arguments: false, count: None, relay: None };
-    let mut held = state.daemon.open(&state.client, "this tool's sandboxes", |handle| async move { execute(&handle, request).await }).await.ok();
+    let mut held = state.civilization.open(&state.client, "this tool's sandboxes", |handle| async move { execute(&handle, request).await }).await.ok();
     loop {
         let Ok(owed) = state.store.owed(&state.client, namespace, &owner).await else {
             break;

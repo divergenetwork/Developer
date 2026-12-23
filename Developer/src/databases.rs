@@ -4,7 +4,7 @@
 //! Every container reaches three databases, one for each scope: its
 //! own, `instance`; the one every container of its template shares,
 //! `template`; and the one every container of its image shares,
-//! `image`. The daemon calls each a compartment.
+//! `image`. The civilization calls each a compartment.
 //!
 //! The rules:
 //!
@@ -18,7 +18,7 @@
 //! 3. **A shared tool has no `instance` database**: its `template`
 //!    database is the one its containers share.
 //! 4. **A database is there only once its program has opened it.** The
-//!    daemon makes one at its first connection. One never opened is
+//!    civilization makes one at its first connection. One never opened is
 //!    listed as not made, and is neither queried nor deleted.
 //! 5. **This tool did not make it, so it tags it** with its own tag
 //!    once the caller is shown to own it, and reaches it by that tag:
@@ -29,15 +29,15 @@
 //!    and a table. Its result is then put into a new table of that
 //!    name there, and is not answered. A table of that name already
 //!    there is an error, and nothing is done.
-//! 8. **The daemon deletes what it lets be deleted**: an `image`
+//! 8. **The civilization deletes what it lets be deleted**: an `image`
 //!    database, once no template uses that image. Every other goes
 //!    with what it is of: an `instance` database with its agent or its
 //!    tool, and a `template` database with its template.
 
 use std::collections::{HashMap, HashSet};
 
-use diverge_sdk::daemon::endpoints::postgres::Container;
-use diverge_sdk::daemon::endpoints::postgres::compartments::{self as daemon, Compartment, Kind as Family};
+use diverge_sdk::civilization::endpoints::postgres::Container;
+use diverge_sdk::civilization::endpoints::postgres::compartments::{self as civilization, Compartment, Kind as Family};
 use futures_util::StreamExt as _;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -179,41 +179,41 @@ async fn image(state: &Shared, reached: &Reached) -> Result<String, String> {
         Reached::Agent { template, .. } => templates::agent::read(state, template).await?.map(|listed| listed.template.image.digest),
         Reached::Tool { template, owner } => tools::read(state, &(template.clone(), owner.clone())).await?.and_then(|listed| listed.template).map(|shown| shown.image.digest),
     };
-    digest.ok_or_else(|| format!("the image of {} is not known: the daemon no longer has its template", reached.called()))
+    digest.ok_or_else(|| format!("the image of {} is not known: the civilization no longer has its template", reached.called()))
 }
 
-/// Tag the database `compartment`: rule 5. `false` where the daemon
+/// Tag the database `compartment`: rule 5. `false` where the civilization
 /// has none such: rule 4.
 async fn tag(state: &Shared, compartment: &Compartment) -> Result<bool, String> {
-    use daemon::tag::client::execute::execute;
-    use daemon::tag::client::request::Frame as Request;
-    use daemon::tag::server::response::Frame as Answer;
+    use civilization::tag::client::execute::execute;
+    use civilization::tag::client::request::Frame as Request;
+    use civilization::tag::server::response::Frame as Answer;
     let request = &Request { compartment: compartment.clone(), tags: vec![register::tag()?], relay: None };
-    match state.daemon.open(&state.client, "the database", |handle| async move { execute(&handle, request).await }).await? {
+    match state.civilization.open(&state.client, "the database", |handle| async move { execute(&handle, request).await }).await? {
         Answer::Tagged => Ok(true),
         Answer::NotFound => Ok(false),
-        Answer::Forbidden => Err("the daemon does not let this tool tag that database".to_string()),
+        Answer::Forbidden => Err("the civilization does not let this tool tag that database".to_string()),
         Answer::Error(error) => Err(format!("the database could not be tagged: {}", error.0)),
     }
 }
 
-/// The database `compartment`, as the daemon has it.
-async fn read(state: &Shared, compartment: &Compartment) -> Result<Option<daemon::list::server::response::Listed>, String> {
-    use daemon::get::client::execute::execute;
-    use daemon::get::client::request::Frame as Request;
-    use daemon::get::server::response::Frame as Answer;
+/// The database `compartment`, as the civilization has it.
+async fn read(state: &Shared, compartment: &Compartment) -> Result<Option<civilization::list::server::response::Listed>, String> {
+    use civilization::get::client::execute::execute;
+    use civilization::get::client::request::Frame as Request;
+    use civilization::get::server::response::Frame as Answer;
     let request = &Request { compartment: compartment.clone(), relay: None };
-    match state.daemon.open(&state.client, "the database", |handle| async move { execute(&handle, request).await }).await? {
+    match state.civilization.open(&state.client, "the database", |handle| async move { execute(&handle, request).await }).await? {
         Answer::Found(listed) => Ok(Some(listed)),
         Answer::NotFound => Ok(None),
-        Answer::Forbidden => Err("the daemon does not let this tool read that database".to_string()),
+        Answer::Forbidden => Err("the civilization does not let this tool read that database".to_string()),
         Answer::Error(error) => Err(format!("the database could not be read: {}", error.0)),
     }
 }
 
-/// The daemon's end of a connection into a database: where what a
+/// The civilization's end of a connection into a database: where what a
 /// Postgres client writes is sent.
-struct Carried(daemon::connect::client::execute::Connection);
+struct Carried(civilization::connect::client::execute::Connection);
 
 impl Outward for Carried {
     async fn send(&self, bytes: &[u8]) -> Result<(), String> {
@@ -227,15 +227,15 @@ impl Outward for Carried {
 
 /// A Postgres client in the database `compartment`: rule 6.
 async fn connect(state: &Shared, compartment: &Compartment) -> Result<(tokio_postgres::Client, Failure), String> {
-    use daemon::connect::client::execute::execute;
-    use daemon::connect::client::request::Frame as Request;
-    use daemon::connect::server::response::Frame as Answer;
+    use civilization::connect::client::execute::execute;
+    use civilization::connect::client::request::Frame as Request;
+    use civilization::connect::server::response::Frame as Answer;
     let request = &Request { compartment: compartment.clone(), relay: None };
-    let (answers, connection) = state.daemon.open(&state.client, "the database", |handle| async move { execute(&handle, request).await }).await?;
+    let (answers, connection) = state.civilization.open(&state.client, "the database", |handle| async move { execute(&handle, request).await }).await?;
     let inward = answers.map(|answer| match answer {
         Ok(Answer::Bytes(bytes)) => Ok(bytes),
-        Ok(Answer::NotFound) => Err("the daemon has no such database".to_string()),
-        Ok(Answer::Forbidden) => Err("the daemon does not let this tool connect to that database".to_string()),
+        Ok(Answer::NotFound) => Err("the civilization has no such database".to_string()),
+        Ok(Answer::Forbidden) => Err("the civilization does not let this tool connect to that database".to_string()),
         Ok(Answer::Error(error)) => Err(error.0.to_string()),
         Err(error) => Err(error.to_string()),
     });
@@ -388,7 +388,7 @@ pub async fn query(state: &Shared, owner: &Owner, parameters: Query) -> Result<V
     }
 }
 
-/// Why the daemon does not delete the database of `scope` of
+/// Why the civilization does not delete the database of `scope` of
 /// `reached`: rule 8.
 fn kept(reached: &Reached, scope: Scope) -> String {
     match (scope, reached) {
@@ -402,19 +402,19 @@ fn kept(reached: &Reached, scope: Scope) -> String {
 /// `delete_database`: rules 1 to 5 and 8. The answer is `deleted`,
 /// true.
 pub async fn delete(state: &Shared, owner: &Owner, parameters: Delete) -> Result<Value, String> {
-    use daemon::delete::client::execute::execute;
-    use daemon::delete::client::request::Frame as Request;
-    use daemon::delete::server::response::Frame as Answer;
+    use civilization::delete::client::execute::execute;
+    use civilization::delete::client::request::Frame as Request;
+    use civilization::delete::server::response::Frame as Answer;
     let (reached, compartment) = reach(state, owner, &parameters.database).await?;
     let (scope, request) = (parameters.database.scope, &Request { compartment, relay: None });
     let what = format!("the `{}` database of {}", scope.word(), reached.called());
-    match state.daemon.open(&state.client, "the database", |handle| async move { execute(&handle, request).await }).await? {
+    match state.civilization.open(&state.client, "the database", |handle| async move { execute(&handle, request).await }).await? {
         Answer::Deleted => Ok(json!({ "deleted": true })),
         Answer::NotFound => Err(format!("{what} is gone already")),
         // Rule 8.
         Answer::NotDeletable => Err(format!("{what} was not deleted: {}", kept(&reached, scope))),
         Answer::InUse => Err(format!("{what} was not deleted: a connection is open in it. `list_databases` says how many")),
-        Answer::Forbidden => Err("the daemon does not let this tool delete that database".to_string()),
+        Answer::Forbidden => Err("the civilization does not let this tool delete that database".to_string()),
         Answer::Error(error) => Err(format!("{what} was not deleted: {}", error.0)),
     }
 }
@@ -436,7 +436,7 @@ mod tests {
     }
 
     #[test]
-    fn a_database_is_named_as_the_daemon_names_a_compartment() {
+    fn a_database_is_named_as_the_civilization_names_a_compartment() {
         let named = |reached: &Reached, scope: Scope, image: Option<&str>| compartment(reached, scope, image).map(|compartment| serde_json::to_value(compartment).expect("JSON"));
         assert_eq!(named(&agent(), Scope::Instance, None), Ok(json!({ "instance": { "agent": { "template": "ab", "index": 2 } } })));
         assert_eq!(named(&agent(), Scope::Template, None), Ok(json!({ "template": { "kind": "agent", "template": "ab" } })));

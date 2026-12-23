@@ -7,7 +7,7 @@
 //! 2. The page reads and writes beneath `/frontend/api`, which is the
 //!    [`api`](crate::api)'s two requests under the frontend's own
 //!    path: a page reaches nothing outside `/frontend`.
-//! 3. Every request carries its caller, stamped by the daemon. One
+//! 3. Every request carries its caller, stamped by the civilization. One
 //!    with none, and the public, is `403`.
 
 use axum::Router;

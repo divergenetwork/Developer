@@ -36,11 +36,11 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use diverge_sdk::daemon::endpoints::agents::list::server::response::Agent as Record;
-use diverge_sdk::daemon::endpoints::tools as daemon;
-use diverge_sdk::daemon::key;
-use diverge_sdk::daemon::patch::Operation;
-use diverge_sdk::daemon::reference;
+use diverge_sdk::civilization::endpoints::agents::list::server::response::Agent as Record;
+use diverge_sdk::civilization::endpoints::tools as civilization;
+use diverge_sdk::civilization::key;
+use diverge_sdk::civilization::patch::Operation;
+use diverge_sdk::civilization::reference;
 use diverge_sdk::shared::permission::{agents::Key as AgentKey, tools as keys};
 use futures_util::StreamExt as _;
 use serde::Deserialize;
@@ -56,8 +56,8 @@ use crate::state::Shared;
 use crate::store::failed;
 use crate::target::{self, Reached};
 
-/// The record the daemon answers of one.
-pub type Listed = daemon::list::server::response::Listed;
+/// The record the civilization answers of one.
+pub type Listed = civilization::list::server::response::Listed;
 
 /// A tool, as a caller names it: rule 1.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
@@ -124,15 +124,15 @@ fn place(named: &Named) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
     /// The agent has a call or a read into that tool unanswered: the
-    /// daemon takes no tool from an agent in the middle of one.
+    /// civilization takes no tool from an agent in the middle of one.
     Active,
-    /// The daemon does not let this tool do it.
+    /// The civilization does not let this tool do it.
     Forbidden,
-    /// The daemon has no tool template of that id.
+    /// The civilization has no tool template of that id.
     NoTemplate,
-    /// The daemon has no such agent.
+    /// The civilization has no such agent.
     NoAgent,
-    /// Anything else, in the daemon's words.
+    /// Anything else, in the civilization's words.
     Failed(String),
 }
 
@@ -140,36 +140,36 @@ impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Refused::Active => f.write_str("the agent has a call or a read into that tool unanswered: it is taken once that is answered"),
-            Refused::Forbidden => f.write_str("the daemon does not let this tool give that tool template to that agent, or take it"),
-            Refused::NoTemplate => f.write_str("the daemon has no tool template of that id any more"),
-            Refused::NoAgent => f.write_str("the daemon has no such agent any more"),
+            Refused::Forbidden => f.write_str("the civilization does not let this tool give that tool template to that agent, or take it"),
+            Refused::NoTemplate => f.write_str("the civilization has no tool template of that id any more"),
+            Refused::NoAgent => f.write_str("the civilization has no such agent any more"),
             Refused::Failed(why) => f.write_str(why),
         }
     }
 }
 
 /// One change to the tools the record of `agent` lists, of the tool
-/// template `id`. The daemon judges it by this tool's leave to give
+/// template `id`. The civilization judges it by this tool's leave to give
 /// and take tools, and by nothing else, so an agent is changed in or
 /// out of a run alike.
 async fn change(state: &Shared, agent: reference::Agent, id: &str, operation: Operation) -> Result<(), Refused> {
-    use diverge_sdk::daemon::endpoints::agents::edit::client::execute::execute;
-    use diverge_sdk::daemon::endpoints::agents::edit::client::request::Frame as Request;
-    use diverge_sdk::daemon::endpoints::agents::edit::server::response::{Frame as Answer, ToolRefusal};
+    use diverge_sdk::civilization::endpoints::agents::edit::client::execute::execute;
+    use diverge_sdk::civilization::endpoints::agents::edit::client::request::Frame as Request;
+    use diverge_sdk::civilization::endpoints::agents::edit::server::response::{Frame as Answer, ToolRefusal};
     let request = &Request { agent, patch: vec![operation], relay: None };
-    match state.daemon.open(&state.client, "the agent", |handle| async move { execute(&handle, request).await }).await.map_err(Refused::Failed)? {
+    match state.civilization.open(&state.client, "the agent", |handle| async move { execute(&handle, request).await }).await.map_err(Refused::Failed)? {
         Answer::Edited => Ok(()),
         Answer::PartlyEdited { failed } => Err(match failed.into_iter().find(|failure| failure.template == id).map(|failure| failure.reason) {
             Some(ToolRefusal::Active) => Refused::Active,
             Some(ToolRefusal::Forbidden) => Refused::Forbidden,
             Some(ToolRefusal::NotFound) => Refused::NoTemplate,
             Some(ToolRefusal::Error(error)) => Refused::Failed(error.0.to_string()),
-            None => Refused::Failed("the daemon did not say what came of it".to_string()),
+            None => Refused::Failed("the civilization did not say what came of it".to_string()),
         }),
         Answer::NotFound => Err(Refused::NoAgent),
         Answer::Forbidden => Err(Refused::Forbidden),
         Answer::Active => Err(Refused::Active),
-        Answer::InUse => Err(Refused::Failed("the daemon says a name is taken, and no name was given".to_string())),
+        Answer::InUse => Err(Refused::Failed("the civilization says a name is taken, and no name was given".to_string())),
         Answer::Error(error) => Err(Refused::Failed(error.0.to_string())),
     }
 }
@@ -191,17 +191,17 @@ pub async fn take(state: &Shared, agent: reference::Agent, id: &str) -> Result<(
     change(state, agent, id, Operation::Remove { path: path(id) }).await
 }
 
-/// Tag the one `named`: rule 7. `false` where the daemon has none
+/// Tag the one `named`: rule 7. `false` where the civilization has none
 /// such.
 async fn tag(state: &Shared, named: &Named) -> Result<bool, String> {
-    use daemon::tag::client::execute::execute;
-    use daemon::tag::client::request::Frame as Request;
-    use daemon::tag::server::response::Frame as Answer;
+    use civilization::tag::client::execute::execute;
+    use civilization::tag::client::request::Frame as Request;
+    use civilization::tag::server::response::Frame as Answer;
     let request = &Request { tool: reference(named), tags: vec![register::tag()?], relay: None };
-    match state.daemon.open(&state.client, "the tool", |handle| async move { execute(&handle, request).await }).await? {
+    match state.civilization.open(&state.client, "the tool", |handle| async move { execute(&handle, request).await }).await? {
         Answer::Tagged => Ok(true),
         Answer::NotFound => Ok(false),
-        Answer::Forbidden => Err("the daemon does not let this tool tag that tool".to_string()),
+        Answer::Forbidden => Err("the civilization does not let this tool tag that tool".to_string()),
         Answer::Error(error) => Err(format!("the tool could not be tagged: {}", error.0)),
     }
 }
@@ -211,26 +211,26 @@ fn reference(named: &Named) -> reference::Tool {
     target::tool(&named.0, named.1.as_ref())
 }
 
-/// The one `named`, as the daemon has it, with its arguments.
+/// The one `named`, as the civilization has it, with its arguments.
 pub async fn read(state: &Shared, named: &Named) -> Result<Option<Listed>, String> {
-    use daemon::get::client::execute::execute;
-    use daemon::get::client::request::Frame as Request;
-    use daemon::get::server::response::Frame as Answer;
+    use civilization::get::client::execute::execute;
+    use civilization::get::client::request::Frame as Request;
+    use civilization::get::server::response::Frame as Answer;
     let request = &Request { tool: reference(named), arguments: true, relay: None };
-    match state.daemon.open(&state.client, "the tool", |handle| async move { execute(&handle, request).await }).await? {
+    match state.civilization.open(&state.client, "the tool", |handle| async move { execute(&handle, request).await }).await? {
         Answer::Found(listed) => Ok(Some(listed)),
         Answer::NotFound => Ok(None),
-        Answer::Forbidden => Err("the daemon does not let this tool read that tool".to_string()),
+        Answer::Forbidden => Err("the civilization does not let this tool read that tool".to_string()),
         Answer::Error(error) => Err(format!("the tool could not be read: {}", error.0)),
     }
 }
 
-/// The ones `named`, as the daemon lists them, without their
+/// The ones `named`, as the civilization lists them, without their
 /// arguments: the ones it has, in no order.
 pub async fn listed(state: &Shared, named: &[Named]) -> Result<Vec<Listed>, String> {
-    use daemon::list::client::execute::execute;
-    use daemon::list::client::request::{Filter, Frame as Request};
-    use daemon::list::server::response::Frame as Answer;
+    use civilization::list::client::execute::execute;
+    use civilization::list::client::request::{Filter, Frame as Request};
+    use civilization::list::server::response::Frame as Answer;
     if named.is_empty() {
         return Ok(Vec::new());
     }
@@ -245,7 +245,7 @@ pub async fn listed(state: &Shared, named: &[Named]) -> Result<Vec<Listed>, Stri
         })
         .collect();
     let request = &Request { filter: Filter { tools, ..Filter::default() }, arguments: false, count: None, relay: None };
-    let (mut answers, cancel) = state.daemon.open(&state.client, "the tools", |handle| async move { execute(&handle, request).await }).await?;
+    let (mut answers, cancel) = state.civilization.open(&state.client, "the tools", |handle| async move { execute(&handle, request).await }).await?;
     let mut found: Vec<Listed> = Vec::new();
     let same = |one: &Listed, other: &Listed| one.id == other.id && one.owner == other.owner;
     let outcome = loop {
@@ -256,10 +256,10 @@ pub async fn listed(state: &Shared, named: &[Named]) -> Result<Vec<Listed>, Stri
             }
             Some(Ok(Answer::Removed(listed))) => found.retain(|known| !same(known, &listed)),
             Some(Ok(Answer::Listed)) => break Ok(found),
-            Some(Ok(Answer::Forbidden)) => break Err("the daemon does not let this tool list its tools".to_string()),
+            Some(Ok(Answer::Forbidden)) => break Err("the civilization does not let this tool list its tools".to_string()),
             Some(Ok(Answer::Error(error))) => break Err(error.0.to_string()),
             Some(Err(error)) => break Err(error.to_string()),
-            None => break Err("the daemon ended the list before it was whole".to_string()),
+            None => break Err("the civilization ended the list before it was whole".to_string()),
         }
     };
     let _ = cancel.cancel().await;
@@ -267,18 +267,18 @@ pub async fn listed(state: &Shared, named: &[Named]) -> Result<Vec<Listed>, Stri
 }
 
 /// What names the one a record is of; `None` for one that another
-/// daemon runs, which is no tool here to name.
+/// civilization runs, which is no tool here to name.
 pub fn named(listed: &Listed) -> Option<Named> {
     match &listed.owner {
         key::Owner::Agent(agent) => Some((listed.id.clone(), Some((agent.template.clone(), agent.index)))),
         key::Owner::Template => Some((listed.id.clone(), None)),
-        key::Owner::Daemon(_) => None,
+        key::Owner::Civilization(_) => None,
     }
 }
 
 /// A tool, as a tool states it: `template`, its id; `owner`, the
 /// agent whose own it is, absent for a shared one; what its template
-/// says; and everything else the daemon has of it.
+/// says; and everything else the civilization has of it.
 fn stated(listed: &Listed) -> Value {
     let mut record = serde_json::to_value(listed).unwrap_or_default();
     let mut stated = Map::new();
@@ -291,7 +291,7 @@ fn stated(listed: &Listed) -> Value {
     };
     members.remove("id");
     members.remove("owner");
-    // What its template says: the daemon keeps that apart, as `template`.
+    // What its template says: the civilization keeps that apart, as `template`.
     if let Some(Value::Object(said)) = members.remove("template") {
         stated.extend(said);
     }
@@ -305,16 +305,16 @@ fn has(record: &Record, template: &str) -> bool {
     record.tools.contains_key(template) || record.dependencies.iter().any(|declared| declared == template)
 }
 
-/// The agents of `whose`, as the daemon has them: the ones whose
+/// The agents of `whose`, as the civilization has them: the ones whose
 /// tools are `whose`. Rule 2.
 async fn agents(state: &Shared, whose: Whose<'_>) -> Result<Vec<Record>, String> {
     let made = made::instances(state.store.pool(&state.client).await?, whose, Kind::Agent, None).await?;
     instances::agent::listed(state, &made).await
 }
 
-/// The calling agent of `whose`, as the daemon has it.
+/// The calling agent of `whose`, as the civilization has it.
 async fn caller(state: &Shared, whose: Whose<'_>) -> Result<Record, String> {
-    instances::agent::read(state, target::agent(&whose.owner.template, whose.owner.index)).await?.ok_or_else(|| "the daemon has no record of the calling agent that this tool may read".to_string())
+    instances::agent::read(state, target::agent(&whose.owner.template, whose.owner.index)).await?.ok_or_else(|| "the civilization has no record of the calling agent that this tool may read".to_string())
 }
 
 /// Whether `whose` itself was given the template `template` here, and
@@ -345,7 +345,7 @@ pub async fn owned(state: &Shared, whose: Whose<'_>, template: &str, of: Option<
         // Rule 2: the agent is the caller's, and has it.
         Some(at) => {
             let kept = instances::agent::owned(state, whose, at).await?;
-            let record = instances::agent::read(state, target::agent(&kept.template, at.index)).await?.ok_or_else(|| format!("the daemon no longer has the agent {} of the template {}", at.index, kept.template))?;
+            let record = instances::agent::read(state, target::agent(&kept.template, at.index)).await?.ok_or_else(|| format!("the civilization no longer has the agent {} of the template {}", at.index, kept.template))?;
             if !has(&record, template) {
                 return Err(format!("the agent {} of the template {} has no tool of the template {template}: `add_tool` gives it one, and what its image declares it has once it has started", at.index, kept.template));
             }
@@ -361,14 +361,14 @@ pub async fn owned(state: &Shared, whose: Whose<'_>, template: &str, of: Option<
     // Rule 7.
     if !tag(state, &named).await? {
         return Err(match of {
-            Some(_) => format!("the daemon has no tool of the template {template} that is that agent's own: one that agents share is named without `owner`"),
-            None => format!("the daemon has no shared tool of the template {template}: one that is an agent's own is named with `owner`, the agent"),
+            Some(_) => format!("the civilization has no tool of the template {template} that is that agent's own: one that agents share is named without `owner`"),
+            None => format!("the civilization has no shared tool of the template {template}: one that is an agent's own is named with `owner`, the agent"),
         });
     }
     Ok(Reached::Tool { template: named.0, owner: named.1 })
 }
 
-/// `get_tool`: one tool of `owner`'s, as the daemon has it, with its
+/// `get_tool`: one tool of `owner`'s, as the civilization has it, with its
 /// arguments.
 pub async fn get(state: &Shared, owner: &Owner, parameters: One) -> Result<Value, String> {
     let whose = Whose { namespace: register::namespace()?, owner };
@@ -377,7 +377,7 @@ pub async fn get(state: &Shared, owner: &Owner, parameters: One) -> Result<Value
     };
     match read(state, &(template, owner)).await? {
         Some(listed) => Ok(stated(&listed)),
-        None => Err("the daemon no longer has that tool".to_string()),
+        None => Err("the civilization no longer has that tool".to_string()),
     }
 }
 
@@ -402,8 +402,8 @@ pub async fn list(state: &Shared, owner: &Owner, parameters: List) -> Result<Val
 }
 
 /// The tool of the template `template` that the agent `agent` has,
-/// tagged: its own, or the shared one, whichever the daemon has.
-/// `None` where it has neither, as for a tool another daemon runs.
+/// tagged: its own, or the shared one, whichever the civilization has.
+/// `None` where it has neither, as for a tool another civilization runs.
 /// Rule 7.
 async fn which(state: &Shared, template: &str, agent: &(String, u64)) -> Result<Option<Named>, String> {
     let own: Named = (template.to_string(), Some(agent.clone()));
@@ -440,7 +440,7 @@ pub async fn had(state: &Shared, whose: Whose<'_>, of: Option<&At>) -> Result<Ve
         }
     }
     // Which of the two each one is, its agent's own or the shared
-    // one, the daemon says by which of them it has: rule 7.
+    // one, the civilization says by which of them it has: rule 7.
     let (mut found, mut shared): (BTreeSet<(String, Named)>, HashSet<String>) = (BTreeSet::new(), HashSet::new());
     for (agent, templates) in &having {
         for template in templates {
@@ -489,7 +489,7 @@ pub async fn add(state: &Shared, owner: &Owner, parameters: Give) -> Result<Valu
         return Err(format!("this agent has no tool template {template}: a tool is given from a template the calling agent made, which `create_tool_template` makes"));
     }
     let (agent, own) = receiver(state, whose, parameters.agent.as_ref()).await?;
-    let record = instances::agent::read(state, target::agent(&agent.0, agent.1)).await?.ok_or("the daemon no longer has that agent")?;
+    let record = instances::agent::read(state, target::agent(&agent.0, agent.1)).await?.ok_or("the civilization no longer has that agent")?;
     let answer = |named: Option<Named>| {
         let mut answer = json!({ "added": true, "agent": { "template": agent.0, "index": agent.1 } });
         if let Some((template, owner)) = named {

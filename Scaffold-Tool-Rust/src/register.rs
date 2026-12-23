@@ -1,5 +1,5 @@
 //! `POST /register`: the registration, once, and what the tool asks of
-//! the daemon.
+//! the civilization.
 
 use std::sync::OnceLock;
 
@@ -20,9 +20,9 @@ pub fn arguments() -> Option<&'static Arguments> {
     REGISTERED.get().map(|(_, arguments)| arguments)
 }
 
-/// What the tool asks of the daemon: nothing.
+/// What the tool asks of the civilization: nothing.
 ///
-/// Asking the daemon its version, which `daemon_version` does, needs
+/// Asking the civilization its version, which `civilization_version` does, needs
 /// no grant. A tool that does more states each grant it uses here, and
 /// no more than it uses: to message the agents that have it, for
 /// one,
@@ -44,7 +44,7 @@ fn permissions() -> Vec<Grant> {
 ///    tools of its own.
 ///
 /// Nothing of the proxy's is touched here: the database and the
-/// daemon are reached on first use.
+/// civilization are reached on first use.
 pub async fn register(Json(request): Json<Request>) -> Result<(StatusCode, Json<Response>), (StatusCode, Json<Value>)> {
     // Rule 1.
     let arguments = serde_json::from_value::<Arguments>(request.arguments.clone()).map_err(|error| (StatusCode::BAD_REQUEST, Json(json!({ "kind": "arguments", "error": error.to_string() }))))?;

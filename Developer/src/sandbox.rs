@@ -1,9 +1,9 @@
-//! A sandbox, as the daemon has it: the template it is made from, and
-//! each thing asked of the daemon about one.
+//! A sandbox, as the civilization has it: the template it is made from, and
+//! each thing asked of the civilization about one.
 //!
 //! A sandbox is a tool of the Developer-Sandbox image, and the calling
 //! agent's own. This tool makes its template, gives it to the agent
-//! that asked, and takes it away again, all through the daemon, as
+//! that asked, and takes it away again, all through the civilization, as
 //! itself.
 //!
 //! The rules:
@@ -19,15 +19,15 @@
 //!    the agent has a tool of each.
 //! 4. **A sandbox has no volume, no mount and no exposure.**
 //! 5. **Every template and every sandbox this tool makes carries
-//!    [`TAG`]**, and the daemon lets this tool act on what carries it
+//!    [`TAG`]**, and the civilization lets this tool act on what carries it
 //!    and on nothing else. A container has no leave over what it made
 //!    by having made it: the tag is the leave.
 //! 6. **A sandbox exists while its agent has it.** Nothing deletes
 //!    one: taken from its agent, it is gone, and its database with it.
 
 use diverge_sdk::shared::containers::request::{Image, Reference};
-use diverge_sdk::daemon::endpoints::tools;
-use diverge_sdk::daemon::endpoints::tools::templates::Template;
+use diverge_sdk::civilization::endpoints::tools;
+use diverge_sdk::civilization::endpoints::tools::templates::Template;
 use serde_json::json;
 
 use crate::state::Shared;
@@ -105,21 +105,21 @@ pub async fn make_template(state: &Shared, template: Template) -> Result<String,
     use tools::templates::create::client::request::Frame as Request;
     use tools::templates::create::server::response::Frame as Answer;
     let request = &Request { template, relay: None };
-    let id = match state.daemon.open(&state.client, "the sandbox's template", |handle| async move { execute(&handle, request).await }).await? {
+    let id = match state.civilization.open(&state.client, "the sandbox's template", |handle| async move { execute(&handle, request).await }).await? {
         // One made before, by this tool or by any other, is the same
         // template: its id is its contents.
         Answer::Created(id) | Answer::Exists(id) => id,
-        Answer::Forbidden => return Err("the daemon does not let this tool make a tool template".to_string()),
+        Answer::Forbidden => return Err("the civilization does not let this tool make a tool template".to_string()),
         Answer::Error(error) => return Err(format!("the sandbox's template could not be made: {}", error.0)),
     };
     use tools::templates::tag::client::execute::execute as tag;
     use tools::templates::tag::client::request::Frame as Tag;
     use tools::templates::tag::server::response::Frame as Tagged;
     let request = &Tag { id: id.clone(), tags: tags(), relay: None };
-    match state.daemon.open(&state.client, "the sandbox's template", |handle| async move { tag(&handle, request).await }).await? {
+    match state.civilization.open(&state.client, "the sandbox's template", |handle| async move { tag(&handle, request).await }).await? {
         Tagged::Tagged => Ok(id),
         Tagged::NotFound => Err("the sandbox's template was made, and is gone".to_string()),
-        Tagged::Forbidden => Err("the daemon does not let this tool tag the template it made".to_string()),
+        Tagged::Forbidden => Err("the civilization does not let this tool tag the template it made".to_string()),
         Tagged::Error(error) => Err(format!("the sandbox's template could not be tagged: {}", error.0)),
     }
 }
@@ -130,18 +130,18 @@ pub async fn make_template(state: &Shared, template: Template) -> Result<String,
 /// at once.
 pub async fn give(state: &Shared, template: &str, agent_template: &str, agent_index: u64) -> Result<(), String> {
     having::give(state, target::agent(agent_template, agent_index), template).await.map_err(|refused| match refused {
-        Refused::Forbidden => "the daemon does not let this tool give the sandbox to the agent that asked: it asks to give and take the tool templates it tagged, to and from the agent that has it".to_string(),
-        Refused::NoAgent => "the daemon has no such agent as the one that asked".to_string(),
+        Refused::Forbidden => "the civilization does not let this tool give the sandbox to the agent that asked: it asks to give and take the tool templates it tagged, to and from the agent that has it".to_string(),
+        Refused::NoAgent => "the civilization has no such agent as the one that asked".to_string(),
         other => other.to_string(),
     })?;
     use tools::tag::client::execute::execute;
     use tools::tag::client::request::Frame as Request;
     use tools::tag::server::response::Frame as Answer;
     let request = &Request { tool: target::tool(template, Some(&(agent_template.to_string(), agent_index))), tags: tags(), relay: None };
-    match state.daemon.open(&state.client, "the sandbox", |handle| async move { execute(&handle, request).await }).await? {
+    match state.civilization.open(&state.client, "the sandbox", |handle| async move { execute(&handle, request).await }).await? {
         Answer::Tagged => Ok(()),
         Answer::NotFound => Err("the sandbox was given to the agent, and is gone".to_string()),
-        Answer::Forbidden => Err("the daemon does not let this tool tag the sandbox it made".to_string()),
+        Answer::Forbidden => Err("the civilization does not let this tool tag the sandbox it made".to_string()),
         Answer::Error(error) => Err(format!("the sandbox could not be tagged: {}", error.0)),
     }
 }
@@ -152,22 +152,22 @@ fn name_of(arguments: Option<&serde_json::Value>) -> Option<String> {
     arguments?.get("name")?.as_str().map(str::to_string)
 }
 
-/// The names of the sandboxes that agent has on the daemon now,
+/// The names of the sandboxes that agent has on the civilization now,
 /// whichever Developer tool deployed each: every tool it owns that
 /// carries [`TAG`], by the `name` its template was made with.
 ///
 /// This tool's own database knows the sandboxes of its own release. A
 /// Developer tool of another release keeps another, and its sandboxes
-/// stay on the agent when it is replaced: the daemon is who knows
+/// stay on the agent when it is replaced: the civilization is who knows
 /// every one.
 pub async fn names(state: &Shared, agent_template: &str, agent_index: u64) -> Result<Vec<String>, String> {
     use futures_util::StreamExt as _;
     use tools::list::client::execute::execute;
     use tools::list::client::request::{Filter, Frame as Request};
     use tools::list::server::response::Frame as Answer;
-    let owner = diverge_sdk::daemon::reference::Owner::Agent(target::agent(agent_template, agent_index));
+    let owner = diverge_sdk::civilization::reference::Owner::Agent(target::agent(agent_template, agent_index));
     let request = &Request { filter: Filter { owners: vec![owner], all_tags: tags(), ..Filter::default() }, arguments: true, count: None, relay: None };
-    let (mut answers, cancel) = state.daemon.open(&state.client, "the agent's sandboxes", |handle| async move { execute(&handle, request).await }).await?;
+    let (mut answers, cancel) = state.civilization.open(&state.client, "the agent's sandboxes", |handle| async move { execute(&handle, request).await }).await?;
     let mut found: Vec<(String, Option<String>)> = Vec::new();
     let outcome = loop {
         match answers.next().await {
@@ -178,10 +178,10 @@ pub async fn names(state: &Shared, agent_template: &str, agent_index: u64) -> Re
             }
             Some(Ok(Answer::Removed(listed))) => found.retain(|(id, _)| *id != listed.id),
             Some(Ok(Answer::Listed)) => break Ok(found.into_iter().filter_map(|(_, name)| name).collect()),
-            Some(Ok(Answer::Forbidden)) => break Err("the daemon does not let this tool list the agent's sandboxes".to_string()),
+            Some(Ok(Answer::Forbidden)) => break Err("the civilization does not let this tool list the agent's sandboxes".to_string()),
             Some(Ok(Answer::Error(error))) => break Err(error.0.to_string()),
             Some(Err(error)) => break Err(error.to_string()),
-            None => break Err("the daemon ended the list before it was whole".to_string()),
+            None => break Err("the civilization ended the list before it was whole".to_string()),
         }
     };
     let _ = cancel.cancel().await;
@@ -194,7 +194,7 @@ pub enum Taken {
     /// The agent has it no more, and so it is gone: taken now, or not
     /// there to take.
     Gone,
-    /// The agent is in the middle of a call into it: the daemon takes
+    /// The agent is in the middle of a call into it: the civilization takes
     /// no tool from an agent that is, and nothing was done.
     Active,
 }
@@ -204,7 +204,7 @@ pub enum Taken {
 ///
 /// The agent is read first: a sandbox whose deployment failed before
 /// it was given is not on its agent, and there is nothing to ask the
-/// daemon to take.
+/// civilization to take.
 pub async fn take(state: &Shared, template: &str, agent_template: &str, agent_index: u64) -> Result<Taken, String> {
     match crate::instances::agent::read(state, target::agent(agent_template, agent_index)).await? {
         Some(record) if record.tools.contains_key(template) => {}
@@ -213,7 +213,7 @@ pub async fn take(state: &Shared, template: &str, agent_template: &str, agent_in
     match having::take(state, target::agent(agent_template, agent_index), template).await {
         Ok(()) | Err(Refused::NoAgent) => Ok(Taken::Gone),
         Err(Refused::Active) => Ok(Taken::Active),
-        Err(Refused::Forbidden) => Err("the daemon does not let this tool take the sandbox from its agent".to_string()),
+        Err(Refused::Forbidden) => Err("the civilization does not let this tool take the sandbox from its agent".to_string()),
         Err(other) => Err(other.to_string()),
     }
 }
@@ -226,7 +226,7 @@ pub async fn delete_template(state: &Shared, id: &str) {
     use tools::templates::delete::client::execute::execute;
     use tools::templates::delete::client::request::Frame as Request;
     let request = &Request { id: id.to_string(), relay: None };
-    let _ = state.daemon.open(&state.client, "the sandbox's template", |handle| async move { execute(&handle, request).await }).await;
+    let _ = state.civilization.open(&state.client, "the sandbox's template", |handle| async move { execute(&handle, request).await }).await;
 }
 
 #[cfg(test)]

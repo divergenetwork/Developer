@@ -32,9 +32,9 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bytes::Bytes;
-use diverge_sdk::daemon::endpoints::tools::api::client::execute::execute;
-use diverge_sdk::daemon::endpoints::tools::api::client::request::Frame as Request;
-use diverge_sdk::daemon::endpoints::tools::api::server::response::Frame as Answer;
+use diverge_sdk::civilization::endpoints::tools::api::client::execute::execute;
+use diverge_sdk::civilization::endpoints::tools::api::client::request::Frame as Request;
+use diverge_sdk::civilization::endpoints::tools::api::server::response::Frame as Answer;
 use diverge_sdk::provider::client::{Manifest, OciStore};
 use diverge_sdk::shared::containers::api::request::Head;
 use diverge_sdk::shared::containers::oci::prove::request::Request as Proving;
@@ -62,7 +62,7 @@ const PROOF: &str = "/api/exports/{export}/proof";
 const WHOLE: usize = 8 * 1024 * 1024;
 
 /// The most that is held of a layer on its way: one piece, the largest
-/// frame the daemon's wire carries. Rule 3.
+/// frame the civilization's wire carries. Rule 3.
 const PIECE: usize = diverge_sdk::CHUNK_SIZE;
 
 /// The body of an answer, as it comes.
@@ -93,7 +93,7 @@ pub trait Asks: Send + Sync + 'static {
 }
 
 /// A sandbox, by its tool's template and the agent that owns it, asked
-/// through the daemon.
+/// through the civilization.
 pub struct Sandbox {
     pub state: Shared,
     /// The sandbox's template, by id.
@@ -110,7 +110,7 @@ impl Asks for Sandbox {
             None => Vec::new(),
         };
         let request = &Request { tool: crate::target::tool(&self.template, Some(&self.agent)), head: Head { method: method.to_string(), path, headers }, relay: None };
-        let (mut answers, api) = self.state.daemon.open(&self.state.client, "the sandbox", |handle| async move { execute(&handle, request).await }).await?;
+        let (mut answers, api) = self.state.civilization.open(&self.state.client, "the sandbox", |handle| async move { execute(&handle, request).await }).await?;
         let unsent = |error| format!("the sandbox could not be asked: {error}");
         if let Some(body) = &body {
             api.body(body).await.map_err(unsent)?;
@@ -119,8 +119,8 @@ impl Asks for Sandbox {
         let head = match answers.next().await {
             Some(Ok(Answer::Head(head))) => head,
             Some(Ok(Answer::Body(_))) => return Err("the sandbox answered a body before a status".to_string()),
-            Some(Ok(Answer::NotFound)) => return Err("the daemon has no such sandbox any more".to_string()),
-            Some(Ok(Answer::Forbidden)) => return Err("the daemon does not let this tool use the sandbox's API".to_string()),
+            Some(Ok(Answer::NotFound)) => return Err("the civilization has no such sandbox any more".to_string()),
+            Some(Ok(Answer::Forbidden)) => return Err("the civilization does not let this tool use the sandbox's API".to_string()),
             Some(Ok(Answer::NoApi)) => return Err("the sandbox's image serves no API: it is an older sandbox than this tool pushes from".to_string()),
             Some(Ok(Answer::Error(error))) => return Err(format!("the sandbox could not be asked: {}", error.0)),
             Some(Err(error)) => return Err(format!("the sandbox's answer did not arrive: {error}")),
@@ -402,7 +402,7 @@ pub(crate) mod tests {
     impl Asks for Fake {
         async fn ask(&self, method: &'static str, path: String, body: Option<Vec<u8>>) -> Result<Answered, String> {
             self.asked.lock().expect("a lock").push((method.to_string(), path.clone(), body));
-            let canned = self.answers.get(&(method, path.clone())).cloned().ok_or_else(|| format!("the daemon has no such sandbox any more ({path})"))?;
+            let canned = self.answers.get(&(method, path.clone())).cloned().ok_or_else(|| format!("the civilization has no such sandbox any more ({path})"))?;
             let frames = futures_util::stream::iter(canned.frames);
             let body: Body = if canned.held { Box::pin(frames.chain(futures_util::stream::pending())) } else { Box::pin(frames) };
             Ok(Answered { status: canned.status, headers: canned.headers.into_iter().map(|(name, value)| (name.to_string(), value)).collect(), body })

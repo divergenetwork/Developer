@@ -10,9 +10,9 @@
 //! 1. **Every image merged is one the calling agent owns**, on some
 //!    provider: on the one merged on, or on another. One it does not
 //!    own is the tool's error, and nothing is done.
-//! 2. **The daemon merges, on the provider named.** No byte passes
+//! 2. **The civilization merges, on the provider named.** No byte passes
 //!    through this tool. An image the provider lacks is brought onto
-//!    it by the daemon first, from wherever it finds it.
+//!    it by the civilization first, from wherever it finds it.
 //! 3. **The image made is the agent's**, on that provider. Its digest
 //!    is the same for the same entries on every provider. One entry
 //!    that takes every platform its image has makes nothing new: the
@@ -20,7 +20,7 @@
 //! 4. **An image the merge brought onto the provider is the agent's
 //!    there too**: it is an image of its own there from then, and
 //!    nothing is left on a provider that no agent owns. It is kept as
-//!    brought by this tool where the daemon said it was not there
+//!    brought by this tool where the civilization said it was not there
 //!    before the merge.
 //! 5. **A merge that fails after it may have moved something keeps
 //!    what it may have brought**, as rule 4 says: what did land is the
@@ -29,9 +29,9 @@
 
 use std::collections::BTreeSet;
 
-use diverge_sdk::daemon::endpoints::images::merge::client::execute::execute;
-use diverge_sdk::daemon::endpoints::images::merge::client::request::{Frame as Request, Part};
-use diverge_sdk::daemon::endpoints::images::merge::server::response::{Frame as Answer, Merged};
+use diverge_sdk::civilization::endpoints::images::merge::client::execute::execute;
+use diverge_sdk::civilization::endpoints::images::merge::client::request::{Frame as Request, Part};
+use diverge_sdk::civilization::endpoints::images::merge::server::response::{Frame as Answer, Merged};
 use futures_util::StreamExt as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -82,27 +82,27 @@ fn refused(images: &[Entry]) -> Option<String> {
 fn why(answer: Option<Result<Answer, String>>) -> (String, bool) {
     match answer {
         // Refused before anything was asked for.
-        Some(Ok(Answer::Forbidden)) => ("the daemon does not let this tool merge on that provider".to_string(), false),
-        Some(Ok(Answer::NotFound)) => ("the daemon has no record of that provider".to_string(), false),
+        Some(Ok(Answer::Forbidden)) => ("the civilization does not let this tool merge on that provider".to_string(), false),
+        Some(Ok(Answer::NotFound)) => ("the civilization has no record of that provider".to_string(), false),
         Some(Ok(Answer::Unsupported)) => ("the provider keeps no Store".to_string(), false),
         Some(Ok(Answer::PlatformRepeated)) => ("two entries take one platform, and an image holds a platform once".to_string(), false),
         // Ended on the way.
-        Some(Ok(Answer::Unavailable)) => ("an image, or a platform taken of it, was found nowhere the daemon can read it from".to_string(), true),
+        Some(Ok(Answer::Unavailable)) => ("an image, or a platform taken of it, was found nowhere the civilization can read it from".to_string(), true),
         Some(Ok(Answer::PlatformNotFound)) => ("an entry takes a platform its image has not".to_string(), true),
         Some(Ok(Answer::InsufficientCapacity)) => ("the provider's Store has no room for it".to_string(), true),
         Some(Ok(Answer::ProofFailed)) => ("a source did not show that it holds what it supplied".to_string(), true),
         Some(Ok(Answer::Malformed)) => ("what a source supplied is no image".to_string(), true),
         Some(Ok(Answer::Error(error))) => (error.0.to_string(), true),
         Some(Err(error)) => (error, true),
-        Some(Ok(Answer::Blob(_) | Answer::Added(_) | Answer::Merged(_))) | None => ("the daemon ended the merge before saying how it ended".to_string(), true),
+        Some(Ok(Answer::Blob(_) | Answer::Added(_) | Answer::Merged(_))) | None => ("the civilization ended the merge before saying how it ended".to_string(), true),
     }
 }
 
-/// Have the daemon merge `images` on `provider`: rule 2. The image
+/// Have the civilization merge `images` on `provider`: rule 2. The image
 /// made, or why none was, and whether anything may have moved.
 async fn merged(state: &Shared, provider: &Provider, images: &[Entry]) -> Result<Merged, (String, bool)> {
     let request = &Request { provider: sync::identity(provider), images: images.iter().map(|entry| Part { digest: entry.digest.clone(), platforms: entry.platforms.clone() }).collect(), relay: None };
-    let mut answers = state.daemon.open(&state.client, "the merge", |handle| async move { execute(&handle, request).await }).await.map_err(|why| (why, false))?;
+    let mut answers = state.civilization.open(&state.client, "the merge", |handle| async move { execute(&handle, request).await }).await.map_err(|why| (why, false))?;
     loop {
         match answers.next().await {
             Some(Ok(Answer::Blob(_) | Answer::Added(_))) => {}

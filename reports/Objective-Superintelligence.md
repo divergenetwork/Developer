@@ -25,7 +25,7 @@ Nothing was run. This is from reading the source on 2026-12-09.
   with no extras and no provider, and only where some voter has no `relay` (`register.rs:59`).
 - A voter must declare the same template, member for member, or it has another tool and another
   queue. The image's `references` are no part of the id. This is rule 7 of `TOOLS.md`.
-- The Vote tool serves any agent its own queue, by the caller the daemon attests. It empties its
+- The Vote tool serves any agent its own queue, by the caller the civilization attests. It empties its
   table at its first use after every start.
 
 ## To develop it in a sandbox
@@ -111,15 +111,15 @@ Nothing.
 - **A vote lost when the Vote tool stops with the request open** (`api.rs:36-38`). A waiting
   request holds the tool up. "Restarts", last row, and "What Diverge must gain", item 1.
 - **The agent restarted in the middle of a decision.** The same two places.
-- **A voter or an agent on another daemon**, and the `relay` grant. "What no toolset here does":
-  a relay needs a second daemon.
-- **A connection to the daemon found dead, and forgotten** (`daemon.rs:36`, `ask.rs:79-82`,
-  `votes.rs:100-125`). "What no toolset here does": make the daemon fail.
+- **A voter or an agent on another civilization**, and the `relay` grant. "What no toolset here does":
+  a relay needs a second civilization.
+- **A connection to the civilization found dead, and forgotten** (`civilization.rs:36`, `ask.rs:79-82`,
+  `votes.rs:100-125`). "What no toolset here does": make the civilization fail.
 - **A second registration, a chat run, an autonomous run** handed to the program (`run.rs:71-72`,
-  `register.rs:72`). The daemon stops each first. "What no toolset here does": reach what the
-  daemon stops first.
+  `register.rs:72`). The civilization stops each first. "What no toolset here does": reach what the
+  civilization stops first.
 - **A tool or a person calling the Vote tool as a dependency tool.** "What no toolset here does":
-  a caller the daemon cannot produce. The standalone case is step 20.
+  a caller the civilization cannot produce. The standalone case is step 20.
 - **That no choice's option is always first.** It is random. A few `get` calls show the order
   changes; nothing proves it is fair.
 

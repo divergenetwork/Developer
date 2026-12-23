@@ -6,7 +6,7 @@
 //!
 //! The proxy beside the program serves it Postgres in three scopes.
 //! The accounts are in `Image`, which every Developer tool of this
-//! image on the daemon reaches, and each is kept under a
+//! image on the civilization reaches, and each is kept under a
 //! **namespace**, the one its tool was made with. So two tools of one
 //! namespace keep the same accounts, and two of different namespaces
 //! share none.

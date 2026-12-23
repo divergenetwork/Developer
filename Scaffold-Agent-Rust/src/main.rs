@@ -17,7 +17,7 @@
 //!
 //! What a run does is in [`chat`] and [`decision`]. What the program
 //! asks in return is on the proxy: the tools it is served ([`tools`]),
-//! its databases ([`store`]), the daemon ([`daemon`]), and a run of
+//! its databases ([`store`]), the civilization ([`civilization`]), and a run of
 //! its own.
 //!
 //! # Nothing of the proxy's before it is needed
@@ -30,7 +30,7 @@ mod arguments;
 mod chat;
 mod chunks;
 mod claim;
-mod daemon;
+mod civilization;
 mod decision;
 mod queue;
 mod register;

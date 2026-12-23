@@ -11,7 +11,7 @@ use crate::store::Store;
 #[derive(Default)]
 pub struct State {
     /// The proxy, as one client: the tools the agent is served, the
-    /// daemon, Postgres, and a run of the agent's own.
+    /// civilization, Postgres, and a run of the agent's own.
     pub client: Client,
     /// What the agent keeps.
     pub store: Store,

@@ -37,7 +37,7 @@ which part of `TOOLS.md` names it.
 
 `TOOLS.md` was written, then checked, then rewritten, three times over. Each round, one reader
 per group of repositories read the source again and walked through developing and testing every
-image with only those tools and Puppeteer's, and one more held each proposed tool to the daemon's
+image with only those tools and Puppeteer's, and one more held each proposed tool to the civilization's
 API. The rounds, and what each changed, are at the end of `TOOLS.md`.
 
 | Round | Passed | Failed |
@@ -61,14 +61,14 @@ API. The rounds, and what each changed, are at the end of `TOOLS.md`.
 ## What is yours to decide
 
 1. **Developer's grants become wide.** To reach a tool that only a puppet declares, Developer
-   must be allowed to see anything on the daemon, tag anything, and connect to any database.
+   must be allowed to see anything on the civilization, tag anything, and connect to any database.
    Its own rule, that it acts only on what is the caller's own, is what narrows that.
 2. **The sandbox becomes eager**, and holds its memory until it is deleted.
 3. **Two changes to Diverge.** A request that ends a container's run and keeps its record, for
    restarts of anything eager or held; and a program's output kept where its log is. Without the
    first, some restart behaviour is untested. Without the second, a failing program is developed
    blind.
-4. **A credential under test is not secret.** The daemon logs every tool call's arguments, so a
+4. **A credential under test is not secret.** The civilization logs every tool call's arguments, so a
    key put into a keyring is in several logs. The toolset asks for a key made for the test.
 5. **Developer still calls no other tool's MCP tools.** That rule held: a puppet calls instead,
    and a fixture where the caller must be a tool.

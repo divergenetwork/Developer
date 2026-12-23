@@ -7,10 +7,10 @@
 
 use std::cmp::Ordering;
 
-use diverge_sdk::daemon::endpoints::providers::Status;
-use diverge_sdk::daemon::endpoints::providers::list::client::execute::execute;
-use diverge_sdk::daemon::endpoints::providers::list::client::request::{Filter, Frame as Request};
-use diverge_sdk::daemon::endpoints::providers::list::server::response::{Frame as Answer, Provider as Record};
+use diverge_sdk::civilization::endpoints::providers::Status;
+use diverge_sdk::civilization::endpoints::providers::list::client::execute::execute;
+use diverge_sdk::civilization::endpoints::providers::list::client::request::{Filter, Frame as Request};
+use diverge_sdk::civilization::endpoints::providers::list::server::response::{Frame as Answer, Provider as Record};
 use futures_util::StreamExt as _;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -94,9 +94,9 @@ fn page<T>(sorted: Vec<T>, list: &List, identity: impl Fn(&T) -> (&str, &str)) -
 
 /// Whether an image can be pushed to the provider now. The rules:
 ///
-/// 1. The daemon works with it: its record is enabled.
-/// 2. The daemon holds a connection to it that it uses: one of
-///    another version than the daemon's is used for nothing.
+/// 1. The civilization works with it: its record is enabled.
+/// 2. The civilization holds a connection to it that it uses: one of
+///    another version than the civilization's is used for nothing.
 /// 3. It keeps a Store, which is what a push goes into.
 fn takes_a_push(record: &Record) -> bool {
     record.enabled && matches!(&record.status, Status::Connected { info } if info.capabilities.images.store.is_some())
@@ -121,13 +121,13 @@ fn entry(record: &Record) -> Value {
     Value::Object(entry)
 }
 
-/// Every provider the daemon lets this tool see that an image can be
-/// pushed to: its list, read to its end, and let go. The daemon is
+/// Every provider the civilization lets this tool see that an image can be
+/// pushed to: its list, read to its end, and let go. The civilization is
 /// asked for the enabled and connected ones, and each is held to
 /// [`takes_a_push`] here.
 async fn records(state: &Shared) -> Result<Vec<Record>, String> {
     let request = &Request { filter: Filter { connected: Some(true), enabled: Some(true), ..Filter::default() }, ..Request::default() };
-    let (mut answers, cancel) = state.daemon.open(&state.client, "the providers", |handle| async move { execute(&handle, request).await }).await?;
+    let (mut answers, cancel) = state.civilization.open(&state.client, "the providers", |handle| async move { execute(&handle, request).await }).await?;
     let mut records: Vec<Record> = Vec::new();
     let outcome = loop {
         match answers.next().await {
@@ -137,10 +137,10 @@ async fn records(state: &Shared) -> Result<Vec<Record>, String> {
             }
             Some(Ok(Answer::Removed(record))) => records.retain(|known| known.identity != record.identity),
             Some(Ok(Answer::Listed)) => break Ok(records.into_iter().filter(takes_a_push).collect()),
-            Some(Ok(Answer::Forbidden)) => break Err("the daemon does not let this tool list its providers".to_string()),
+            Some(Ok(Answer::Forbidden)) => break Err("the civilization does not let this tool list its providers".to_string()),
             Some(Ok(Answer::Error(error))) => break Err(error.0.to_string()),
             Some(Err(error)) => break Err(error.to_string()),
-            None => break Err("the daemon ended the list before it was whole".to_string()),
+            None => break Err("the civilization ended the list before it was whole".to_string()),
         }
     };
     let _ = cancel.cancel().await;

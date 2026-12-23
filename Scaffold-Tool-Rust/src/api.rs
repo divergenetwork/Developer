@@ -1,6 +1,6 @@
 //! The API, beneath `/api`: plain HTTP, for a caller that knows it.
 //!
-//! An agent or another tool reaches it over its own daemon connection,
+//! An agent or another tool reaches it over its own civilization connection,
 //! and a person with `diverge run tools api`. Nothing
 //! outside `/frontend` and `/api` is reachable from outside the
 //! container. The rules:
@@ -9,7 +9,7 @@
 //!    `{"greetings":[{"id":…,"said":…,"greeter":…}]}`.
 //! 2. `POST /api/greetings`, with `{"name":…}` or `{}`, greets and
 //!    keeps the greeting, and answers it: `201`.
-//! 3. Every request carries its caller, stamped by the daemon. One
+//! 3. Every request carries its caller, stamped by the civilization. One
 //!    with none, and the public, is `403`.
 //! 4. A failure is its status and `{"error":…}`.
 

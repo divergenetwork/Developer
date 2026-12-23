@@ -1,5 +1,5 @@
 //! The Developer tool, as the sandbox asks it: over its API, through
-//! the daemon.
+//! the civilization.
 //!
 //! The sandbox has no account of its own, at GitHub or at the
 //! registry. It is made with the template id of a Developer tool,
@@ -10,10 +10,10 @@
 //! tool. It asks no other tool.
 
 use diverge_sdk::container_proxy::inside::Client;
-use diverge_sdk::daemon::endpoints::tools::api::client::execute::execute;
-use diverge_sdk::daemon::endpoints::tools::api::client::request::Frame as Request;
-use diverge_sdk::daemon::endpoints::tools::api::server::response::Frame as Answer;
-use diverge_sdk::daemon::reference::{Agent, Owner, Tool};
+use diverge_sdk::civilization::endpoints::tools::api::client::execute::execute;
+use diverge_sdk::civilization::endpoints::tools::api::client::request::Frame as Request;
+use diverge_sdk::civilization::endpoints::tools::api::server::response::Frame as Answer;
+use diverge_sdk::civilization::reference::{Agent, Owner, Tool};
 use diverge_sdk::shared::containers::api::request::Head;
 use futures_util::StreamExt as _;
 use serde::Deserialize;
@@ -59,9 +59,9 @@ fn read(status: Option<u16>, body: &[u8]) -> Result<Vec<Account>, String> {
 }
 
 /// Ask the Developer tool `developer` for `path` of its API: one
-/// request, through the daemon. It answers the status and the body.
+/// request, through the civilization. It answers the status and the body.
 async fn get(developer: &crate::Developer, path: String) -> Result<(Option<u16>, Vec<u8>), String> {
-    let handle = Client::new().daemon().await.map_err(|error| format!("the daemon could not be reached: {error}"))?;
+    let handle = Client::new().civilization().await.map_err(|error| format!("the civilization could not be reached: {error}"))?;
     let tool = Tool { template: developer.template.clone(), owner: Owner::Agent(Agent::TemplateIndex { template: developer.agent.clone(), index: developer.index }) };
     let request = Request { tool, head: Head { method: "GET".to_string(), path, headers: Vec::new() }, relay: None };
     let (mut answers, api) = execute(&handle, &request).await.map_err(|error| format!("the Developer tool could not be asked: {error}"))?;
@@ -72,8 +72,8 @@ async fn get(developer: &crate::Developer, path: String) -> Result<(Option<u16>,
         match answer.map_err(|error| format!("the Developer tool's answer did not arrive: {error}"))? {
             Answer::Head(head) => status = Some(head.status),
             Answer::Body(bytes) => body.extend_from_slice(&bytes),
-            Answer::NotFound => return Err(format!("the daemon has no tool of the template {} that this sandbox's agent owns: the sandbox's `developer_template` names the Developer tool it works through", developer.template)),
-            Answer::Forbidden => return Err("the daemon does not let this sandbox use the Developer tool's API: it asked for `api` over that tool when it registered, and was not given it".to_string()),
+            Answer::NotFound => return Err(format!("the civilization has no tool of the template {} that this sandbox's agent owns: the sandbox's `developer_template` names the Developer tool it works through", developer.template)),
+            Answer::Forbidden => return Err("the civilization does not let this sandbox use the Developer tool's API: it asked for `api` over that tool when it registered, and was not given it".to_string()),
             Answer::NoApi => return Err(format!("the tool of the template {} serves no API, so it is no Developer tool", developer.template)),
             Answer::Error(error) => return Err(format!("the Developer tool could not be asked: {}", error.0)),
         }

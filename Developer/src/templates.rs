@@ -7,7 +7,7 @@
 //! [`instances`](crate::instances). A tool is not made: an agent is
 //! given a tool template, and the tool is there while an agent has
 //! it: see [`tools`](crate::tools). The two kinds are the same here
-//! but for what the daemon calls them, and a tool template may say
+//! but for what the civilization calls them, and a tool template may say
 //! what it exposes.
 //!
 //! The rules:
@@ -20,17 +20,17 @@
 //!    calling agent's from then.
 //! 3. **Every template made is tagged** with this tool's own tag, which
 //!    is what this tool reaches it by afterwards.
-//! 4. **A template is deleted from the daemon only by its last owner,
+//! 4. **A template is deleted from the civilization only by its last owner,
 //!    and only where this tool created it.** Where other agents own it
 //!    too, or it was there before this tool made it, only the calling
 //!    agent's ownership ends. One that agents were made from, or
 //!    that an agent has a tool of, is not deleted while they are
 //!    there: that is the tool's error, and it is still the agent's.
-//! 5. **One the daemon no longer has is the agent's no longer**: it is
+//! 5. **One the civilization no longer has is the agent's no longer**: it is
 //!    forgotten when that is found, and not listed.
 
-use diverge_sdk::daemon::endpoints::agents::create::client::request::{FuseMount, Image, Provider};
-use diverge_sdk::daemon::expose::Expose;
+use diverge_sdk::civilization::endpoints::agents::create::client::request::{FuseMount, Image, Provider};
+use diverge_sdk::civilization::expose::Expose;
 use futures_util::StreamExt as _;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -62,7 +62,7 @@ pub struct CreateAgent {
     #[serde(default = "none")]
     pub arguments: Value,
     /// The provider an agent of it runs on, with the volumes of it the
-    /// agent mounts. Absent, wherever the daemon chooses.
+    /// agent mounts. Absent, wherever the civilization chooses.
     #[serde(default)]
     pub provider: Option<Provider>,
     /// Files of providers' volumes, mounted into the container.
@@ -92,7 +92,7 @@ pub struct CreateTool {
     #[serde(default = "none")]
     pub arguments: Value,
     /// The provider a tool of it runs on, with the volumes of it the
-    /// tool mounts. Absent, wherever the daemon chooses.
+    /// tool mounts. Absent, wherever the civilization chooses.
     #[serde(default)]
     pub provider: Option<Provider>,
     /// Files of providers' volumes, mounted into the container.
@@ -137,7 +137,7 @@ pub struct List {
     pub count: Option<u64>,
 }
 
-/// How the daemon's deletion of a template ended.
+/// How the civilization's deletion of a template ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Deleted {
     /// It is gone, or was gone already.
@@ -149,29 +149,29 @@ pub enum Deleted {
 /// What is to be done about a template its owner deletes: rule 4.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Plan {
-    /// Deleted from the daemon, and the ownership ended.
-    Daemon,
+    /// Deleted from the civilization, and the ownership ended.
+    Civilization,
     /// The ownership ended, and the template left, for this reason.
     Ownership(&'static str),
 }
 
-/// Why a template is left on the daemon where others own it too.
+/// Why a template is left on the civilization where others own it too.
 const OTHERS: &str = "other agents own it too";
 
-/// Why a template is left on the daemon where it was there before.
-const BEFORE: &str = "it was on the daemon before this tool made it";
+/// Why a template is left on the civilization where it was there before.
+const BEFORE: &str = "it was on the civilization before this tool made it";
 
 /// Rule 4. `others` is how many other owners the template has, and
 /// `created` whether this tool created it.
 fn plan(others: u64, created: bool) -> Plan {
     match (others, created) {
         (1.., _) => Plan::Ownership(OTHERS),
-        (0, true) => Plan::Daemon,
+        (0, true) => Plan::Civilization,
         (0, false) => Plan::Ownership(BEFORE),
     }
 }
 
-/// A template the daemon listed, as a tool states it: `template`, its
+/// A template the civilization listed, as a tool states it: `template`, its
 /// id; `created`, when; its `tags`; and what it says, with `arguments`
 /// where they were asked for.
 fn stated(listed: &impl serde::Serialize) -> Value {
@@ -181,7 +181,7 @@ fn stated(listed: &impl serde::Serialize) -> Value {
         return Value::Object(stated);
     };
     stated.insert("template".to_string(), members.remove("id").unwrap_or_default());
-    // What it says, beside its id: the daemon keeps that apart, as `template`.
+    // What it says, beside its id: the civilization keeps that apart, as `template`.
     if let Some(Value::Object(said)) = members.remove("template") {
         stated.extend(said);
     }
@@ -193,73 +193,73 @@ fn stated(listed: &impl serde::Serialize) -> Value {
     Value::Object(stated)
 }
 
-/// Everything of one kind of template, over the daemon's requests for
+/// Everything of one kind of template, over the civilization's requests for
 /// that kind: `$family` is the SDK's module of them, `$kind` the kind
 /// as [`made`] keeps it.
 macro_rules! family {
     ($name:ident, $family:path, $kind:expr) => {
         pub mod $name {
             use super::*;
-            use $family as daemon;
+            use $family as civilization;
 
             /// The kind of template this is.
             pub const KIND: Kind = $kind;
 
-            /// Make `template` on the daemon, or find it made, and tag
+            /// Make `template` on the civilization, or find it made, and tag
             /// it: rules 2 and 3. Its id, and whether it was new.
-            pub async fn make(state: &Shared, template: daemon::Template) -> Result<(String, bool), String> {
-                use daemon::create::client::execute::execute;
-                use daemon::create::client::request::Frame as Request;
-                use daemon::create::server::response::Frame as Answer;
+            pub async fn make(state: &Shared, template: civilization::Template) -> Result<(String, bool), String> {
+                use civilization::create::client::execute::execute;
+                use civilization::create::client::request::Frame as Request;
+                use civilization::create::server::response::Frame as Answer;
                 let what = KIND.called();
                 let request = &Request { template, relay: None };
-                let (id, created) = match state.daemon.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await? {
+                let (id, created) = match state.civilization.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await? {
                     Answer::Created(id) => (id, true),
                     Answer::Exists(id) => (id, false),
-                    Answer::Forbidden => return Err(format!("the daemon does not let this tool make {} {what}", article(what))),
+                    Answer::Forbidden => return Err(format!("the civilization does not let this tool make {} {what}", article(what))),
                     Answer::Error(error) => return Err(format!("the {what} could not be made: {}", error.0)),
                 };
-                use daemon::tag::client::execute::execute as tag;
-                use daemon::tag::client::request::Frame as Tag;
-                use daemon::tag::server::response::Frame as Tagged;
+                use civilization::tag::client::execute::execute as tag;
+                use civilization::tag::client::request::Frame as Tag;
+                use civilization::tag::server::response::Frame as Tagged;
                 let request = &Tag { id: id.clone(), tags: vec![register::tag()?], relay: None };
-                match state.daemon.open(&state.client, what, |handle| async move { tag(&handle, request).await }).await? {
+                match state.civilization.open(&state.client, what, |handle| async move { tag(&handle, request).await }).await? {
                     Tagged::Tagged => Ok((id, created)),
                     Tagged::NotFound => Err(format!("the {what} was made, and is gone")),
-                    Tagged::Forbidden => Err(format!("the daemon does not let this tool tag the {what} it made")),
+                    Tagged::Forbidden => Err(format!("the civilization does not let this tool tag the {what} it made")),
                     Tagged::Error(error) => Err(format!("the {what} could not be tagged: {}", error.0)),
                 }
             }
 
-            /// The template `id`, as the daemon has it, with its
+            /// The template `id`, as the civilization has it, with its
             /// arguments. `None` where it has none such.
-            pub async fn read(state: &Shared, id: &str) -> Result<Option<daemon::list::server::response::Listed>, String> {
-                use daemon::get::client::execute::execute;
-                use daemon::get::client::request::Frame as Request;
-                use daemon::get::server::response::Frame as Answer;
+            pub async fn read(state: &Shared, id: &str) -> Result<Option<civilization::list::server::response::Listed>, String> {
+                use civilization::get::client::execute::execute;
+                use civilization::get::client::request::Frame as Request;
+                use civilization::get::server::response::Frame as Answer;
                 let what = KIND.called();
                 let request = &Request { id: id.to_string(), arguments: true, relay: None };
-                match state.daemon.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await? {
+                match state.civilization.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await? {
                     Answer::Found(listed) => Ok(Some(listed)),
                     Answer::NotFound => Ok(None),
-                    Answer::Forbidden => Err(format!("the daemon does not let this tool read that {what}")),
+                    Answer::Forbidden => Err(format!("the civilization does not let this tool read that {what}")),
                     Answer::Error(error) => Err(format!("the {what} could not be read: {}", error.0)),
                 }
             }
 
-            /// The templates `ids`, as the daemon lists them, without
+            /// The templates `ids`, as the civilization lists them, without
             /// their arguments: the ones it has, in no order.
-            pub async fn listed(state: &Shared, ids: &[String]) -> Result<Vec<daemon::list::server::response::Listed>, String> {
-                use daemon::list::client::execute::execute;
-                use daemon::list::client::request::{Filter, Frame as Request};
-                use daemon::list::server::response::Frame as Answer;
+            pub async fn listed(state: &Shared, ids: &[String]) -> Result<Vec<civilization::list::server::response::Listed>, String> {
+                use civilization::list::client::execute::execute;
+                use civilization::list::client::request::{Filter, Frame as Request};
+                use civilization::list::server::response::Frame as Answer;
                 if ids.is_empty() {
                     return Ok(Vec::new());
                 }
                 let what = KIND.called();
                 let request = &Request { filter: Filter { ids: ids.to_vec(), ..Filter::default() }, arguments: false, count: None, relay: None };
-                let (mut answers, cancel) = state.daemon.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await?;
-                let mut found: Vec<daemon::list::server::response::Listed> = Vec::new();
+                let (mut answers, cancel) = state.civilization.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await?;
+                let mut found: Vec<civilization::list::server::response::Listed> = Vec::new();
                 let outcome = loop {
                     match answers.next().await {
                         Some(Ok(Answer::Added(listed) | Answer::Changed(listed))) => {
@@ -268,34 +268,34 @@ macro_rules! family {
                         }
                         Some(Ok(Answer::Removed(listed))) => found.retain(|known| known.id != listed.id),
                         Some(Ok(Answer::Listed)) => break Ok(found),
-                        Some(Ok(Answer::Forbidden)) => break Err(format!("the daemon does not let this tool list its {what}s")),
+                        Some(Ok(Answer::Forbidden)) => break Err(format!("the civilization does not let this tool list its {what}s")),
                         Some(Ok(Answer::Error(error))) => break Err(error.0.to_string()),
                         Some(Err(error)) => break Err(error.to_string()),
-                        None => break Err("the daemon ended the list before it was whole".to_string()),
+                        None => break Err("the civilization ended the list before it was whole".to_string()),
                     }
                 };
                 let _ = cancel.cancel().await;
                 outcome
             }
 
-            /// Have the daemon delete the template `id`.
+            /// Have the civilization delete the template `id`.
             pub async fn remove(state: &Shared, id: &str) -> Result<Deleted, String> {
-                use daemon::delete::client::execute::execute;
-                use daemon::delete::client::request::Frame as Request;
-                use daemon::delete::server::response::Frame as Answer;
+                use civilization::delete::client::execute::execute;
+                use civilization::delete::client::request::Frame as Request;
+                use civilization::delete::server::response::Frame as Answer;
                 let what = KIND.called();
                 let request = &Request { id: id.to_string(), relay: None };
-                match state.daemon.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await? {
+                match state.civilization.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await? {
                     Answer::Deleted | Answer::NotFound => Ok(Deleted::Gone),
                     Answer::InUse => Ok(Deleted::InUse),
-                    Answer::Forbidden => Err(format!("the daemon does not let this tool delete that {what}")),
+                    Answer::Forbidden => Err(format!("the civilization does not let this tool delete that {what}")),
                     Answer::Error(error) => Err(format!("the {what} could not be deleted: {}", error.0)),
                 }
             }
 
             /// Make `template` for `owner`: rules 2 and 3. The answer
             /// is `template`, its id, and `created`.
-            pub async fn create(state: &Shared, owner: &Owner, template: daemon::Template) -> Result<Value, String> {
+            pub async fn create(state: &Shared, owner: &Owner, template: civilization::Template) -> Result<Value, String> {
                 let whose = Whose { namespace: register::namespace()?, owner };
                 let (id, created) = make(state, template).await?;
                 let mut transaction = state.store.pool(&state.client).await?.begin().await.map_err(failed)?;
@@ -308,7 +308,7 @@ macro_rules! family {
                 Ok(json!({ "template": id, "created": created }))
             }
 
-            /// The template `id` is `whose` no longer, the daemon
+            /// The template `id` is `whose` no longer, the civilization
             /// having none such: rule 5.
             async fn gone(state: &Shared, whose: Whose<'_>, id: &str) -> Result<(), String> {
                 let mut connection = state.store.pool(&state.client).await?.acquire().await.map_err(failed)?;
@@ -327,7 +327,7 @@ macro_rules! family {
                     Some(listed) => Ok(stated(&listed)),
                     None => {
                         gone(state, whose, id).await?;
-                        Err(format!("the daemon no longer has the {what} {id}: it is this agent's no longer"))
+                        Err(format!("the civilization no longer has the {what} {id}: it is this agent's no longer"))
                     }
                 }
             }
@@ -363,17 +363,17 @@ macro_rules! family {
                 }
                 let (others, created) = (made::others(&mut transaction, whose, KIND, id).await?, made::created(&mut transaction, KIND, id).await?);
                 let answer = match plan(others, created) {
-                    Plan::Daemon => match remove(state, id).await? {
+                    Plan::Civilization => match remove(state, id).await? {
                         Deleted::Gone => {
                             made::disown(&mut transaction, whose, KIND, id).await?;
                             made::uncreate(&mut transaction, KIND, id).await?;
-                            json!({ "deleted": true, "template": id, "removed_from_daemon": true })
+                            json!({ "deleted": true, "template": id, "removed_from_civilization": true })
                         }
                         Deleted::InUse => return Err(format!("the {what} {id} was not deleted, and is still this agent's: something made from it is still there. Delete what was made from it first")),
                     },
                     Plan::Ownership(why) => {
                         made::disown(&mut transaction, whose, KIND, id).await?;
-                        json!({ "deleted": true, "template": id, "removed_from_daemon": false, "left_because": why })
+                        json!({ "deleted": true, "template": id, "removed_from_civilization": false, "left_because": why })
                     }
                 };
                 transaction.commit().await.map_err(failed)?;
@@ -383,8 +383,8 @@ macro_rules! family {
     };
 }
 
-family!(agent, diverge_sdk::daemon::endpoints::agents::templates, Kind::AgentTemplate);
-family!(tool, diverge_sdk::daemon::endpoints::tools::templates, Kind::ToolTemplate);
+family!(agent, diverge_sdk::civilization::endpoints::agents::templates, Kind::AgentTemplate);
+family!(tool, diverge_sdk::civilization::endpoints::tools::templates, Kind::ToolTemplate);
 
 /// `a` or `an`, before `what`.
 fn article(what: &str) -> &'static str {
@@ -398,15 +398,15 @@ fn unowned(what: &str, id: &str) -> String {
 
 impl CreateAgent {
     /// The template these parameters say.
-    pub fn template(self) -> diverge_sdk::daemon::endpoints::agents::templates::Template {
-        diverge_sdk::daemon::template::Template { r#type: Default::default(), image: self.image, extra_memory: self.extra_memory, extra_disk: self.extra_disk, arguments: self.arguments, provider: self.provider, fuse_file_mounts: self.fuse_file_mounts, fuse_directory_mounts: self.fuse_directory_mounts }
+    pub fn template(self) -> diverge_sdk::civilization::endpoints::agents::templates::Template {
+        diverge_sdk::civilization::template::Template { r#type: Default::default(), image: self.image, extra_memory: self.extra_memory, extra_disk: self.extra_disk, arguments: self.arguments, provider: self.provider, fuse_file_mounts: self.fuse_file_mounts, fuse_directory_mounts: self.fuse_directory_mounts }
     }
 }
 
 impl CreateTool {
     /// The template these parameters say.
-    pub fn template(self) -> diverge_sdk::daemon::endpoints::tools::templates::Template {
-        diverge_sdk::daemon::endpoints::tools::templates::Template {
+    pub fn template(self) -> diverge_sdk::civilization::endpoints::tools::templates::Template {
+        diverge_sdk::civilization::endpoints::tools::templates::Template {
             image: self.image,
             extra_memory: self.extra_memory,
             extra_disk: self.extra_disk,
@@ -446,8 +446,8 @@ mod tests {
     }
 
     #[test]
-    fn a_template_leaves_the_daemon_only_where_this_tool_created_it_and_nobody_else_owns_it() {
-        assert_eq!(plan(0, true), Plan::Daemon);
+    fn a_template_leaves_the_civilization_only_where_this_tool_created_it_and_nobody_else_owns_it() {
+        assert_eq!(plan(0, true), Plan::Civilization);
         assert_eq!(plan(1, true), Plan::Ownership(OTHERS));
         assert_eq!(plan(2, false), Plan::Ownership(OTHERS));
         assert_eq!(plan(0, false), Plan::Ownership(BEFORE));

@@ -1,10 +1,10 @@
 //! The sandboxes this tool deployed, in the image's database.
 //!
-//! The daemon keeps the sandboxes themselves. What is kept here is
+//! The civilization keeps the sandboxes themselves. What is kept here is
 //! whose each one is, and what is still owed to it:
 //!
 //! 1. **A sandbox is an agent's**: the one that deployed it, by its
-//!    template and its number, which the daemon states of every call
+//!    template and its number, which the civilization states of every call
 //!    and no agent can forge. An agent lists and deletes its own, and
 //!    sees no other's.
 //! 2. **It has the name its agent gave it**, and no two sandboxes of
@@ -16,12 +16,12 @@
 //!    from its agent, and not before.
 //! 3. **It is kept under this tool's namespace**, as the GitHub
 //!    accounts are.
-//! 4. **A row is written before the daemon is asked for anything**,
+//! 4. **A row is written before the civilization is asked for anything**,
 //!    and its `status` says how far that went: `deploying`, then
 //!    `attached`, then `deleting`, and then the row is gone. So a
 //!    sandbox half made or half deleted when the container stopped is
 //!    found again, and finished.
-//! 5. **It is known on the daemon by its template's id and its
+//! 5. **It is known on the civilization by its template's id and its
 //!    agent**: a sandbox is the tool of that template that its agent
 //!    owns.
 
@@ -31,7 +31,7 @@ use sqlx::postgres::PgRow;
 
 use crate::store::{Store, failed};
 
-/// The table: rule 4. `template` is null until the daemon has made
+/// The table: rule 4. `template` is null until the civilization has made
 /// the sandbox's template.
 pub const STATEMENT: &str = "create table if not exists sandboxes (
         namespace text not null,
@@ -52,19 +52,19 @@ pub const STATEMENT: &str = "create table if not exists sandboxes (
 /// the table's own key would let each deploy one of the same name.
 pub const NAMES: &str = "create unique index if not exists sandboxes_names on sandboxes (agent_template, agent_index, name)";
 
-/// A sandbox being made: the daemon has been asked, or is about to be.
+/// A sandbox being made: the civilization has been asked, or is about to be.
 pub const DEPLOYING: &str = "deploying";
 
 /// A sandbox made, and its agent's to use.
 pub const ATTACHED: &str = "attached";
 
-/// A sandbox to be taken from its agent, as soon as the daemon lets
+/// A sandbox to be taken from its agent, as soon as the civilization lets
 /// it be.
 pub const DELETING: &str = "deleting";
 
 /// How long a sandbox may be `deploying` before it is taken for one
 /// whose deployment died with its container, in seconds. A deployment
-/// is a handful of requests to the daemon.
+/// is a handful of requests to the civilization.
 const ABANDONED: i64 = 600;
 
 /// An agent, as a sandbox is its: rule 1.
@@ -200,7 +200,7 @@ impl Store {
         self.change(client, concat!("update sandboxes set waiting_on = $5", named!()), which, Some(why)).await
     }
 
-    /// The sandbox is gone from the daemon: forget it, and free its
+    /// The sandbox is gone from the civilization: forget it, and free its
     /// name.
     pub async fn forget(&self, client: &Client, which: Which<'_>) -> Result<(), String> {
         self.change(client, concat!("delete from sandboxes", named!()), which, None).await
@@ -255,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sandbox_is_kept_with_its_template_and_nothing_else_of_the_daemons() {
+    fn a_sandbox_is_kept_with_its_template_and_nothing_else_of_the_civilizations() {
         for gone in ["tool_name", "\n        index bigint", "detached"] {
             assert!(!STATEMENT.contains(gone), "{gone}");
         }

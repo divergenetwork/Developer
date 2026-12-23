@@ -1,4 +1,4 @@
-//! An image out of `buildah`'s storage, as a daemon's push is answered
+//! An image out of `buildah`'s storage, as a civilization's push is answered
 //! from it: an OCI image layout, the directory `buildah push … oci:`
 //! writes.
 //!
