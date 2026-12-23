@@ -44,7 +44,7 @@ const PLACEHOLDER: &str = "sha256:0000000000000000000000000000000000000000000000
 ///
 /// A new release of the sandbox has a new digest, which goes here,
 /// and this tool is released after it.
-pub const DIGEST: &str = "sha256:1c3279b8611b36f9070cdf5c67c160ad8ec32daf9bcd2d96ae6c94aea89708fa";
+pub const DIGEST: &str = "sha256:633e3aad63b6ac890f6c92929dfb07d83d2767fffaa882c061aa3f9ed921db3e";
 
 /// The registry the sandbox's image is fetched from.
 pub const REGISTRY: &str = "registry.diverge.network";
