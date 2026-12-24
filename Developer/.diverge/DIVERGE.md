@@ -85,7 +85,7 @@ is withdrawn when you have signed in, or after about fifteen minutes.
 
 ```bash
 diverge run tools templates create '{
-  "image": {"digest": "sha256:0596aa3fd9d1d62392cb7fa37977d279c59598f3c261a1ca5f4eed52b4567d72",
+  "image": {"digest": "sha256:137a5e291dfdc2f4984b7a950bae6c912d6f2d515d2bf837ae35cce23babdcec",
             "references": [{"registry": "registry.diverge.network", "name": "diverge/identity-diverge-network"}]},
   "extra_memory": 0,
   "extra_disk": 0,
