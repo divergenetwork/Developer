@@ -173,7 +173,7 @@ pub async fn names(state: &Shared, agent_template: &str, agent_index: u64) -> Re
         match answers.next().await {
             Some(Ok(Answer::Added(listed) | Answer::Changed(listed))) => {
                 found.retain(|(id, _)| *id != listed.id);
-                let name = name_of(listed.template.as_ref().and_then(|shown| shown.arguments.as_ref()));
+                let name = name_of(listed.template.arguments.as_ref());
                 found.push((listed.id, name));
             }
             Some(Ok(Answer::Removed(listed))) => found.retain(|(id, _)| *id != listed.id),

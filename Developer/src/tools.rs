@@ -266,13 +266,11 @@ pub async fn listed(state: &Shared, named: &[Named]) -> Result<Vec<Listed>, Stri
     outcome
 }
 
-/// What names the one a record is of; `None` for one that another
-/// civilization runs, which is no tool here to name.
+/// What names the one a record is of.
 pub fn named(listed: &Listed) -> Option<Named> {
     match &listed.owner {
         key::Owner::Agent(agent) => Some((listed.id.clone(), Some((agent.template.clone(), agent.index)))),
         key::Owner::Template => Some((listed.id.clone(), None)),
-        key::Owner::Civilization(_) => None,
     }
 }
 

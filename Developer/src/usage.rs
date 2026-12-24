@@ -659,7 +659,7 @@ pub fn resume(state: &Shared) {
 async fn allotted(state: &Shared, reached: &Reached) -> (Option<u64>, Option<u64>) {
     let said = match reached {
         Reached::Agent { template, .. } => templates::agent::read(state, template).await.ok().flatten().map(|listed| (listed.template.image.digest, json!(listed.template.image.references), listed.template.extra_memory, listed.template.extra_disk)),
-        Reached::Tool { template, owner } => tools::read(state, &(template.clone(), owner.clone())).await.ok().flatten().and_then(|listed| listed.template).map(|shown| (shown.image.digest, json!(shown.image.references), shown.extra_memory, shown.extra_disk)),
+        Reached::Tool { template, owner } => tools::read(state, &(template.clone(), owner.clone())).await.ok().flatten().map(|listed| (listed.template.image.digest, json!(listed.template.image.references), listed.template.extra_memory, listed.template.extra_disk)),
     };
     let Some((digest, references, extra_memory, extra_disk)) = said else { return (None, None) };
     // The registries that hold the image, where a template names any.

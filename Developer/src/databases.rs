@@ -177,7 +177,7 @@ fn compartment(reached: &Reached, scope: Scope, image: Option<&str>) -> Result<C
 async fn image(state: &Shared, reached: &Reached) -> Result<String, String> {
     let digest = match reached {
         Reached::Agent { template, .. } => templates::agent::read(state, template).await?.map(|listed| listed.template.image.digest),
-        Reached::Tool { template, owner } => tools::read(state, &(template.clone(), owner.clone())).await?.and_then(|listed| listed.template).map(|shown| shown.image.digest),
+        Reached::Tool { template, owner } => tools::read(state, &(template.clone(), owner.clone())).await?.map(|listed| listed.template.image.digest),
     };
     digest.ok_or_else(|| format!("the image of {} is not known: the civilization no longer has its template", reached.called()))
 }
@@ -299,7 +299,7 @@ async fn things(state: &Shared, owner: &Owner, of: Option<&Target>) -> Result<Ve
     let had: Vec<tools::Named> = tools::had(state, whose, None).await?.into_iter().map(|(_, named)| named).collect();
     for listed in tools::listed(state, &had).await? {
         if let Some((template, owner)) = tools::named(&listed) {
-            things.push((Reached::Tool { template, owner }, listed.template.map(|shown| shown.image.digest)));
+            things.push((Reached::Tool { template, owner }, Some(listed.template.image.digest)));
         }
     }
     Ok(things)

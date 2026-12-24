@@ -109,7 +109,6 @@ fn maker(from: &Creator) -> Option<Reached> {
         Creator::Tool(tool) => match &tool.owner {
             key::Owner::Agent(agent) => Some(Reached::Tool { template: tool.template.clone(), owner: Some((agent.template.clone(), agent.index)) }),
             key::Owner::Template => Some(Reached::Tool { template: tool.template.clone(), owner: None }),
-            key::Owner::Civilization(_) => None,
         },
         Creator::Client(_) => None,
     }

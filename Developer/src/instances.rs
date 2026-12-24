@@ -198,8 +198,7 @@ macro_rules! family {
                 let what = KIND.called();
                 let request = &Request { $member: reference, relay: None };
                 match state.civilization.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await? {
-                    // An agent deleted, still held elsewhere, is not had.
-                    Answer::Found(item) => Ok(item.agent().cloned()),
+                    Answer::Found(agent) => Ok(Some(agent)),
                     Answer::NotFound => Ok(None),
                     Answer::Forbidden => Err(format!("the civilization does not let this tool read that {what}")),
                     Answer::Error(error) => Err(format!("the {what} could not be read: {}", error.0)),
@@ -220,18 +219,13 @@ macro_rules! family {
                 let request = &Request { filter: Filter { $keys: keys, ..Filter::default() }, count: None, relay: None };
                 let (mut answers, cancel) = state.civilization.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await?;
                 let mut found: Vec<$record> = Vec::new();
-                // An item is an agent, or one deleted that is still held
-                // elsewhere, which is not had: both by template and index.
-                let key = |item: &$family::list::server::response::Item| match item {
-                    $family::list::server::response::Item::Agent(agent) => (agent.template.clone(), agent.index),
-                    $family::list::server::response::Item::Deleted(deleted) => (deleted.template.clone(), deleted.index),
-                };
+                let key = |agent: &$record| (agent.template.clone(), agent.index);
                 let outcome = loop {
                     match answers.next().await {
                         Some(Ok(Answer::Added(item) | Answer::Changed(item))) => {
                             let (template, index) = key(&item);
                             found.retain(|known| !(known.template == template && known.index == index));
-                            found.extend(item.agent().cloned());
+                            found.push(item);
                         }
                         Some(Ok(Answer::Removed(item))) => {
                             let (template, index) = key(&item);
