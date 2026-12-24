@@ -44,10 +44,10 @@ use sha2::{Digest as _, Sha256};
 
 use crate::state::Shared;
 
-/// The identity tool's image: Identity-Diverge-Network 1.0.4, by its
+/// The identity tool's image: Identity-Diverge-Network 1.0.6, by its
 /// digest. A release of the identity tool this tool is to ask is a
 /// new digest here, and a release of this tool.
-pub const DIGEST: &str = "sha256:d3675b28641b00235c0c15156c91fe78c1b963e00ced308916cec4cc599219d0";
+pub const DIGEST: &str = "sha256:0596aa3fd9d1d62392cb7fa37977d279c59598f3c261a1ca5f4eed52b4567d72";
 
 /// The registry the identity tool's image is fetched from.
 pub const REGISTRY: &str = "registry.diverge.network";
