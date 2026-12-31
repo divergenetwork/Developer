@@ -2,12 +2,10 @@
 //! the civilization.
 //!
 //! The sandbox has no account of its own, at GitHub or at the
-//! registry. It is made with the template id of a Developer tool,
-//! whose arguments name a namespace, and that tool, the one of the
-//! agent the sandbox is of, answers what the sandbox works as: the
-//! GitHub accounts of its namespace. The sandbox
-//! asks for exactly that leave at registration: `api` over that one
-//! tool. It asks no other tool.
+//! registry. Its arguments name the Developer tool that deployed it,
+//! which keeps the GitHub accounts of a namespace, and the sandbox works
+//! as those. That tool is also the sandbox's authorizer, and lets it ask
+//! this one thing. It asks no other tool.
 
 use diverge_sdk::container_proxy::inside::Client;
 use diverge_sdk::civilization::endpoints::tools::api::client::execute::execute;
@@ -15,6 +13,7 @@ use diverge_sdk::civilization::endpoints::tools::api::client::request::Frame as 
 use diverge_sdk::civilization::endpoints::tools::api::server::response::Frame as Answer;
 use diverge_sdk::civilization::reference::{Agent, Owner, Tool};
 use diverge_sdk::shared::containers::api::request::Head;
+use diverge_sdk::shared::error::Error;
 use futures_util::StreamExt as _;
 use serde::Deserialize;
 
@@ -58,35 +57,71 @@ fn read(status: Option<u16>, body: &[u8]) -> Result<Vec<Account>, String> {
     }
 }
 
+/// Why the Developer tool could not be asked.
+#[derive(Debug, PartialEq, Eq)]
+enum Fault {
+    /// The authorizer could not decide, and nothing was done.
+    Undecided(String),
+    /// Anything else, a refusal among it: it is not asked again.
+    Settled(String),
+}
+
+/// An error in the words of whoever gave it.
+fn said(error: &Error) -> String {
+    error.0.as_str().map_or_else(|| error.0.to_string(), str::to_string)
+}
+
+/// What the request is made for, for the authorizer to read.
+fn justification(name: &str, agent: &crate::Agent) -> String {
+    format!("To sign `git` and `gh` in, in the sandbox {name:?} of the agent {}/{}, as the GitHub accounts its Developer tool keeps.", agent.template, agent.index)
+}
+
 /// Ask the Developer tool `developer` for `path` of its API: one
 /// request, through the civilization. It answers the status and the body.
-async fn get(developer: &crate::Developer, path: String) -> Result<(Option<u16>, Vec<u8>), String> {
-    let handle = Client::new().civilization().await.map_err(|error| format!("the civilization could not be reached: {error}"))?;
-    let tool = Tool { template: developer.template.clone(), owner: Owner::Agent(Agent::TemplateIndex { template: developer.agent.clone(), index: developer.index }) };
-    let request = Request { tool, head: Head { method: "GET".to_string(), path, headers: Vec::new() }, relay: None };
-    let (mut answers, api) = execute(&handle, &request).await.map_err(|error| format!("the Developer tool could not be asked: {error}"))?;
-    // The request has no body, and is not served until that is said.
-    api.end().await.map_err(|error| format!("the Developer tool could not be asked: {error}"))?;
+async fn get(developer: &crate::Developer, path: &str) -> Result<(Option<u16>, Vec<u8>), Fault> {
+    let handle = Client::new().civilization().await.map_err(|error| Fault::Settled(format!("the civilization could not be reached: {error}")))?;
+    let tool = Tool { template: developer.template.clone(), owner: Owner::Agent(Agent::TemplateIndex { template: developer.agent.template.clone(), index: developer.agent.index }) };
+    let justification = justification(crate::name().unwrap_or_default(), &developer.agent);
+    let request = Request { justification: Some(justification), relay: None, tool, head: Head { method: "GET".to_string(), path: path.to_string(), headers: Vec::new() } };
+    let (mut answers, api) = execute(&handle, &request).await.map_err(|error| Fault::Settled(format!("the Developer tool could not be asked: {error}")))?;
+    // The request has no body, and is not served until that is said. It
+    // fails where the answer is here already, as a refusal is, and the
+    // answer is what says why.
+    let _ = api.end().await;
     let (mut status, mut body) = (None, Vec::new());
     while let Some(answer) = answers.next().await {
-        match answer.map_err(|error| format!("the Developer tool's answer did not arrive: {error}"))? {
+        match answer.map_err(|error| Fault::Settled(format!("the Developer tool's answer did not arrive: {error}")))? {
             Answer::Head(head) => status = Some(head.status),
             Answer::Body(bytes) => body.extend_from_slice(&bytes),
-            Answer::NotFound => return Err(format!("the civilization has no tool of the template {} that this sandbox's agent owns: the sandbox's `developer_template` names the Developer tool it works through", developer.template)),
-            Answer::Forbidden => return Err("the civilization does not let this sandbox use the Developer tool's API: it asked for `api` over that tool when it registered, and was not given it".to_string()),
-            Answer::NoApi => return Err(format!("the tool of the template {} serves no API, so it is no Developer tool", developer.template)),
-            Answer::Error(error) => return Err(format!("the Developer tool could not be asked: {}", error.0)),
+            answer => return Err(fault(answer, &developer.template)),
         }
     }
     Ok((status, body))
 }
 
-/// The GitHub accounts of that Developer tool.
-pub async fn accounts(developer: &crate::Developer) -> Result<Vec<Account>, String> {
-    let (status, body) = get(developer, ACCOUNTS.to_string()).await?;
-    read(status, &body)
+/// What an answer that is none of the Developer tool's own says.
+fn fault(answer: Answer, template: &str) -> Fault {
+    Fault::Settled(match answer {
+        Answer::UnauthorizedWithError(error) => return Fault::Undecided(format!("whether this sandbox may ask the Developer tool for its GitHub accounts could not be decided by its authorizer: {}", said(&error))),
+        Answer::Unauthorized => "this sandbox is not authorized to ask the Developer tool for its GitHub accounts".to_string(),
+        Answer::UnauthorizedWithMessage(message) => format!("this sandbox is not authorized to ask the Developer tool for its GitHub accounts: {message}"),
+        Answer::NotFound => format!("the civilization has no tool of the template {template} of the agent this sandbox was made for: the sandbox's `developer` names the Developer tool it works through"),
+        Answer::NoApi => format!("the tool of the template {template} serves no API, so it is no Developer tool"),
+        Answer::Error(error) => format!("the Developer tool could not be asked: {}", said(&error)),
+        Answer::Head(_) | Answer::Body(_) => "the Developer tool's answer was not in order".to_string(),
+    })
 }
 
+/// The GitHub accounts of that Developer tool.
+pub async fn accounts(developer: &crate::Developer) -> Result<Vec<Account>, String> {
+    let answered = match get(developer, ACCOUNTS).await {
+        // Once more, and only here: a refusal is respected.
+        Err(Fault::Undecided(_)) => get(developer, ACCOUNTS).await,
+        answered => answered,
+    };
+    let (status, body) = answered.map_err(|(Fault::Undecided(why) | Fault::Settled(why))| why)?;
+    read(status, &body)
+}
 
 #[cfg(test)]
 mod tests {
@@ -104,6 +139,23 @@ mod tests {
         assert!(refused.contains("403") && refused.contains("the public is not served"), "{refused}");
         assert!(read(None, b"").is_err());
         assert!(read(Some(200), b"not json").is_err());
+    }
+
+    #[test]
+    fn a_refusal_is_said_and_only_no_decision_is_asked_again() {
+        let error = |text: &str| Error(serde_json::json!(text));
+        assert!(matches!(fault(Answer::UnauthorizedWithError(error("it did not start")), "ab"), Fault::Undecided(why) if why.contains("it did not start")));
+        for (answer, says) in [
+            (Answer::Unauthorized, "not authorized"),
+            (Answer::UnauthorizedWithMessage("not one of mine".to_string()), "not authorized to ask the Developer tool for its GitHub accounts: not one of mine"),
+            (Answer::NotFound, "no tool of the template ab"),
+            (Answer::NoApi, "serves no API"),
+            (Answer::Error(error("it stopped")), "could not be asked: it stopped"),
+        ] {
+            let fault = fault(answer, "ab");
+            assert!(matches!(&fault, Fault::Settled(why) if why.contains(says)), "{fault:?}");
+        }
+        assert_eq!(justification("main", &crate::Agent { template: "9f2c".to_string(), index: 3 }), "To sign `git` and `gh` in, in the sandbox \"main\" of the agent 9f2c/3, as the GitHub accounts its Developer tool keeps.");
     }
 
     #[test]

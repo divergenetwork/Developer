@@ -27,19 +27,17 @@ mod page;
 mod paths;
 mod persist;
 mod restore;
+mod runtime;
 mod scaffold;
 mod tools;
 
 use std::io::Write as _;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use axum::Json;
+use axum::extract::DefaultBodyLimit;
 use axum::http::StatusCode;
 use diverge_sdk::container_proxy::inside::register::request::Request;
-use diverge_sdk::container_proxy::inside::register::response::Response;
-use diverge_sdk::civilization::key;
-use diverge_sdk::shared::containers::request::Which;
-use diverge_sdk::shared::permission::{self, Grant, agents};
 use rmcp::model::{CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig};
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -47,6 +45,7 @@ use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::sync::OnceCell;
 
 /// The image's name, as its document states it.
 const NAME: &str = "developer-sandbox";
@@ -64,13 +63,40 @@ pub struct Arguments {
     /// how it tells one sandbox from another.
     #[schemars(length(min = 1, max = 24), pattern(r"^[a-z0-9]+(-[a-z0-9]+)*$"))]
     pub name: String,
-    /// The template id of the Developer tool whose GitHub accounts
-    /// this sandbox works as: 64 lowercase hexadecimal characters. It
-    /// is the Developer tool of the agent the sandbox is of. Absent,
-    /// the sandbox has no GitHub accounts.
+    /// The Developer tool that deployed this sandbox: the sandbox works
+    /// as its GitHub accounts, and only it can push the images built
+    /// here. Absent, the sandbox has neither.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub developer: Option<Developer>,
+}
+
+/// The Developer tool a sandbox works through. A Developer tool is one
+/// agent's, so it is named by its template and that agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Developer {
+    /// The Developer tool's template id.
     #[schemars(pattern(r"^[0-9a-f]{64}$"))]
-    pub developer_template: Option<String>,
+    pub template: String,
+    /// The agent whose tool it is.
+    pub agent: Agent,
+}
+
+/// An agent, by its template and its number among that template's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Agent {
+    /// The agent's template id.
+    #[schemars(pattern(r"^[0-9a-f]{64}$"))]
+    pub template: String,
+    /// The agent's index among the agents of that template.
+    pub index: u64,
+}
+
+/// Whether `id` is a template's id as it is written: 64 lowercase
+/// hexadecimal characters.
+fn template_id(id: &str) -> bool {
+    id.len() == 64 && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Whether `name` is a sandbox's name: lowercase letters and digits,
@@ -103,46 +129,31 @@ impl Arguments {
         if !named(&self.name) {
             return Some(format!("`name` is 1 to {LONGEST} lowercase letters and digits, with single dashes between them, as `main` or `api-v2`, and {:?} is not", self.name));
         }
-        match &self.developer_template {
-            Some(template) if template.len() != 64 || !template.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) => Some(format!("`developer_template` is a template's id, 64 lowercase hexadecimal characters, and {template:?} is not")),
-            _ => None,
-        }
+        let developer = self.developer.as_ref()?;
+        [("developer.template", &developer.template), ("developer.agent.template", &developer.agent.template)].into_iter().find(|(_, id)| !template_id(id)).map(|(name, id)| format!("`{name}` is a template's id, 64 lowercase hexadecimal characters, and {id:?} is not"))
     }
 }
 
-/// The Developer tool a sandbox works through: its template, and the
-/// agent that owns it, which is the agent the sandbox is of. A
-/// Developer tool and its sandboxes are one agent's.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Developer {
-    /// Its template, by id.
-    pub template: String,
-    /// The agent that owns it: that agent's template, by id.
-    pub agent: String,
-    /// And that agent's number among the agents of its template.
-    pub index: u64,
-}
+/// The sandbox's arguments, once it is registered, and never changed.
+static REGISTERED: OnceCell<Arguments> = OnceCell::const_new();
 
-/// The Developer tool of `arguments`, for a sandbox that `which` says
-/// is whose: none where it was made with no `developer_template`, or
-/// is no agent's own.
-fn developer_of(arguments: &Arguments, which: &Which) -> Option<Developer> {
-    match (&arguments.developer_template, which) {
-        (Some(template), Which::Owner(key::Owner::Agent(agent))) => Some(Developer { template: template.clone(), agent: agent.template.clone(), index: agent.index }),
-        _ => None,
-    }
+/// The sandbox's name, once it is registered.
+pub fn name() -> Option<&'static str> {
+    REGISTERED.get().map(|arguments| arguments.name.as_str())
 }
-
-/// The one registration, and its arguments as they were read.
-static REGISTERED: OnceLock<(Request, Arguments)> = OnceLock::new();
 
 /// The Developer tool this sandbox was made with, where it was made
 /// with one. None before the sandbox is registered.
-pub fn developer() -> Option<Developer> {
-    REGISTERED.get().and_then(|(request, arguments)| developer_of(arguments, &request.which))
+pub fn developer() -> Option<&'static Developer> {
+    REGISTERED.get().and_then(|arguments| arguments.developer.as_ref())
 }
 
 fn main() {
+    // Called as the runtime: what `buildah` runs a step by, and nothing else.
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().next().is_some_and(|called| std::path::Path::new(&called).file_name() == Some(std::ffi::OsStr::new(runtime::CALLED))) {
+        std::process::exit(runtime::main(std::env::args().skip(1)));
+    }
     let mut arguments = std::env::args_os().skip(1);
     match (arguments.next(), arguments.next()) {
         (None, None) => {}
@@ -176,36 +187,19 @@ async fn serve() {
     let mut sessions = LocalSessionManager::default();
     sessions.session_config.keep_alive = None;
     sessions.session_config.init_timeout = None;
-    let mcp = StreamableHttpService::new(|| Ok(Server), Arc::new(sessions), StreamableHttpServerConfig::default());
-    let app = axum::Router::new().route("/register", axum::routing::post(register)).nest_service("/mcp", mcp).merge(api::routes(Arc::new(export::Exports::default())));
+    let mcp = StreamableHttpService::new(|| Ok(Server), Arc::new(sessions), StreamableHttpServerConfig::default().with_max_request_body_bytes(usize::MAX));
+    // No limit on a request, at the MCP server above or here: the
+    // civilization's own, 64 MiB for each message, is the only one.
+    let app = axum::Router::new().route("/register", axum::routing::post(register)).merge(api::routes(Arc::new(export::Exports::default()))).layer(DefaultBodyLimit::disable()).nest_service("/mcp", mcp);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", diverge_sdk::container_proxy::inside::port())).await.expect("the port could not be bound");
     axum::serve(listener, app).await.expect("the server stopped unexpectedly");
 }
 
-/// What the sandbox asks of the civilization, and nothing else:
-///
-/// `api` over the one Developer tool it was made with, and no other
-/// tool, which is how it has its GitHub accounts. A sandbox made with
-/// none asks for nothing at all.
-///
-/// It asks for nothing over images or providers: an image built here
-/// is pushed by that Developer tool, which has it from the sandbox's
-/// own API. See [`api`].
-fn permissions(developer: Option<Developer>) -> Vec<Grant> {
-    let mut permissions = Vec::new();
-    if let Some(Developer { template, agent, index }) = developer {
-        let own = permission::tools::Key { template, owner: permission::tools::Owner::Agent(agents::Key { template: agent, index }) };
-        permissions.push(Grant::Tools(permission::tools::Permission::Over { actions: vec![permission::tools::Over::Api], within: permission::tools::Within::Tools(vec![own]) }));
-    }
-    permissions
-}
-
 /// `POST /register`: arguments that are not [`Arguments`] are `400`; a
-/// second registration is `409`; otherwise `200`, with [`permissions`].
-async fn register(Json(request): Json<Request>) -> Result<(StatusCode, Json<Response>), (StatusCode, Json<Value>)> {
-    let arguments = serde_json::from_value::<Arguments>(request.arguments.clone()).map_err(|error| error.to_string()).and_then(|arguments| arguments.refused().map_or(Ok(arguments), Err)).map_err(|error| (StatusCode::BAD_REQUEST, Json(json!({ "kind": "arguments", "error": error }))))?;
-    let permissions = permissions(developer_of(&arguments, &request.which));
-    if REGISTERED.set((request, arguments)).is_err() {
+/// second registration is `409`; otherwise `204`.
+async fn register(Json(request): Json<Request>) -> Result<StatusCode, (StatusCode, Json<Value>)> {
+    let arguments = serde_json::from_value::<Arguments>(request.arguments).map_err(|error| error.to_string()).and_then(|arguments| arguments.refused().map_or(Ok(arguments), Err)).map_err(|error| (StatusCode::BAD_REQUEST, Json(json!({ "kind": "arguments", "error": error }))))?;
+    if REGISTERED.set(arguments).is_err() {
         return Err((StatusCode::CONFLICT, Json(json!({ "kind": "registered", "error": "already registered, and it never changes" }))));
     }
     // What was persisted is put back from here on, and `gh` and `git`
@@ -214,7 +208,7 @@ async fn register(Json(request): Json<Request>) -> Result<(StatusCode, Json<Resp
     // answered.
     restore::begin();
     github::begin();
-    Ok((StatusCode::OK, Json(Response { dependencies: Vec::new(), permissions })))
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The MCP server.
@@ -227,7 +221,7 @@ impl ServerHandler for Server {
     /// name once the sandbox is registered; asked before, it has no
     /// name of its own yet, and says the image's.
     fn get_info(&self) -> ServerConfig {
-        let name = REGISTERED.get().map_or_else(|| NAME.to_string(), |(_, arguments)| server_name(&arguments.name));
+        let name = name().map_or_else(|| NAME.to_string(), server_name);
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(Implementation::new(name, env!("CARGO_PKG_VERSION")))
     }
 
@@ -266,19 +260,32 @@ mod tests {
 
     #[test]
     fn the_arguments_are_read() {
-        let template = "ab".repeat(32);
+        let (developer, agent) = ("ab".repeat(32), "cd".repeat(32));
         // The name alone: a sandbox with no GitHub accounts.
         let alone: Arguments = serde_json::from_value(json!({ "name": "main" })).expect("the name alone");
-        assert_eq!((alone.refused(), alone.developer_template.clone()), (None, None));
-        let with: Arguments = serde_json::from_value(json!({ "name": "api-v2", "developer_template": template })).expect("with a Developer tool");
-        assert_eq!(with.refused(), None);
-        // A name is required, and no other member is taken: a Developer tool is one agent's, and is not numbered.
-        assert!(serde_json::from_str::<Arguments>("{}").is_err());
-        assert!(serde_json::from_value::<Arguments>(json!({ "name": "main", "developer_index": 0 })).is_err());
-        assert!(serde_json::from_value::<Arguments>(json!({ "name": "main", "namespace": "my-team" })).is_err());
-        // What is no template's id.
-        for template in ["", "abc", &"AB".repeat(32), &"ab".repeat(33), &"zz".repeat(32)] {
-            assert!(Arguments { name: "main".to_string(), developer_template: Some(template.to_string()) }.refused().is_some(), "{template}");
+        assert_eq!((alone.refused(), alone.developer.clone()), (None, None));
+        let written = json!({ "name": "api-v2", "developer": { "template": developer, "agent": { "template": agent, "index": 3 } } });
+        let with: Arguments = serde_json::from_value(written.clone()).expect("with a Developer tool");
+        assert_eq!((with.refused(), with.developer.clone()), (None, Some(Developer { template: developer.clone(), agent: Agent { template: agent.clone(), index: 3 } })));
+        // The Developer tool writes what this reads, member for member.
+        assert_eq!(serde_json::to_value(&with).expect("JSON"), written);
+        // A name is required, a Developer tool is whole, and no other member is taken.
+        for wrong in [
+            json!({}),
+            json!({ "name": "main", "developer_template": developer }),
+            json!({ "name": "main", "developer": { "template": developer } }),
+            json!({ "name": "main", "developer": { "template": developer, "agent": { "template": agent } } }),
+            json!({ "name": "main", "developer": { "template": developer, "agent": { "template": agent, "index": -1 } } }),
+            json!({ "name": "main", "developer": { "template": developer, "agent": { "template": agent, "index": 0, "name": "x" } } }),
+            json!({ "name": "main", "namespace": "my-team" }),
+        ] {
+            assert!(serde_json::from_value::<Arguments>(wrong.clone()).is_err(), "{wrong}");
+        }
+        // What is no template's id, in either place.
+        for id in ["", "abc", &"AB".repeat(32), &"ab".repeat(33), &"zz".repeat(32)] {
+            let with = |developer: &str, agent: &str| Arguments { name: "main".to_string(), developer: Some(Developer { template: developer.to_string(), agent: Agent { template: agent.to_string(), index: 0 } }) }.refused().unwrap_or_default();
+            assert!(with(id, &agent).contains("`developer.template`"), "{id}");
+            assert!(with(&developer, id).contains("`developer.agent.template`"), "{id}");
         }
     }
 
@@ -286,11 +293,11 @@ mod tests {
     fn a_name_is_what_an_agent_sees_it_as() {
         for name in ["main", "api-v2", "build1", "a", "0", &"a".repeat(24), "a-b-c"] {
             assert!(named(name), "{name}");
-            assert!(Arguments { name: name.to_string(), developer_template: None }.refused().is_none(), "{name}");
+            assert!(Arguments { name: name.to_string(), developer: None }.refused().is_none(), "{name}");
         }
         for name in ["", "Main", "my_box", "a.b", "-x", "x-", "a--b", "a b", "é", &"a".repeat(25)] {
             assert!(!named(name), "{name}");
-            assert!(Arguments { name: name.to_string(), developer_template: None }.refused().is_some_and(|why| why.contains("`name`")), "{name}");
+            assert!(Arguments { name: name.to_string(), developer: None }.refused().is_some_and(|why| why.contains("`name`")), "{name}");
         }
         // The server's name is the prefix, and with the longest tool of the image it stays under 64 characters.
         assert_eq!(server_name("main"), "sandbox-main");
@@ -299,21 +306,5 @@ mod tests {
         // The schema says the same rule the program holds.
         let schema = serde_json::to_value(schemars::schema_for!(Arguments)).expect("the schema is JSON");
         assert_eq!((schema["properties"]["name"]["pattern"].clone(), schema["properties"]["name"]["maxLength"].clone(), schema["required"].clone()), (json!("^[a-z0-9]+(-[a-z0-9]+)*$"), json!(24), json!(["name"])));
-    }
-
-    #[test]
-    fn the_sandbox_asks_for_the_one_developer_tool_and_no_other() {
-        let template = "ab".repeat(32);
-        let asked = |developer| serde_json::to_value(permissions(developer)).expect("JSON");
-        // With none, nothing is asked for at all: not of any tool, and not over images or providers.
-        assert_eq!(asked(None), json!([]));
-        // With one, `api` over exactly it: the Developer tool of the agent the sandbox is of.
-        let own: Which = serde_json::from_value(json!({ "owner": { "agent": { "template": "9f2c", "index": 3 } } })).expect("an agent's own");
-        let arguments = Arguments { name: "main".to_string(), developer_template: Some(template.clone()) };
-        let developer = developer_of(&arguments, &own);
-        assert_eq!(developer, Some(Developer { template: template.clone(), agent: "9f2c".to_string(), index: 3 }));
-        assert_eq!(asked(developer), json!([{ "tools": { "actions": ["api"], "within": { "tools": [{ "template": template, "owner": { "agent": { "template": "9f2c", "index": 3 } } }] } } }]));
-        // Made with no Developer tool, it has none.
-        assert_eq!(developer_of(&Arguments { name: "main".to_string(), developer_template: None }, &own), None);
     }
 }

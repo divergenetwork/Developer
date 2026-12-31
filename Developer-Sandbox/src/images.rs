@@ -136,6 +136,12 @@ pub async fn remember(build: Built) {
     let _ = remember_at(Path::new(RECORD), build).await;
 }
 
+/// The build that made the image `digest` names, where the record has
+/// one.
+pub async fn built(digest: &str) -> Option<Built> {
+    remembered(Path::new(RECORD)).await.into_iter().find(|build| build.digest == digest)
+}
+
 /// The record, thrown away: the cache was cleared, and every image
 /// with it.
 pub async fn forget() {

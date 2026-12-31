@@ -6,7 +6,7 @@
 # `gh auth setup-git` writes it.
 #
 # The sandbox adds `user.name` and `user.email` at every start: those
-# of the active GitHub account. `use_github_account` changes them.
+# of the active GitHub account. `gh auth switch` changes them.
 [credential "https://github.com"]
 	helper =
 	helper = !gh auth git-credential

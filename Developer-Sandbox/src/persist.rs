@@ -29,7 +29,6 @@
 //! never makes a path that was not there.
 
 use std::path::Path;
-use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use diverge_sdk::container_proxy::inside::{Client, Scope};
@@ -88,9 +87,6 @@ const ENSURED: usize = 3;
 /// loopback: one that has not answered by then is not there.
 const WAITED: Duration = Duration::from_secs(10);
 
-/// The proxy beside the program.
-static CLIENT: LazyLock<Client> = LazyLock::new(Client::new);
-
 /// The pool, made and the tables ensured on first use. A failure
 /// leaves nothing behind, so the next use tries again.
 static POOL: OnceCell<PgPool> = OnceCell::const_new();
@@ -103,12 +99,12 @@ pub fn failed(error: sqlx::Error) -> String {
     format!("the sandbox's database could not be reached: {error}")
 }
 
-/// The pool: the sandbox's own database, `Instance`, which is this
-/// one sandbox's, outlasts its container, and goes when the sandbox is
-/// deleted.
+/// The pool: the sandbox's own database, `Template`: a sandbox is its
+/// template's one tool, whichever agents have it, so this is one
+/// sandbox's. It outlasts the container, and goes with the template.
 pub async fn pool() -> Result<&'static PgPool, String> {
     POOL.get_or_try_init(|| async {
-        let pool = PgPoolOptions::new().max_connections(4).acquire_timeout(WAITED).connect(&CLIENT.postgres_url(Scope::Instance)).await?;
+        let pool = PgPoolOptions::new().max_connections(4).acquire_timeout(WAITED).connect(&Client::new().postgres_url(Scope::Template)).await?;
         let mut attempt = 1;
         loop {
             let ensured = async {
@@ -389,7 +385,7 @@ pub async fn persist(parameters: Persist) -> Result<Value, String> {
     transaction.commit().await.map_err(failed)?;
     // What is on the disk is what is kept: there is nothing to restore
     // of it at this start.
-    restore::kept(&path);
+    restore::kept(&path).await;
     // Rule 3.
     Ok(json!({ "path": path, "files": packed.files, "bytes": packed.bytes, "stored_bytes": packed.stored_bytes, "skipped": packed.skipped, "seconds": began.elapsed().as_secs() }))
 }
@@ -405,18 +401,16 @@ pub async fn list(parameters: List) -> Result<Value, String> {
     kept.sort_by(|a, b| a.path.cmp(&b.path));
     let asked = Asked { after: parameters.after.as_deref(), before: parameters.before.as_deref(), count: parameters.count };
     let (page, more_before, more_after) = page::cut(kept, asked, |sorted, cursor| page::by_key(sorted, cursor, |kept| &kept.path))?;
-    let paths = page
-        .iter()
-        .map(|kept| {
-            let mut entry = json!({ "path": kept.path, "files": kept.files, "bytes": kept.bytes, "stored_bytes": kept.stored_bytes, "saved": kept.saved });
-            let failed = restore::failed(&kept.path);
-            entry["restored"] = json!(failed.is_none());
-            if let Some(why) = failed {
-                entry["error"] = json!(why);
-            }
-            entry
-        })
-        .collect();
+    let mut paths = Vec::new();
+    for kept in page {
+        let mut entry = json!({ "path": kept.path, "files": kept.files, "bytes": kept.bytes, "stored_bytes": kept.stored_bytes, "saved": kept.saved });
+        let failed = restore::failed(&kept.path).await;
+        entry["restored"] = json!(failed.is_none());
+        if let Some(why) = failed {
+            entry["error"] = json!(why);
+        }
+        paths.push(entry);
+    }
     Ok(page::answered("paths", paths, more_before, more_after))
 }
 
@@ -429,7 +423,7 @@ pub async fn delete(parameters: Delete) -> Result<Value, String> {
     let _changing = CHANGING.lock().await;
     let path = normal(&parameters.path).ok_or_else(|| format!("`path` is a persisted path, as `list_persisted_paths` gives it, and {:?} is not one", parameters.path))?;
     let deleted = sqlx::query("delete from persisted where path = $1").bind(&path).execute(pool().await?).await.map_err(failed)?;
-    restore::forgotten(&path);
+    restore::forgotten(&path).await;
     Ok(json!({ "deleted": deleted.rows_affected() > 0 }))
 }
 

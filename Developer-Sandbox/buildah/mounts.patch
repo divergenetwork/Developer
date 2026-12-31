@@ -1,0 +1,138 @@
+diff --git a/internal/volumes/bind_linux.go b/internal/volumes/bind_linux.go
+index 8b6987a..f4b8096 100644
+--- a/internal/volumes/bind_linux.go
++++ b/internal/volumes/bind_linux.go
+@@ -1,14 +1,12 @@
+ 
+ package volumes
+ 
+-import "errors"
+-
+ // bindFromChroot would open "path" inside of "root" using a chrooted
+ // subprocess that returns a descriptor, then would create a uniquely-named
+ // temporary directory or file under "tmp" and bind-mount the opened descriptor
+ // to it, returning the path of the temporary file or directory.  The caller
+-// would be responsible for unmounting and removing the temporary.  For now,
+-// this just returns an error because it is not implemented for this platform.
++// would be responsible for unmounting and removing the temporary.  Nothing may be
++// mounted here: this makes none, and answers that with no path.
+ func bindFromChroot(root, path, tmp string) (string, error) {
+-	return "", errors.New("not available on this system")
++	return "", nil
+ }
+diff --git a/internal/volumes/volumes.go b/internal/volumes/volumes.go
+index 2cb533d..3ca724d 100644
+--- a/internal/volumes/volumes.go
++++ b/internal/volumes/volumes.go
+@@ -332,8 +332,12 @@ func GetBindMount(sys *types.SystemContext, args []string, contextDir string, st
+ 				return newMount, "", "", "", fmt.Errorf("sanitizing bind subdirectory %q: %w", newMount.Source, err)
+ 			}
+ 			logrus.Debugf("bind-mounted %q under %q to %q", rel, contextDir, mnt)
+-			intermediateMount = mnt
+-			newMount.Source = intermediateMount
++			// None is made where nothing may be mounted: the source is
++			// used as it was evaluated above.
++			if mnt != "" {
++				intermediateMount = mnt
++				newMount.Source = intermediateMount
++			}
+ 		}
+ 	}
+ 
+@@ -665,8 +669,12 @@ func GetCacheMount(sys *types.SystemContext, args []string, store storage.Store,
+ 				return newMount, "", "", "", nil, fmt.Errorf("sanitizing cache subdirectory %q: %w", newMount.Source, err)
+ 			}
+ 			logrus.Debugf("bind-mounted %q under %q to %q", rel, thisCacheRoot, mnt)
+-			intermediateMount = mnt
+-			newMount.Source = intermediateMount
++			// None is made where nothing may be mounted: the source is
++			// used as it was evaluated above.
++			if mnt != "" {
++				intermediateMount = mnt
++				newMount.Source = intermediateMount
++			}
+ 		}
+ 	}
+ 
+diff --git a/pkg/overlay/overlay.go b/pkg/overlay/overlay.go
+index 0eafdbb..7157519 100644
+--- a/pkg/overlay/overlay.go
++++ b/pkg/overlay/overlay.go
+@@ -7,14 +7,10 @@ import (
+ 	"os/exec"
+ 	"path/filepath"
+ 	"strings"
+-	"syscall"
+ 
+ 	"github.com/opencontainers/runtime-spec/specs-go"
+-	"github.com/sirupsen/logrus"
+ 	"go.podman.io/storage/pkg/idtools"
+-	"go.podman.io/storage/pkg/mount"
+ 	"go.podman.io/storage/pkg/system"
+-	"go.podman.io/storage/pkg/unshare"
+ )
+ 
+ // Options for MountWithOptions().
+@@ -151,10 +147,16 @@ func mountWithMountProgram(mountProgram, overlayOptions, mergeDir string) error
+ 	return nil
+ }
+ 
+-// mountNatively mounts an overlay at mergeDir using the kernel's mount()
+-// system call.
++// mountNatively stands in for an overlay where nothing may be mounted: it
++// copies the lower directory to mergeDir, which is written to in its place and
++// is removed with everything else beneath the directory it is in.
+ func mountNatively(overlayOptions, mergeDir string) error {
+-	return mount.Mount("overlay", mergeDir, "overlay", overlayOptions)
++	lower, _, _ := strings.Cut(strings.TrimPrefix(overlayOptions, "lowerdir="), ",")
++	lower = strings.ReplaceAll(strings.TrimSuffix(lower, ":"+filepath.Join(filepath.Dir(mergeDir), "lower")), "\\:", ":")
++	if output, err := exec.Command("cp", "-a", lower+"/.", mergeDir).CombinedOutput(); err != nil {
++		return fmt.Errorf("copying %s: %w: %s", lower, err, output)
++	}
++	return nil
+ }
+ 
+ // Convert ":" to "\:", the path which will be overlay mounted need to be escaped
+@@ -177,27 +179,7 @@ func RemoveTemp(contentDir string) error {
+ // is typically a path returned by TempDir().  The mountpoint itself is left
+ // unmodified.
+ func Unmount(contentDir string) error {
+-	mergeDir := filepath.Join(contentDir, "merge")
+-
+-	if unshare.IsRootless() {
+-		// Attempt to unmount the FUSE mount using either fusermount or fusermount3.
+-		// If they fail, fallback to unix.Unmount
+-		for _, v := range []string{"fusermount3", "fusermount"} {
+-			err := exec.Command(v, "-u", mergeDir).Run()
+-			if err != nil && !errors.Is(err, exec.ErrNotFound) {
+-				logrus.Debugf("Error unmounting %s with %s - %v", mergeDir, v, err)
+-			}
+-			if err == nil {
+-				return nil
+-			}
+-		}
+-		// If fusermount|fusermount3 failed to unmount the FUSE file system, attempt unmount
+-	}
+-
+-	// Ignore EINVAL as the specified merge dir is not a mount point
+-	if err := system.Unmount(mergeDir); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.EINVAL) {
+-		return fmt.Errorf("unmount overlay %s: %w", mergeDir, err)
+-	}
++	// Nothing was mounted: see mountNatively().
+ 	return nil
+ }
+ 
+diff --git a/pkg/overlay/overlay_linux.go b/pkg/overlay/overlay_linux.go
+index 512692f..89be512 100644
+--- a/pkg/overlay/overlay_linux.go
++++ b/pkg/overlay/overlay_linux.go
+@@ -117,7 +117,8 @@ func MountWithOptions(contentDir, source, dest string, opts *Options) (mount spe
+ 	mount.Type = "overlay"
+ 	mount.Options = strings.Split(overlayOptions, ",")
+ 
+-	if opts.ForceMount {
++	// Always: what runs a step cannot mount one either.
++	if opts.ForceMount || true {
+ 		if err := mountNatively(overlayOptions, mergeDir); err != nil {
+ 			return mount, err
+ 		}

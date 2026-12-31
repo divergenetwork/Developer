@@ -16,24 +16,71 @@
         "maxLength": 24,
         "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
       },
-      "developer_template": {
-        "description": "The template id of the Developer tool whose GitHub accounts\nthis sandbox works as: 64 lowercase hexadecimal characters. It\nis the Developer tool of the agent the sandbox is of. Absent,\nthe sandbox has no GitHub accounts.",
-        "type": [
-          "string",
-          "null"
-        ],
-        "pattern": "^[0-9a-f]{64}$"
+      "developer": {
+        "description": "The Developer tool that deployed this sandbox: the sandbox works\nas its GitHub accounts, and only it can push the images built\nhere. Absent, the sandbox has neither.",
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Developer"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "additionalProperties": false,
     "required": [
       "name"
-    ]
+    ],
+    "$defs": {
+      "Developer": {
+        "description": "The Developer tool a sandbox works through. A Developer tool is one\nagent's, so it is named by its template and that agent.",
+        "type": "object",
+        "properties": {
+          "template": {
+            "description": "The Developer tool's template id.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "agent": {
+            "description": "The agent whose tool it is.",
+            "$ref": "#/$defs/Agent"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "template",
+          "agent"
+        ]
+      },
+      "Agent": {
+        "description": "An agent, by its template and its number among that template's.",
+        "type": "object",
+        "properties": {
+          "template": {
+            "description": "The agent's template id.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "index": {
+            "description": "The agent's index among the agents of that template.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "template",
+          "index"
+        ]
+      }
+    }
   },
   "memory": 134217728,
   "disk": 1073741824,
   "mode": "lazy",
-  "scope": "instance",
+  "scope": "template",
   "api": true
 }
 ---
@@ -54,23 +101,36 @@ Developer tool, as its page says.
 
 ## Setting it up
 
-The Developer tool does this. What it makes each sandbox with:
+The Developer tool does this. The template it makes for each sandbox:
 
 ```json
-{ "name": "main", "developer_template": "<the Developer tool's template id>" }
+{
+  "image": { "digest": "sha256:…", "references": [{ "registry": "registry.diverge.network", "name": "diverge/developer-sandbox" }] },
+  "extra_memory": 0,
+  "extra_disk": 0,
+  "arguments": {
+    "name": "main",
+    "developer": { "template": "<the Developer tool's template id>", "agent": { "template": "<the agent's template id>", "index": 0 } }
+  },
+  "authorizer": { "template": "<the Developer tool's template id>", "agent": { "template": "<the agent's template id>", "index": 0 } }
+}
 ```
 
 - **`name`:** the sandbox's name: 1 to 24 lowercase letters and
   digits, with single dashes between them, as `main` or `api-v2`. The
   agent chooses it.
-- **`developer_template`:** the agent's Developer tool, whose GitHub
-  accounts the sandbox works as. Without it the sandbox has no GitHub
-  account, and nothing pushes its images.
+- **`developer`:** the agent's Developer tool, whose GitHub accounts the
+  sandbox works as. Without it the sandbox has no GitHub account, and
+  nothing pushes its images.
+- **`extra_memory`, `extra_disk`:** the agent chooses both. A sandbox
+  has 128 MiB and 1 GiB unless more is asked for, which runs a shell and
+  `git` and little more: compiling, or building an image, needs
+  gigabytes of each. Neither is changed afterwards.
 
-The agent also chooses the memory and the disk. A sandbox has 128 MiB
-and 1 GiB unless more is asked for, which runs a shell and `git` and
-little more: compiling, or building an image, needs gigabytes of
-each. Neither is changed afterwards.
+**Another agent can be given the same sandbox.** Attach its tool template
+to that agent, and both work in one container, on the same files. An
+agent that reviews what a template is built from can read the source
+this way.
 
 ## What an agent does with it
 
@@ -103,6 +163,11 @@ the same name.
   its `.diverge/DIVERGE.md`, and the GitHub workflow that releases
   its image to the Diverge registry. Its README says how to make it
   the agent's own.
+- **A build is an ordinary one, with two differences.** A `RUN` step
+  runs under [proot](https://proot-me.github.io), not in a container of
+  its own: it shares the sandbox's network, and what `--mount` binds in
+  read-only it can still write to. `buildah` run by `bash` builds the
+  same way as `build_image`.
 - **A sandbox pushes nothing itself.** The agent builds an image
   here, and pushes it with the Developer tool's `push_image`, naming
   this sandbox and the digest the build answered.
@@ -111,16 +176,34 @@ the same name.
 
 ## What it is allowed to do
 
-It asks to use the API of the agent's Developer tool, and nothing
-else: that is where it has its GitHub accounts from. The Developer
-tool reads the images built here over the sandbox's own API; there
-is nothing in it for you to call.
+What its template's `authorizer` allows, which for a sandbox the
+Developer tool deployed is that Developer tool. It makes one request, and
+gives a justification with it:
+
+| request | what for |
+|---|---|
+| `tools/api`, to the agent's Developer tool, for `/api/github-accounts` | to sign `git` and `gh` in, at each start |
+
+The Developer tool allows its own sandboxes that, and nothing else. With
+`"admin"` the sandbox could do anything on your civilization, and so
+could whoever runs a command in it. With `"none"` it works, signed out
+of GitHub.
+
+The Developer tool reads the images built here over the sandbox's own
+API. There is nothing in it for you to call.
 
 It reaches the network: a build pulls its base images, and `git` and
 `gh` reach GitHub.
 
-Whoever can run a command in the sandbox can read the sign-ins of the
-GitHub accounts it works as.
+## Security
+
+- **Whoever has the sandbox can use its GitHub accounts**, and can read
+  their sign-ins: any command in it can. That is every agent it is
+  attached to.
+- **Every agent it is attached to can change its files**, kept
+  directories among them.
+- **A build is not walled off from the sandbox.** Build only what you
+  would run in it.
 
 ## What it keeps
 
@@ -139,14 +222,15 @@ container. What survives:
 Not kept: files outside a kept directory, the images built, the build
 cache, and a process left running.
 
-Deleting the sandbox loses all of it, the kept directories too. It
-cannot be undone.
+Detached from every agent, the sandbox stops and keeps the same.
+Deleting it loses all of it, the kept directories too, and cannot be
+undone.
 
 ## If it does not work
 
 | what you see | why, and what to do |
 |---|---|
-| `gh` is signed out | the Developer tool kept no account when the sandbox started. Sign one in with the Developer tool's `add_github_account`, leave the sandbox unused until it stops, and use it again |
+| `gh` is signed out | the Developer tool kept no account when the sandbox started, or the sandbox's `authorizer` did not let it ask. Sign one in with the Developer tool's `add_github_account`, leave the sandbox unused until it stops, and use it again |
 | a build is killed, or the sandbox stops during one | the sandbox is too small. Delete it and deploy one with more memory and disk |
 | the files are gone | the container stopped, and the directory was not kept. Keep it with `persist_path` after each piece of work |
 | every tool fails, naming a path | a kept directory could not be put back, and the answer says why. Deleting what is kept of it, with `delete_persisted_path`, ends that |

@@ -24,7 +24,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
+
+use tokio::sync::watch;
 
 use crate::build::end;
 use crate::layout::Layout;
@@ -33,7 +35,9 @@ use crate::{buildah, images};
 /// Every export held now, each by its number.
 #[derive(Debug, Default)]
 pub struct Exports {
-    held: Mutex<HashMap<u64, Arc<Layout>>>,
+    /// A `watch` and no lock: an [`Export`] is dropped where nothing can
+    /// be waited for.
+    held: watch::Sender<HashMap<u64, Arc<Layout>>>,
     /// The next export's number.
     next: AtomicU64,
 }
@@ -49,15 +53,9 @@ pub struct Export {
 }
 
 impl Exports {
-    /// The exports. A lock a panic left is taken all the same: nothing
-    /// here is left half done.
-    fn held(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Arc<Layout>>> {
-        self.held.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     /// The image of the export numbered `id`, while it is held.
     pub fn of(&self, id: u64) -> Option<Arc<Layout>> {
-        self.held().get(&id).cloned()
+        self.held.borrow().get(&id).cloned()
     }
 
     /// A new export's guard, with a directory beneath `beneath` that no
@@ -77,14 +75,18 @@ impl Export {
     /// The image is written out: it is asked for by the export's
     /// number from now.
     fn holds(&self, layout: Arc<Layout>) {
-        self.exports.held().insert(self.id, layout);
+        self.exports.held.send_modify(|held| {
+            held.insert(self.id, layout);
+        });
     }
 }
 
 /// Rule 2.
 impl Drop for Export {
     fn drop(&mut self) {
-        self.exports.held().remove(&self.id);
+        self.exports.held.send_modify(|held| {
+            held.remove(&self.id);
+        });
         // A handful of files. One that was never written is not there
         // to remove.
         let _ = std::fs::remove_dir_all(&self.directory);

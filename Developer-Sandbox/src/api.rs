@@ -24,8 +24,9 @@
 //!    made with no Developer tool.
 //! 2. **An export lives exactly as long as the request that made it.**
 //!    `POST /api/exports` answers `200` and one line, the export's
-//!    `export`, `digest` and `platform` as JSON, and then says nothing
-//!    more and does not end. When the caller ends the request, or is
+//!    `export`, `digest` and `platform` as JSON, with the `context` and
+//!    the `containerfile` a `build_image` made it from, where one did,
+//!    and then says nothing more and does not end. When the caller ends the request, or is
 //!    gone, the export is removed: see [`Export`]. There is nothing to
 //!    delete and nothing left behind.
 //! 3. **A refusal is `{"error": …}`**, with the status that says whose
@@ -58,6 +59,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::export::{self, Export, Exports};
+use crate::images::{self, Built};
 use crate::layout::Layout;
 
 /// The path an export is made at.
@@ -99,21 +101,26 @@ fn refused(status: StatusCode, why: impl Into<String>) -> Response {
 /// `developer`, by its template and the agent that owns it, or why
 /// not.
 fn admitted(headers: &HeaderMap, developer: Option<&crate::Developer>) -> Result<(), String> {
-    let Some(crate::Developer { template, agent, index }) = developer else {
+    let Some(crate::Developer { template, agent }) = developer else {
         return Err("this sandbox was made with no Developer tool, and its API serves nobody".to_string());
     };
     let stamp = headers.get(diverge_sdk::shared::mcp::KEY).ok_or("the request carries no caller")?;
     let text = stamp.to_str().map_err(|error| error.to_string())?;
     match serde_json::from_str::<Caller>(text) {
-        Ok(Caller::Tool { tool: Tool { template: calling, owner: key::Owner::Agent(of), .. }, .. }) if calling == *template && of.template == *agent && of.index == *index => Ok(()),
+        Ok(Caller::Tool { tool: Tool { template: calling, owner: key::Owner::Agent(of), .. }, .. }) if calling == *template && of.template == agent.template && of.index == agent.index => Ok(()),
         Ok(_) => Err("only the Developer tool this sandbox was made with is served".to_string()),
         Err(error) => Err(format!("the request's caller does not read: {error}")),
     }
 }
 
 /// The line an export is answered with: rule 2.
-fn line(export: &Export, digest: &str, platform: &str) -> Bytes {
-    let mut line = json!({ "export": export.id(), "digest": digest, "platform": platform }).to_string().into_bytes();
+fn line(export: &Export, digest: &str, platform: &str, built: Option<&Built>) -> Bytes {
+    let mut line = json!({ "export": export.id(), "digest": digest, "platform": platform });
+    if let Some(built) = built {
+        line["context"] = json!(built.context);
+        line["containerfile"] = json!(built.containerfile);
+    }
+    let mut line = line.to_string().into_bytes();
     line.push(b'\n');
     Bytes::from(line)
 }
@@ -136,7 +143,7 @@ fn held(export: Export, line: Bytes) -> Body {
 
 /// `POST /api/exports`: rules 1 to 3.
 async fn open(State(exports): State<Arc<Exports>>, headers: HeaderMap, body: Bytes) -> Response {
-    if let Err(why) = admitted(&headers, crate::developer().as_ref()) {
+    if let Err(why) = admitted(&headers, crate::developer()) {
         return refused(StatusCode::FORBIDDEN, why);
     }
     let asked = match serde_json::from_slice::<Asked>(&body) {
@@ -148,7 +155,7 @@ async fn open(State(exports): State<Arc<Exports>>, headers: HeaderMap, body: Byt
     }
     match export::open(&exports, &asked.digest).await {
         Ok((export, layout)) => {
-            let line = line(&export, layout.digest(), layout.platform());
+            let line = line(&export, layout.digest(), layout.platform(), images::built(&asked.digest).await.as_ref());
             (StatusCode::OK, [(header::CONTENT_TYPE, "application/x-ndjson"), (header::CACHE_CONTROL, "no-store")], held(export, line)).into_response()
         }
         Err(why) => refused(StatusCode::BAD_GATEWAY, why),
@@ -158,7 +165,7 @@ async fn open(State(exports): State<Arc<Exports>>, headers: HeaderMap, body: Byt
 /// The image of the export numbered `export`, for a caller that is
 /// served: rules 1 and 3.
 fn asked_of(exports: &Exports, headers: &HeaderMap, export: u64) -> Result<Arc<Layout>, Response> {
-    admitted(headers, crate::developer().as_ref()).map_err(|why| refused(StatusCode::FORBIDDEN, why))?;
+    admitted(headers, crate::developer()).map_err(|why| refused(StatusCode::FORBIDDEN, why))?;
     exports.of(export).ok_or_else(|| refused(StatusCode::NOT_FOUND, format!("no export numbered {export} is held: an export is held for as long as the request that made it is open")))
 }
 
@@ -242,7 +249,7 @@ pub(crate) mod tests {
 
     #[test]
     fn only_the_developer_tool_the_sandbox_was_made_with_is_served() {
-        let made_with = crate::Developer { template: "ab".repeat(32), agent: "9f2c".to_string(), index: 3 };
+        let made_with = crate::Developer { template: "ab".repeat(32), agent: crate::Agent { template: "9f2c".to_string(), index: 3 } };
         // That tool, by its template and the agent that owns it.
         assert_eq!(admitted(&stamped(tool(&made_with.template, 3)), Some(&made_with)), Ok(()));
         // Another agent's, another template, one that is nobody's in particular, an agent, a person, the public: nobody else.
@@ -271,7 +278,11 @@ pub(crate) mod tests {
         let exports = Arc::new(Exports::default());
         let export = export::tests::held(&exports, &beneath, "held").await;
         let (id, digest) = (export.id(), exports.of(export.id()).expect("the export").digest().to_string());
-        let mut body = held(export, line_of(id, &digest)).into_data_stream();
+        let said = line(&export, &digest, "linux/amd64", None);
+        // With what it was built from, where a `build_image` made it.
+        let built = line(&export, &digest, "linux/amd64", Some(&Built::now("5d1e", &digest, "/work/tool", "/work/tool/Containerfile")));
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&built).expect("JSON"), json!({ "export": id, "digest": digest, "platform": "linux/amd64", "context": "/work/tool", "containerfile": "/work/tool/Containerfile" }));
+        let mut body = held(export, said).into_data_stream();
         // The line, whole.
         let said = body.next().await.expect("a line").expect("no error");
         assert_eq!(serde_json::from_slice::<serde_json::Value>(&said).expect("JSON"), json!({ "export": id, "digest": digest, "platform": "linux/amd64" }));
@@ -344,13 +355,5 @@ pub(crate) mod tests {
         for path in [EXPORTS, MANIFEST, BLOB, PROOF] {
             assert!(path.starts_with("/api/"), "{path}");
         }
-    }
-
-    /// The line of the export numbered `id`, of an image for
-    /// `linux/amd64`.
-    fn line_of(id: u64, digest: &str) -> Bytes {
-        let mut line = json!({ "export": id, "digest": digest, "platform": "linux/amd64" }).to_string().into_bytes();
-        line.push(b'\n');
-        Bytes::from(line)
     }
 }

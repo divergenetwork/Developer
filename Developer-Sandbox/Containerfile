@@ -30,29 +30,65 @@ COPY Developer-Sandbox Developer-Sandbox
 
 RUN cargo build --release --locked -p developer-sandbox
 
+# buildah, from its source, changed so that it mounts nothing: a Diverge
+# container has no CAP_SYS_ADMIN, and buildah as it is released builds no
+# image without it. See `buildah/patch.sh`. The source is named by its
+# commit, and has every package it needs in it.
+FROM docker.io/library/golang:1.26-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe AS buildah
+RUN apk add --no-cache git
+WORKDIR /buildah
+COPY Developer-Sandbox/buildah /patch
+# v1.44.0
+RUN git init -q && git fetch -q --depth 1 https://github.com/containers/buildah 30a4189415e5d0a3a0c5971307a6432d8ed1a097 && git checkout -q FETCH_HEAD && sh /patch/patch.sh
+RUN CGO_ENABLED=0 go build -mod=vendor -trimpath -ldflags "-s -w" -tags "containers_image_openpgp exclude_graphdriver_btrfs exclude_graphdriver_overlay netgo" -o /out/buildah ./cmd/buildah
+RUN mkdir -p /out/licenses/buildah && cp LICENSE /out/licenses/buildah/
+
+# proot, from its source, which runs a build's `RUN` steps, changed so that
+# it can follow a step that gives up root by itself: see
+# `proot/other-users.patch`.
+FROM docker.io/library/alpine@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b AS proot
+RUN apk add --no-cache build-base bsd-compat-headers git linux-headers talloc-dev pkgconf
+WORKDIR /proot
+COPY Developer-Sandbox/proot/other-users.patch /other-users.patch
+# v5.5.0
+RUN git init -q && git fetch -q --depth 1 https://github.com/proot-me/proot 25dc6a3134891f98a79f57ce1c2c1b23ff15cad1 && git checkout -q FETCH_HEAD && git submodule -q update --init --depth 1 && git apply /other-users.patch
+RUN make -C src proot && strip src/proot
+RUN mkdir -p /out/licenses/proot && cp COPYING /out/licenses/proot/
+
 # alpine:latest, by digest.
 FROM docker.io/library/alpine@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
 
-# buildah, which the sandbox's tools run to build images; bash, which
-# the `bash` tool runs an agent's commands in; and git and the GitHub
-# CLI, which an agent runs by it, signed in by the sandbox. All are on
-# the image's own PATH.
-RUN apk add --no-cache bash buildah git github-cli
+# bash, which the `bash` tool runs an agent's commands in; git and the
+# GitHub CLI, which an agent runs by it, signed in by the sandbox; and what
+# the two below need, `netavark` among it: buildah starts with none less,
+# though no step here has a network of its own. All are on the image's own
+# PATH.
+RUN apk add --no-cache bash containers-common git github-cli netavark talloc
 
-# buildah inside a container, which may make no container of its own:
+COPY --from=buildah /out/buildah /usr/local/bin/buildah
+COPY --from=proot /proot/src/proot /usr/local/bin/proot
+COPY --from=buildah /out/licenses /usr/share/licenses
+COPY --from=proot /out/licenses /usr/share/licenses
+
+# buildah inside a container, which may make no container of its own and
+# mount nothing. What an agent runs by hand has these too:
 #
-# 1. `chroot` isolation: a `RUN` step runs in a chroot of the image
-#    being built, not in a container.
-# 2. The `vfs` storage driver: layers are plain directories, so nothing
-#    is mounted. It copies where an overlay would not, which costs disk
-#    and time; it asks nothing of the container it is in.
-#
-# 3. Its storage in the sandbox's own folder, `/.diverge/sandbox`: the
-#    file named here says where, and is copied in with `.diverge`
-#    below.
-ENV BUILDAH_ISOLATION=chroot
+# 1. A `RUN` step is run by the sandbox's own program, under proot: see
+#    `src/runtime.rs`.
+# 2. It is told it is in a user namespace already, as root of it: it
+#    otherwise makes one, which it may not.
+# 3. The `vfs` storage driver: layers are plain directories. It copies
+#    where an overlay would not, which costs disk and time.
+# 4. Its storage is in the sandbox's own folder, `/.diverge/sandbox`, and a
+#    step's network is the sandbox's: the two files named here say so, and
+#    are copied in with `.diverge` below.
+ENV BUILDAH_ISOLATION=oci
+ENV BUILDAH_RUNTIME=/usr/local/bin/sandbox-runtime
+ENV _CONTAINERS_USERNS_CONFIGURED=done
+ENV _CONTAINERS_ROOTLESS_UID=1000
 ENV STORAGE_DRIVER=vfs
 ENV CONTAINERS_STORAGE_CONF=/.diverge/sandbox/buildah/storage.conf
+ENV CONTAINERS_CONF_OVERRIDE=/.diverge/sandbox/buildah/containers.conf
 
 # gh and git keep their own files in the sandbox's folder too, and not
 # in a home directory an agent may persist: the accounts gh is signed
@@ -63,6 +99,7 @@ ENV GH_CONFIG_DIR=/.diverge/sandbox/gh
 ENV GIT_CONFIG_GLOBAL=/.diverge/sandbox/git/config
 
 COPY --from=build /build/target/release/developer-sandbox /usr/local/bin/developer-sandbox
+RUN ln -s developer-sandbox /usr/local/bin/sandbox-runtime
 
 # `/.diverge`: the image's arguments schema and its description, read
 # by the proxy, and with them the sandbox's own folder,

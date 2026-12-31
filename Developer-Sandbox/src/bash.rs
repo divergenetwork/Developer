@@ -59,7 +59,7 @@ use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -126,11 +126,11 @@ eval "$__sandbox_command"
 /// Each channel's queue, made when the channel is first named: one
 /// command at a time on it, and its callers in the order they came. A
 /// tokio mutex is granted in the order it was asked for.
-static QUEUES: std::sync::Mutex<BTreeMap<u16, Arc<Mutex<()>>>> = std::sync::Mutex::new(BTreeMap::new());
+static QUEUES: Mutex<BTreeMap<u16, Arc<Mutex<()>>>> = Mutex::const_new(BTreeMap::new());
 
 /// The queue of `channel`.
-fn queue(channel: u16) -> Arc<Mutex<()>> {
-    QUEUES.lock().unwrap_or_else(PoisonError::into_inner).entry(channel).or_default().clone()
+async fn queue(channel: u16) -> Arc<Mutex<()>> {
+    QUEUES.lock().await.entry(channel).or_default().clone()
 }
 
 /// A number for each run, for the names of its files.
@@ -453,7 +453,7 @@ pub async fn bash(parameters: Bash) -> Result<Value, String> {
     let wait = within("lock_timeout_seconds", parameters.lock_timeout_seconds, WAIT)?;
     let channel = parameters.channel;
     // Rule 1.
-    let queue = queue(channel);
+    let queue = queue(channel).await;
     let Ok(_turn) = tokio::time::timeout(Duration::from_secs(wait), queue.lock()).await else {
         return Err(format!("channel {channel} was still running another command after {wait} seconds, so this one was not run: wait longer with `lock_timeout_seconds`, or run it on another channel"));
     };
@@ -521,15 +521,15 @@ mod tests {
     #[tokio::test]
     async fn a_channel_is_one_at_a_time_and_channels_are_beside_each_other() {
         // Channels of this test's own: the queues are the program's.
-        let (one, other) = (queue(64001), queue(64002));
+        let (one, other) = (queue(64001).await, queue(64002).await);
         let held = one.lock().await;
         // The same channel is the same queue, and is taken.
-        assert!(queue(64001).try_lock().is_err());
-        assert!(tokio::time::timeout(Duration::from_millis(50), queue(64001).lock_owned()).await.is_err());
+        assert!(queue(64001).await.try_lock().is_err());
+        assert!(tokio::time::timeout(Duration::from_millis(50), queue(64001).await.lock_owned()).await.is_err());
         // Another channel is free.
         assert!(other.try_lock().is_ok());
         drop(held);
-        assert!(queue(64001).try_lock().is_ok());
+        assert!(queue(64001).await.try_lock().is_ok());
     }
 
     #[test]

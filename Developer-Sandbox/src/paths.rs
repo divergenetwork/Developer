@@ -17,6 +17,7 @@
 //!   buildah/run                   its working state
 //!   buildah/cache                 its temporary files, and what
 //!                                 `RUN --mount=type=cache` steps keep
+//!   steps/                        the `RUN` steps that are running
 //!   tmp/                          an image's id as it is built, and
 //!                                 the copy of an image a push sends
 //!   builds.json                   the record of what was built here
@@ -29,6 +30,14 @@
 //! A project an agent works on has a `.diverge` folder too, inside the
 //! project: its own image's document. That is another folder, and
 //! nothing here touches it.
+
+/// The sandbox's own folder.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub const SANDBOX: &str = "/.diverge/sandbox";
+
+/// The `RUN` steps running, each a folder: see [`runtime`](crate::runtime).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub const STEPS: &str = "/.diverge/sandbox/steps";
 
 /// The scaffolds: `<language>/<type>` beneath it.
 pub const SCAFFOLDS: &str = "/.diverge/sandbox/scaffolds";
@@ -80,6 +89,17 @@ mod tests {
         assert!(conf.contains("driver = \"vfs\""), "{conf}");
     }
 
+    /// The image tells `buildah` to run a step by this program, under the
+    /// name it knows itself by as that.
+    #[test]
+    fn buildah_is_told_what_runs_a_step() {
+        let containerfile = include_str!("../Containerfile").replace('\r', "");
+        let called = crate::runtime::CALLED;
+        for line in [format!("RUN ln -s developer-sandbox /usr/local/bin/{called}\n"), format!("ENV BUILDAH_RUNTIME=/usr/local/bin/{called}\n"), "ENV BUILDAH_ISOLATION=oci\n".to_string()] {
+            assert!(containerfile.contains(&line), "{line}");
+        }
+    }
+
     /// The image tells `gh` and `git` the files this program writes,
     /// and ships git's with `gh` as what signs it in to GitHub.
     #[test]
@@ -99,8 +119,8 @@ mod tests {
 
     #[test]
     fn everything_is_beneath_the_one_folder() {
-        for path in [SCAFFOLDS, STORAGE, BUILDAH_TMP, TMP, RECORD, BASH, GH, GIT_CONFIG] {
-            assert!(path.starts_with("/.diverge/sandbox/"), "{path}");
+        for path in [SCAFFOLDS, STORAGE, BUILDAH_TMP, STEPS, TMP, RECORD, BASH, GH, GIT_CONFIG] {
+            assert!(path.starts_with(&format!("{SANDBOX}/")), "{path}");
         }
     }
 }

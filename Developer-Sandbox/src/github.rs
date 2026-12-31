@@ -43,7 +43,6 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::PoisonError;
 use std::time::Duration;
 
 use sqlx::Row as _;
@@ -79,12 +78,7 @@ struct Signed {
 }
 
 /// What the sandbox signed in as. None until it has.
-static SIGNED: std::sync::Mutex<Option<Signed>> = std::sync::Mutex::new(None);
-
-/// What the sandbox signed in as, read or changed.
-fn signed<T>(with: impl FnOnce(&mut Option<Signed>) -> T) -> T {
-    with(&mut SIGNED.lock().unwrap_or_else(PoisonError::into_inner))
-}
+static SIGNED: Mutex<Option<Signed>> = Mutex::const_new(None);
 
 /// Where `gh` keeps the accounts it is signed in as.
 fn hosts_file() -> PathBuf {
@@ -207,7 +201,7 @@ async fn sign_in() -> Result<(), String> {
         return Ok(());
     };
     let _changing = CHANGING.lock().await;
-    let accounts = sorted(developer::accounts(&made_with).await?);
+    let accounts = sorted(developer::accounts(made_with).await?);
     // Rule 3.
     let mut chosen = kept().await?;
     if stale(&accounts, chosen) {
@@ -222,7 +216,7 @@ async fn sign_in() -> Result<(), String> {
     // Rule 4.
     commit_as(active).await?;
     let active = active.map(|account| account.id);
-    signed(|signed| *signed = Some(Signed { accounts, active, seen: text }));
+    *SIGNED.lock().await = Some(Signed { accounts, active, seen: text });
     Ok(())
 }
 
@@ -278,17 +272,15 @@ pub async fn noticed() -> Option<String> {
     crate::developer()?;
     let _changing = CHANGING.lock().await;
     // Rule 3.
-    let before = signed(|signed| signed.clone())?;
+    let before = SIGNED.lock().await.clone()?;
     // Rule 1.
     let now = tokio::fs::read_to_string(hosts_file()).await.unwrap_or_default();
     if now == before.seen {
         return None;
     }
-    signed(|signed| {
-        if let Some(signed) = signed {
-            signed.seen = now;
-        }
-    });
+    if let Some(signed) = SIGNED.lock().await.as_mut() {
+        signed.seen = now;
+    }
     // Rule 2.
     let token = acting_with().await?;
     let account = before.accounts.iter().find(|account| account.token == token)?;
@@ -301,11 +293,9 @@ pub async fn noticed() -> Option<String> {
     if let Err(why) = commit_as(Some(account)).await {
         return Some(format!("[gh now acts as {}, and commits could not be set to be made as it: {why}]", account.login));
     }
-    signed(|signed| {
-        if let Some(signed) = signed {
-            signed.active = Some(account.id);
-        }
-    });
+    if let Some(signed) = SIGNED.lock().await.as_mut() {
+        signed.active = Some(account.id);
+    }
     let (name, email) = identity(account);
     Some(format!("[gh now acts as {}: from the next command on, commits are made as {name} <{email}>, and the sandbox starts as this account]", account.login))
 }
