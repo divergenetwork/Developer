@@ -16,7 +16,7 @@
 //! | `POST /register` | the registration, once | [`register`] |
 //! | `POST /authorizer` | what this tool's sandboxes may do | [`authorizer`] |
 //! | `/mcp` | the MCP server: the tools an agent calls | [`mcp`] |
-//! | `/api/…` | the API: the accounts, for a sandbox | [`api`] |
+//! | `/api/…` | the API: the accounts and a push, for a sandbox | [`api`] |
 //!
 //! `--schema`, the program's one argument, prints the JSON Schema of
 //! the arguments it takes, which is the `schema` of the image's

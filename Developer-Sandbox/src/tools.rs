@@ -61,9 +61,9 @@ pub fn all() -> Vec<Tool> {
             "build_image",
             "Build an image from a Containerfile in the sandbox, with `buildah`. Layers are cached: a step whose inputs have not changed is not run again. \
              `mounts` are directories of yours mounted into every `RUN` step, for what a package manager or a compiler keeps between builds. \
-             Answers `digest`, the image's digest; `id`, its id in the sandbox's storage; and `output`, the end of what the build wrote. \
-             A build that fails answers how it ended and the end of what it wrote. A build is never cut short for taking long. \
-             To run the image in Diverge, hand `digest` to the `push_image` of the Developer tool this sandbox was made with, with this sandbox as its source.",
+             With `push_to`, it answers once the image is on that provider: `digest` is then the one a template names, `built` the one in the sandbox, and `pushed` is false where the provider had it already. With `push_to` `null`, `digest` is the one in the sandbox. \
+             Also answers `id`, the image's id in the sandbox, and `output`, the end of what the build wrote. \
+             A build that fails answers how it ended and the end of what it wrote. A build is never cut short for taking long.",
         ),
         tool::<images::List>(
             "list_images",
@@ -89,14 +89,14 @@ pub fn all() -> Vec<Tool> {
     ]
 }
 
-/// Call the tool `name` with `arguments`. A tool's own failure is its
+/// Call the tool `name` with `arguments`, for the agent `caller`. A tool's own failure is its
 /// error result, for the agent to read.
 ///
 /// Before any tool runs, what was persisted has been put back: see
 /// [`restore`]. The two tools that list and delete persisted paths run
 /// even where one of them could not be, since they are how that is
 /// seen and ended.
-pub async fn call(name: &str, arguments: JsonObject) -> CallToolResult {
+pub async fn call(name: &str, arguments: JsonObject, caller: Option<&crate::Agent>) -> CallToolResult {
     let strict = !matches!(name, "list_persisted_paths" | "delete_persisted_path");
     if let Err(why) = restore::ready(strict).await {
         return CallToolResult::error(vec![ContentBlock::text(why)]);
@@ -111,7 +111,7 @@ pub async fn call(name: &str, arguments: JsonObject) -> CallToolResult {
             "persist_path" => persist::persist(parameters(arguments)?).await?,
             "list_persisted_paths" => persist::list(parameters(arguments)?).await?,
             "delete_persisted_path" => persist::delete(parameters(arguments)?).await?,
-            "build_image" => build::build(parameters(arguments)?).await?,
+            "build_image" => build::build(parameters(arguments)?, caller).await?,
             "list_images" => images::list(parameters(arguments)?).await?,
             "image_cache_size" => {
                 parameters::<Nothing>(arguments)?;

@@ -1,4 +1,5 @@
-//! The API, beneath `/api`: what a sandbox has from this tool.
+//! The API, beneath `/api`: what a sandbox has from this tool, its GitHub
+//! accounts and the push of an image built there.
 //!
 //! A sandbox runs `gh` and `git`, and has no account of its own for
 //! them. It is made with the name of this tool, and asks here, over
@@ -20,30 +21,57 @@
 //!    deployed: see [`sandboxes`](crate::sandboxes).
 //! 4. A failure to read the accounts is `502`. Each refusal is
 //!    `{"error":…}`.
-//! 5. No answer is to be kept by anything between: `Cache-Control:
+//! 5. `POST /api/pushes` pushes an image built in the sandbox that asks:
+//!    `digest`, its digest there, `provider` and `justification`. It is
+//!    this tool's `push_image`, for the agent whose sandbox it is, and is
+//!    answered as that is, once the push has ended. The sandbox is held in
+//!    use by it, so the image is there for as long as it is read. A push
+//!    that did not end with the image there is `502`, and a body that does
+//!    not read is `400`.
+//! 6. No answer is to be kept by anything between: `Cache-Control:
 //!    no-store`.
 
-use axum::extract::State;
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use diverge_sdk::civilization::key;
 use diverge_sdk::shared::mcp::attestation::Caller;
+use serde::Deserialize;
 use serde_json::json;
 
-use crate::register;
+use crate::providers::Provider;
+use crate::push::{self, Push, Source};
+use crate::register::{self, Registered};
+use crate::sandboxes::Owner;
 use crate::state::Shared;
 
 /// What anyone but a sandbox of this tool's is told.
-const REFUSED: &str = "a Developer tool answers its GitHub accounts to the sandboxes it deployed, and to nobody else";
+const REFUSED: &str = "a Developer tool answers the sandboxes it deployed, and nobody else";
 
 /// The path of the accounts.
 pub const ACCOUNTS: &str = "/api/github-accounts";
 
+/// The path of a push: rule 5.
+pub const PUSHES: &str = "/api/pushes";
+
+/// The body of a push: rule 5.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Asked {
+    /// The image, by its digest in the sandbox.
+    digest: String,
+    /// The provider it is pushed to.
+    provider: Provider,
+    /// The agent's reason.
+    justification: String,
+}
+
 /// The routes beneath `/api`.
 pub fn routes(state: Shared) -> Router {
-    Router::new().route(ACCOUNTS, get(accounts)).with_state(state)
+    Router::new().route(ACCOUNTS, get(accounts)).route(PUSHES, post(pushes)).layer(DefaultBodyLimit::disable()).with_state(state)
 }
 
 /// Rule 4: a refusal, its status and why.
@@ -63,21 +91,39 @@ fn caller(headers: &HeaderMap) -> Result<String, String> {
     }
 }
 
+/// Rule 3: this tool's registration, and the name of the sandbox of its
+/// that is asking, or the refusal.
+async fn asking(state: &Shared, headers: &HeaderMap) -> Result<(&'static Registered, String), Response> {
+    let template = caller(headers).map_err(|why| refused(StatusCode::FORBIDDEN, why))?;
+    let own = register::registered().map_err(|why| refused(StatusCode::BAD_GATEWAY, why))?;
+    let name = state.store.known(&state.client, own, &template).await.map_err(|why| refused(StatusCode::BAD_GATEWAY, why))?;
+    Ok((own, name.ok_or_else(|| refused(StatusCode::FORBIDDEN, REFUSED))?))
+}
+
+/// Rule 5.
+async fn pushes(State(state): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {
+    let (own, sandbox) = match asking(&state, &headers).await {
+        Ok(asking) => asking,
+        Err(refusal) => return refusal,
+    };
+    let asked: Asked = match serde_json::from_slice(&body) {
+        Ok(asked) => asked,
+        Err(error) => return refused(StatusCode::BAD_REQUEST, format!("the push does not read: {error}")),
+    };
+    let owner = Owner { template: own.agent.template.clone(), index: own.agent.index };
+    let push = Push { provider: asked.provider, source: Source::Sandbox { sandbox, digest: asked.digest }, justification: asked.justification };
+    match push::push(&state, owner, push).await {
+        Ok(answer) => Json(answer).into_response(),
+        Err(why) => refused(StatusCode::BAD_GATEWAY, why),
+    }
+}
+
 /// Rules 1 and 2.
 async fn accounts(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    let template = match caller(&headers) {
-        Ok(template) => template,
-        Err(why) => return refused(StatusCode::FORBIDDEN, why),
+    let own = match asking(&state, &headers).await {
+        Ok((own, _)) => own,
+        Err(refusal) => return refusal,
     };
-    let own = match register::registered() {
-        Ok(own) => own,
-        Err(why) => return refused(StatusCode::BAD_GATEWAY, why),
-    };
-    match state.store.knows(&state.client, own, &template).await {
-        Ok(true) => {}
-        Ok(false) => return refused(StatusCode::FORBIDDEN, REFUSED),
-        Err(why) => return refused(StatusCode::BAD_GATEWAY, why),
-    }
     let namespace = own.arguments.namespace.as_str();
     match state.store.held(&state.client, namespace).await {
         Ok(held) => ([(header::CACHE_CONTROL, "no-store")], Json(json!({ "namespace": namespace, "accounts": held }))).into_response(),
@@ -113,6 +159,17 @@ mod tests {
     #[test]
     fn the_api_is_beneath_api() {
         // The proxy serves a tool's API beneath `/api`, and nothing else.
-        assert!(ACCOUNTS.starts_with("/api/"));
+        assert!(ACCOUNTS.starts_with("/api/") && PUSHES.starts_with("/api/"));
+    }
+
+    #[test]
+    fn a_push_is_read_whole() {
+        let push = json!({ "digest": "sha256:a", "provider": { "issuer": "i", "subject": "s" }, "justification": "why" });
+        assert!(serde_json::from_value::<Asked>(push.clone()).is_ok());
+        for member in ["digest", "provider", "justification"] {
+            let mut without = push.clone();
+            without.as_object_mut().expect("an object").remove(member);
+            assert!(serde_json::from_value::<Asked>(without).is_err(), "{member}");
+        }
     }
 }

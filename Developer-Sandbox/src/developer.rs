@@ -4,8 +4,9 @@
 //! The sandbox has no account of its own, at GitHub or at the
 //! registry. Its arguments name the Developer tool that deployed it,
 //! which keeps the GitHub accounts of a namespace, and the sandbox works
-//! as those. That tool is also the sandbox's authorizer, and lets it ask
-//! this one thing. It asks no other tool.
+//! as those. It pushes an image nowhere itself either: that tool does,
+//! and a build is answered once it has. That tool is also the sandbox's
+//! authorizer, and lets it ask these two things. It asks no other tool.
 
 use diverge_sdk::container_proxy::inside::Client;
 use diverge_sdk::civilization::endpoints::tools::api::client::execute::execute;
@@ -16,9 +17,27 @@ use diverge_sdk::shared::containers::api::request::Head;
 use diverge_sdk::shared::error::Error;
 use futures_util::StreamExt as _;
 use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::build::PushTo;
 
 /// The path of the Developer tool's API that answers its accounts.
 const ACCOUNTS: &str = "/api/github-accounts";
+
+/// The path of the Developer tool's API that pushes an image built here.
+const PUSHES: &str = "/api/pushes";
+
+/// What is asked of the Developer tool.
+struct Ask<'a> {
+    /// The path of its API.
+    path: &'a str,
+    /// The body, as JSON: a `POST` where there is one, else a `GET`.
+    body: Option<Vec<u8>>,
+    /// What it is for, as in "to ask the Developer tool ...".
+    what: &'a str,
+    /// Why, for the authorizer to read.
+    justification: String,
+}
 
 /// One GitHub account, as the Developer tool answers it. It has no
 /// `Debug`: its token is never written anywhere but `gh`'s own file.
@@ -76,35 +95,47 @@ fn justification(name: &str, agent: &crate::Agent) -> String {
     format!("To sign `git` and `gh` in, in the sandbox {name:?} of the agent {}/{}, as the GitHub accounts its Developer tool keeps.", agent.template, agent.index)
 }
 
-/// Ask the Developer tool `developer` for `path` of its API: one
-/// request, through the civilization. It answers the status and the body.
-async fn get(developer: &crate::Developer, path: &str) -> Result<(Option<u16>, Vec<u8>), Fault> {
+/// What a push is made for, for the authorizer to read.
+fn pushing(name: &str, agent: &crate::Agent, digest: &str, to: &PushTo) -> String {
+    format!("To push the image {digest}, just built in the sandbox {name:?} of the agent {}/{}, to the provider {}. The agent's reason: {}", agent.template, agent.index, to.provider.subject, to.justification.trim())
+}
+
+/// Put one request to the Developer tool `developer`, through the
+/// civilization. It answers the status and the body.
+async fn once(developer: &crate::Developer, ask: &Ask<'_>) -> Result<(Option<u16>, Vec<u8>), Fault> {
     let handle = Client::new().civilization().await.map_err(|error| Fault::Settled(format!("the civilization could not be reached: {error}")))?;
     let tool = Tool { template: developer.template.clone(), owner: Owner::Agent(Agent::TemplateIndex { template: developer.agent.template.clone(), index: developer.agent.index }) };
-    let justification = justification(crate::name().unwrap_or_default(), &developer.agent);
-    let request = Request { justification: Some(justification), relay: None, tool, head: Head { method: "GET".to_string(), path: path.to_string(), headers: Vec::new() } };
+    // The proxy carries a body only where the head says there is one.
+    let (method, headers) = match &ask.body {
+        Some(body) => ("POST", vec![("content-type".to_string(), "application/json".to_string()), ("content-length".to_string(), body.len().to_string())]),
+        None => ("GET", Vec::new()),
+    };
+    let request = Request { justification: Some(ask.justification.clone()), relay: None, tool, head: Head { method: method.to_string(), path: ask.path.to_string(), headers } };
     let (mut answers, api) = execute(&handle, &request).await.map_err(|error| Fault::Settled(format!("the Developer tool could not be asked: {error}")))?;
-    // The request has no body, and is not served until that is said. It
-    // fails where the answer is here already, as a refusal is, and the
-    // answer is what says why.
+    // The request is not served until its end is said. Sending fails
+    // where the answer is here already, as a refusal is, and the answer
+    // is what says why.
+    if let Some(body) = &ask.body {
+        let _ = api.body(body).await;
+    }
     let _ = api.end().await;
     let (mut status, mut body) = (None, Vec::new());
     while let Some(answer) = answers.next().await {
         match answer.map_err(|error| Fault::Settled(format!("the Developer tool's answer did not arrive: {error}")))? {
             Answer::Head(head) => status = Some(head.status),
             Answer::Body(bytes) => body.extend_from_slice(&bytes),
-            answer => return Err(fault(answer, &developer.template)),
+            answer => return Err(fault(answer, &developer.template, ask.what)),
         }
     }
     Ok((status, body))
 }
 
 /// What an answer that is none of the Developer tool's own says.
-fn fault(answer: Answer, template: &str) -> Fault {
+fn fault(answer: Answer, template: &str, what: &str) -> Fault {
     Fault::Settled(match answer {
-        Answer::UnauthorizedWithError(error) => return Fault::Undecided(format!("whether this sandbox may ask the Developer tool for its GitHub accounts could not be decided by its authorizer: {}", said(&error))),
-        Answer::Unauthorized => "this sandbox is not authorized to ask the Developer tool for its GitHub accounts".to_string(),
-        Answer::UnauthorizedWithMessage(message) => format!("this sandbox is not authorized to ask the Developer tool for its GitHub accounts: {message}"),
+        Answer::UnauthorizedWithError(error) => return Fault::Undecided(format!("whether this sandbox may ask the Developer tool {what} could not be decided by its authorizer: {}", said(&error))),
+        Answer::Unauthorized => format!("this sandbox is not authorized to ask the Developer tool {what}"),
+        Answer::UnauthorizedWithMessage(message) => format!("this sandbox is not authorized to ask the Developer tool {what}: {message}"),
         Answer::NotFound => format!("the civilization has no tool of the template {template} of the agent this sandbox was made for: the sandbox's `developer` names the Developer tool it works through"),
         Answer::NoApi => format!("the tool of the template {template} serves no API, so it is no Developer tool"),
         Answer::Error(error) => format!("the Developer tool could not be asked: {}", said(&error)),
@@ -114,13 +145,38 @@ fn fault(answer: Answer, template: &str) -> Fault {
 
 /// The GitHub accounts of that Developer tool.
 pub async fn accounts(developer: &crate::Developer) -> Result<Vec<Account>, String> {
-    let answered = match get(developer, ACCOUNTS).await {
-        // Once more, and only here: a refusal is respected.
-        Err(Fault::Undecided(_)) => get(developer, ACCOUNTS).await,
+    let justification = justification(crate::name().unwrap_or_default(), &developer.agent);
+    let (status, body) = asked(developer, Ask { path: ACCOUNTS, body: None, what: "for its GitHub accounts", justification }).await?;
+    read(status, &body)
+}
+
+/// Put `ask` to the Developer tool, and once more where the authorizer
+/// could not decide, and only there: a refusal is respected.
+async fn asked(developer: &crate::Developer, ask: Ask<'_>) -> Result<(Option<u16>, Vec<u8>), String> {
+    let answered = match once(developer, &ask).await {
+        Err(Fault::Undecided(_)) => once(developer, &ask).await,
         answered => answered,
     };
-    let (status, body) = answered.map_err(|(Fault::Undecided(why) | Fault::Settled(why))| why)?;
-    read(status, &body)
+    answered.map_err(|(Fault::Undecided(why) | Fault::Settled(why))| why)
+}
+
+/// A push's answer: what the Developer tool's `push_image` answers.
+fn landed(status: Option<u16>, body: &[u8]) -> Result<Value, String> {
+    match status {
+        Some(200) => serde_json::from_slice(body).map_err(|error| format!("the Developer tool answered a push that does not read: {error}")),
+        Some(_) => Err(why(body)),
+        None => Err("the Developer tool answered nothing".to_string()),
+    }
+}
+
+/// Have the Developer tool push the image `digest`, built here, and wait
+/// until it has. It reads the image from this sandbox meanwhile, over
+/// [`api`](crate::api).
+pub async fn push(developer: &crate::Developer, digest: &str, to: &PushTo) -> Result<Value, String> {
+    let body = json!({ "digest": digest, "provider": to.provider, "justification": to.justification.trim() }).to_string().into_bytes();
+    let justification = pushing(crate::name().unwrap_or_default(), &developer.agent, digest, to);
+    let (status, body) = asked(developer, Ask { path: PUSHES, body: Some(body), what: "to push an image", justification }).await?;
+    landed(status, &body)
 }
 
 #[cfg(test)]
@@ -144,7 +200,7 @@ mod tests {
     #[test]
     fn a_refusal_is_said_and_only_no_decision_is_asked_again() {
         let error = |text: &str| Error(serde_json::json!(text));
-        assert!(matches!(fault(Answer::UnauthorizedWithError(error("it did not start")), "ab"), Fault::Undecided(why) if why.contains("it did not start")));
+        assert!(matches!(fault(Answer::UnauthorizedWithError(error("it did not start")), "ab", "to push an image"), Fault::Undecided(why) if why.contains("it did not start")));
         for (answer, says) in [
             (Answer::Unauthorized, "not authorized"),
             (Answer::UnauthorizedWithMessage("not one of mine".to_string()), "not authorized to ask the Developer tool for its GitHub accounts: not one of mine"),
@@ -152,10 +208,19 @@ mod tests {
             (Answer::NoApi, "serves no API"),
             (Answer::Error(error("it stopped")), "could not be asked: it stopped"),
         ] {
-            let fault = fault(answer, "ab");
+            let fault = fault(answer, "ab", "for its GitHub accounts");
             assert!(matches!(&fault, Fault::Settled(why) if why.contains(says)), "{fault:?}");
         }
         assert_eq!(justification("main", &crate::Agent { template: "9f2c".to_string(), index: 3 }), "To sign `git` and `gh` in, in the sandbox \"main\" of the agent 9f2c/3, as the GitHub accounts its Developer tool keeps.");
+    }
+
+    #[test]
+    fn a_push_is_answered_or_says_why_and_its_justification_says_what_and_why() {
+        assert_eq!(landed(Some(200), br#"{"digest":"sha256:a","pushed":true}"#), Ok(json!({ "digest": "sha256:a", "pushed": true })));
+        assert_eq!(landed(Some(502), br#"{"error":"the provider's Store has no room for it"}"#), Err("the provider's Store has no room for it".to_string()));
+        assert!(landed(None, b"").is_err() && landed(Some(200), b"x").is_err());
+        let to: PushTo = serde_json::from_value(json!({ "provider": { "issuer": "i", "subject": "a.provider" }, "justification": " to run it " })).expect("a push");
+        assert_eq!(pushing("main", &crate::Agent { template: "9f2c".to_string(), index: 3 }, "sha256:a", &to), "To push the image sha256:a, just built in the sandbox \"main\" of the agent 9f2c/3, to the provider a.provider. The agent's reason: to run it");
     }
 
     #[test]
@@ -164,5 +229,6 @@ mod tests {
         // source says the paths.
         let api = include_str!("../../Developer/src/api.rs");
         assert!(api.contains(&format!("pub const ACCOUNTS: &str = \"{ACCOUNTS}\";")), "the Developer tool serves another path for its accounts");
+        assert!(api.contains(&format!("pub const PUSHES: &str = \"{PUSHES}\";")), "the Developer tool serves another path for a push");
     }
 }

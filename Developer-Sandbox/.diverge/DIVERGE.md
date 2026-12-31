@@ -146,7 +146,7 @@ the same name.
 | `persist_path` | keeps a directory, so that it is put back at every start |
 | `list_persisted_paths` | the directories kept, and their sizes |
 | `delete_persisted_path` | deletes what is kept of one |
-| `build_image` | builds an image from a Containerfile, and answers its digest |
+| `build_image` | builds an image from a Containerfile, pushes it to a provider, and answers its digest |
 | `list_images` | the images in the sandbox, and what each was built from |
 | `image_cache_size` | how much disk the build cache takes |
 | `clear_image_cache` | empties the build cache |
@@ -168,26 +168,29 @@ the same name.
   its own: it shares the sandbox's network, and what `--mount` binds in
   read-only it can still write to. `buildah` run by `bash` builds the
   same way as `build_image`.
-- **A sandbox pushes nothing itself.** The agent builds an image
-  here, and pushes it with the Developer tool's `push_image`, naming
-  this sandbox and the digest the build answered.
+- **`build_image` answers once the image is pushed.** The agent names the
+  provider in `push_to`, and the Developer tool pushes the image there.
+  The digest answered is the one a template names. With `push_to` `null`
+  nothing is pushed, and the image is gone when the sandbox stops. Only
+  the agent whose sandbox it is can push from it.
 - **An image is published to the registry by the project's GitHub
   workflow**, not from a sandbox.
 
 ## What it is allowed to do
 
 What its template's `authorizer` allows, which for a sandbox the
-Developer tool deployed is that Developer tool. It makes one request, and
-gives a justification with it:
+Developer tool deployed is that Developer tool. It makes these requests, and
+gives a justification with each:
 
 | request | what for |
 |---|---|
 | `tools/api`, to the agent's Developer tool, for `/api/github-accounts` | to sign `git` and `gh` in, at each start |
+| `tools/api`, to the agent's Developer tool, for `/api/pushes` | to have an image it built pushed |
 
-The Developer tool allows its own sandboxes that, and nothing else. With
+The Developer tool allows its own sandboxes those, and nothing else. With
 `"admin"` the sandbox could do anything on your civilization, and so
 could whoever runs a command in it. With `"none"` it works, signed out
-of GitHub.
+of GitHub, and pushes nothing.
 
 The Developer tool reads the images built here over the sandbox's own
 API. There is nothing in it for you to call.
@@ -219,8 +222,8 @@ container. What survives:
 - **Each shell's working directory and exported environment.**
 - **Which GitHub account it works as.**
 
-Not kept: files outside a kept directory, the images built, the build
-cache, and a process left running.
+Not kept: files outside a kept directory, the images built, unless they
+were pushed, the build cache, and a process left running.
 
 Detached from every agent, the sandbox stops and keeps the same.
 Deleting it loses all of it, the kept directories too, and cannot be

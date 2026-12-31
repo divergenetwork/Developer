@@ -514,7 +514,7 @@ dependencies = [
 
 [[package]]
 name = "developer"
-version = "1.0.7"
+version = "1.0.8"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -533,7 +533,7 @@ dependencies = [
 
 [[package]]
 name = "developer-sandbox"
-version = "1.0.7"
+version = "1.0.8"
 dependencies = [
  "axum",
  "bytes",

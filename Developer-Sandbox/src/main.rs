@@ -38,6 +38,7 @@ use axum::Json;
 use axum::extract::DefaultBodyLimit;
 use axum::http::StatusCode;
 use diverge_sdk::container_proxy::inside::register::request::Request;
+use diverge_sdk::shared::mcp::attestation::{self, Caller};
 use rmcp::model::{CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig};
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -211,6 +212,17 @@ async fn register(Json(request): Json<Request>) -> Result<StatusCode, (StatusCod
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The agent that is calling, by the `_meta` the civilization stamped, or
+/// `None` where the caller is none. rmcp moves a request's `_meta` into
+/// the context before the handler runs, unless only the request has it.
+fn caller(request: &CallToolRequestParams, context: &RequestContext<RoleServer>) -> Option<Agent> {
+    let stamped = [Some(&context.meta.0), request.meta.as_ref().map(|meta| &meta.0)].into_iter().flatten().find(|meta| meta.0.contains_key(diverge_sdk::shared::mcp::KEY))?;
+    match attestation::request(stamped) {
+        Ok(Caller::Agent(agent)) => Some(Agent { template: agent.key.template, index: agent.key.index }),
+        _ => None,
+    }
+}
+
 /// The MCP server.
 #[derive(Clone)]
 struct Server;
@@ -229,11 +241,12 @@ impl ServerHandler for Server {
         Ok(ListToolsResult::with_all_items(tools::all()))
     }
 
-    async fn call_tool(&self, request: CallToolRequestParams, _context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
+    async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
         if !tools::NAMES.contains(&request.name.as_ref()) {
             return Err(ErrorData::invalid_params(format!("there is no tool named {}", request.name), None));
         }
-        Ok(CallToolResponse::from(tools::call(&request.name, request.arguments.unwrap_or_default()).await))
+        let caller = caller(&request, &context);
+        Ok(CallToolResponse::from(tools::call(&request.name, request.arguments.unwrap_or_default(), caller.as_ref()).await))
     }
 }
 

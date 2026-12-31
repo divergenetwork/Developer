@@ -245,14 +245,14 @@ impl Store {
 
     /// Whether a sandbox that the tool `own` deployed is of the template
     /// `template`, however far it has come: what a request that says it
-    /// is from one is held to.
-    pub async fn knows(&self, client: &Client, own: &Registered, template: &str) -> Result<bool, String> {
-        sqlx::query_scalar("select exists(select 1 from sandboxes where namespace = $1 and agent_template = $2 and agent_index = $3 and template = $4)")
+    /// is from one is held to. It answers that sandbox's name.
+    pub async fn known(&self, client: &Client, own: &Registered, template: &str) -> Result<Option<String>, String> {
+        sqlx::query_scalar("select name from sandboxes where namespace = $1 and agent_template = $2 and agent_index = $3 and template = $4")
             .bind(&own.arguments.namespace)
             .bind(&own.agent.template)
             .bind(signed(own.agent.index))
             .bind(template)
-            .fetch_one(self.pool(client).await?)
+            .fetch_optional(self.pool(client).await?)
             .await
             .map_err(failed)
     }

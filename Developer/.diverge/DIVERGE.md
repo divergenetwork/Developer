@@ -185,7 +185,7 @@ image needs gigabytes of each.
 | images | |
 |---|---|
 | `list_providers` | the providers an image can be pushed to, and the room each has |
-| `push_image` | pushes an image built in a sandbox onto a provider |
+| `push_image` | pushes an image from one provider to another, or from a sandbox that still has it. A sandbox's `build_image` pushes what it builds by itself |
 | `list_images` | the images the agent pushed |
 | `merge_images` | makes one image for several platforms out of one for each |
 | `delete_image` | deletes an image the agent pushed |
@@ -267,8 +267,9 @@ that has a Developer tool of the same namespace can list and remove
 its GitHub accounts, and works as them.
 
 **It is also an authorizer: of the sandboxes it deploys, and of nothing else.**
-It lets a sandbox ask it for the GitHub accounts, and refuses everything
-else. Do not name it the `authorizer` of anything yourself.
+It lets a sandbox ask it for the GitHub accounts, and to push an image built
+there, and refuses everything else. The push is then this tool's own request,
+which its own `authorizer` judges. Do not name it the `authorizer` of anything yourself.
 
 ## What it keeps
 

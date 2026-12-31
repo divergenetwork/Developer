@@ -3,16 +3,19 @@
 //!
 //! Every sandbox's template names this tool as its authorizer, so the
 //! civilization puts each request a sandbox makes to it. A sandbox needs
-//! one request and makes no other: for the GitHub accounts it works as.
-//! So that is all that is authorized, and it is held to every part of it.
+//! two requests and makes no other: for the GitHub accounts it works as,
+//! and for an image it built to be pushed. So those are all that is
+//! authorized, and each is held to every part of it. The push itself is
+//! this tool's own request, which its own authorizer judges.
 //! The rules:
 //!
 //! 1. **The caller is a sandbox this tool deployed**: see
-//!    [`Store::knows`](crate::store::Store::knows). The civilization states
+//!    [`Store::known`](crate::store::Store::known). The civilization states
 //!    who is asking, and no caller can state another.
 //! 2. **The request is `tools/api`, of this very tool**: of its template,
 //!    and of the agent whose own it is.
-//! 3. **It is `GET` of [`ACCOUNTS`]**, and of nothing else.
+//! 3. **It is `GET` of [`ACCOUNTS`] or `POST` of [`PUSHES`]**, and of
+//!    nothing else.
 //! 4. **It is not relayed**: this tool is on this civilization.
 //! 5. **Anything else is refused**, with why: a sandbox's request that is
 //!    another, as anything run in one may make, and every request of
@@ -34,31 +37,31 @@ use diverge_sdk::shared::containers::authorizer::request::Request;
 use diverge_sdk::shared::containers::authorizer::response::Answer;
 use serde_json::{Value, json};
 
-use crate::api::ACCOUNTS;
+use crate::api::{ACCOUNTS, PUSHES};
 use crate::register::{self, Registered};
 use crate::state::Shared;
 use crate::target;
 
-/// The one request there is to authorize, as the civilization names it.
+/// The kind of request there is to authorize, as the civilization names it.
 const API: &str = "tools/api";
 
 /// What anything refused is told.
-const REFUSED: &str = "a Developer tool authorizes its own sandboxes to have its GitHub accounts, and nothing else";
+const REFUSED: &str = "a Developer tool authorizes its own sandboxes to have its GitHub accounts and to have an image pushed, and nothing else";
 
-/// Rules 2 to 4: whether the request at `path` is the one for the GitHub
-/// accounts of the tool `own`.
-fn accounts(path: &str, request: Value, own: &Registered) -> bool {
+/// Rules 2 to 4: whether the request at `path` is one a sandbox makes of
+/// the tool `own`.
+fn allowed(path: &str, request: Value, own: &Registered) -> bool {
     let Ok(request) = serde_json::from_value::<Frame>(request) else {
         return false;
     };
-    path == API && request.relay.is_none() && request.tool == target::tool(&own.template, Some(&(own.agent.template.clone(), own.agent.index))) && request.head.method == "GET" && request.head.path == ACCOUNTS
+    path == API && request.relay.is_none() && request.tool == target::tool(&own.template, Some(&(own.agent.template.clone(), own.agent.index))) && matches!((request.head.method.as_str(), request.head.path.as_str()), ("GET", ACCOUNTS) | ("POST", PUSHES))
 }
 
 /// The template of the sandbox `asked` may come from, or `None` for what
 /// is refused before anything is looked up: rules 1 to 4.
 fn sandbox(asked: Request, own: &Registered) -> Option<String> {
     match asked.caller {
-        Creator::Tool(tool) if tool.owner == key::Owner::Template && accounts(&asked.path, asked.request, own) => Some(tool.template),
+        Creator::Tool(tool) if tool.owner == key::Owner::Template && allowed(&asked.path, asked.request, own) => Some(tool.template),
         _ => None,
     }
 }
@@ -69,8 +72,8 @@ pub async fn authorize(State(state): State<Shared>, Json(asked): Json<Request>) 
     let Some((own, template)) = register::registered().ok().and_then(|own| Some((own, sandbox(asked, own)?))) else {
         return answer(false);
     };
-    match state.store.knows(&state.client, own, &template).await {
-        Ok(known) => answer(known),
+    match state.store.known(&state.client, own, &template).await {
+        Ok(known) => answer(known.is_some()),
         // Rule 6.
         Err(why) => Err((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "kind": "database", "error": why })))),
     }
@@ -98,9 +101,10 @@ mod tests {
     }
 
     #[test]
-    fn only_a_sandbox_asking_this_tool_for_its_accounts_is_looked_up() {
+    fn only_a_sandbox_asking_this_tool_for_its_accounts_or_a_push_is_looked_up() {
         let me = json!({ "type": "tool", "template": "sandbox", "owner": "template" });
         assert_eq!(sandbox(asked(me.clone(), API, json!({})), &own()), Some("sandbox".to_string()));
+        assert_eq!(sandbox(asked(me.clone(), API, json!({ "method": "POST", "path": "/api/pushes" })), &own()), Some("sandbox".to_string()));
         for path in ["tools/frontend", "agents/message", "tools/api/", "TOOLS/API", "tools/exec", ""] {
             assert_eq!(sandbox(asked(me.clone(), path, json!({})), &own()), None, "{path}");
         }
@@ -110,6 +114,7 @@ mod tests {
             ("a shared tool of the same template", json!({ "tool": { "template": "own", "owner": "template" } })),
             ("another method", json!({ "method": "POST" })),
             ("another path", json!({ "path": "/api" })),
+            ("a push that is read", json!({ "path": "/api/pushes" })),
             ("a query", json!({ "path": "/api/github-accounts?x=1" })),
             ("a relay", json!({ "relay": ["4fQz"] })),
             ("a relay of nothing", json!({ "relay": [] })),
@@ -132,6 +137,7 @@ mod tests {
     fn the_request_is_the_one_the_sandbox_makes() {
         let sandbox = include_str!("../../Developer-Sandbox/src/developer.rs");
         assert!(sandbox.contains(&format!("const ACCOUNTS: &str = \"{ACCOUNTS}\";")));
+        assert!(sandbox.contains(&format!("const PUSHES: &str = \"{PUSHES}\";")));
         assert!(sandbox.contains("owner: Owner::Agent(Agent::TemplateIndex {"));
     }
 }

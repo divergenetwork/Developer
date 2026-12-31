@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
-use crate::{buildah, images};
+use crate::{buildah, developer, images};
 
 /// How much of what a build wrote is answered: its end, where a
 /// failure says why and a success says what was cached.
@@ -17,6 +17,7 @@ const OUTPUT_CHARACTERS: usize = 20_000;
 /// `build_image`'s parameters.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("required" = ["context", "push_to"]))]
 pub struct Build {
     /// The build's context: the directory the Containerfile's `COPY`
     /// and `ADD` read from. An absolute path in the sandbox.
@@ -34,6 +35,51 @@ pub struct Build {
     /// A value for each `ARG` of the Containerfile, by its name.
     #[serde(default)]
     pub build_args: BTreeMap<String, String>,
+    /// Where the image is pushed once it is built, to be run in Diverge.
+    /// `null` pushes nothing: the image is gone when the sandbox stops,
+    /// seconds after its last use.
+    #[serde(deserialize_with = "written")]
+    pub push_to: Option<PushTo>,
+}
+
+/// A member that may be `null`, and must be written.
+fn written<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<PushTo>, D::Error> {
+    Option::deserialize(deserializer)
+}
+
+/// Where a built image is pushed, and why.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PushTo {
+    /// The provider, by its identity: the Developer tool's
+    /// `list_providers` lists them.
+    pub provider: Provider,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
+}
+
+/// A provider's identity.
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Provider {
+    pub issuer: String,
+    pub subject: String,
+}
+
+/// Rule 6: the Developer tool that pushes for a build asked by `caller`,
+/// or why none does.
+fn pusher<'a>(to: &PushTo, developer: Option<&'a crate::Developer>, caller: Option<&crate::Agent>) -> Result<&'a crate::Developer, String> {
+    if to.provider.issuer.is_empty() || to.provider.subject.is_empty() {
+        return Err("`push_to.provider` is a provider's identity: its `issuer` and its `subject`, neither empty".to_string());
+    }
+    if to.justification.trim().is_empty() {
+        return Err("`push_to.justification` says why, for whoever authorizes it, and is empty".to_string());
+    }
+    let developer = developer.ok_or("this sandbox was made with no Developer tool, so nothing pushes its images: `push_to` is `null`")?;
+    if caller != Some(&developer.agent) {
+        return Err("an image built here is pushed for the agent whose sandbox this is, and another is calling: `push_to` is `null`".to_string());
+    }
+    Ok(developer)
 }
 
 /// A directory of the sandbox, mounted into a build's `RUN` steps.
@@ -162,10 +208,20 @@ async fn digest(id: &str) -> Result<String, String> {
 ///    the end of what the build wrote.
 /// 5. A build that succeeds is put into the record of builds, with
 ///    its context and its Containerfile, for `list_images`.
-pub async fn build(parameters: Build) -> Result<Value, String> {
+/// 6. **With `push_to`, a build is answered once its image is pushed.**
+///    The sandbox stops seconds after its last use, and the image with
+///    it, so a push asked for afterwards may come too late. The call is a
+///    use, and holds the sandbox until the push has ended. `digest` is
+///    then the one pushed, which a template names, and `built` the one
+///    here. What cannot be pushed at all is refused before the build.
+pub async fn build(parameters: Build, caller: Option<&crate::Agent>) -> Result<Value, String> {
     if let Some(why) = parameters.refused() {
         return Err(why);
     }
+    let push = match &parameters.push_to {
+        Some(to) => Some((pusher(to, crate::developer(), caller)?, to)),
+        None => None,
+    };
     if !Path::new(&parameters.context).is_dir() {
         return Err(format!("the context {} is not a directory", parameters.context));
     }
@@ -190,14 +246,31 @@ pub async fn build(parameters: Build) -> Result<Value, String> {
     let digest = digest(id).await?;
     // Rule 5.
     images::remember(images::Built::now(id, &digest, &parameters.context, &containerfile)).await;
-    Ok(json!({ "digest": digest, "id": id, "output": end(&said.output()) }))
+    let output = end(&said.output());
+    // Rule 6.
+    let Some((developer, to)) = push else {
+        return Ok(json!({ "digest": digest, "id": id, "output": output }));
+    };
+    let pushed = developer::push(developer, &digest, to).await.map_err(|why| format!("the image {digest} was built, and was not pushed: {why}"))?;
+    Ok(answered(pushed, &digest, id, &output))
+}
+
+/// Rule 6: the answer of a build whose image was pushed, `pushed` being
+/// what the push answered.
+fn answered(pushed: Value, digest: &str, id: &str, output: &str) -> Value {
+    let mut answer = pushed;
+    answer["built"] = json!(digest);
+    answer["id"] = json!(id);
+    answer["output"] = json!(output);
+    answer
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn parameters(value: Value) -> Build {
+    fn parameters(mut value: Value) -> Build {
+        value["push_to"] = Value::Null;
         serde_json::from_value(value).expect("the parameters decode")
     }
 
@@ -228,7 +301,39 @@ mod tests {
         assert!(parameters(json!({ "context": "/work", "mounts": [{ "source": "/a:/b", "target": "/c" }] })).refused().is_some());
         assert!(parameters(json!({ "context": "/work", "mounts": [{ "source": "/a", "target": "c" }] })).refused().is_some());
         assert!(parameters(json!({ "context": "/work", "build_args": { "A=B": "c" } })).refused().is_some());
-        assert!(serde_json::from_value::<Build>(json!({ "context": "/work", "other": 1 })).is_err());
+        assert!(serde_json::from_value::<Build>(json!({ "context": "/work", "push_to": null, "other": 1 })).is_err());
+    }
+
+    #[test]
+    fn where_an_image_is_pushed_must_be_said() {
+        assert!(serde_json::from_value::<Build>(json!({ "context": "/work" })).is_err_and(|error| error.to_string().contains("push_to")));
+        assert!(serde_json::from_value::<Build>(json!({ "context": "/work", "push_to": null })).expect("nothing is pushed").push_to.is_none());
+        let schema = serde_json::to_value(schemars::schema_for!(Build)).expect("the schema is JSON");
+        assert_eq!(schema["required"], json!(["context", "push_to"]));
+        assert!(schema["properties"]["push_to"].to_string().contains("null"), "{}", schema["properties"]["push_to"]);
+    }
+
+    #[test]
+    fn what_cannot_be_pushed_is_refused_before_the_build() {
+        let to = |issuer: &str, why: &str| -> PushTo { serde_json::from_value(json!({ "provider": { "issuer": issuer, "subject": "s" }, "justification": why })).expect("a push") };
+        let agent = |index| crate::Agent { template: "9f2c".to_string(), index };
+        let developer = crate::Developer { template: "ab".to_string(), agent: agent(3) };
+        assert_eq!(pusher(&to("i", "why"), Some(&developer), Some(&agent(3))), Ok(&developer));
+        for (to, developer, caller, says) in [
+            (to("", "why"), Some(&developer), Some(agent(3)), "identity"),
+            (to("i", " "), Some(&developer), Some(agent(3)), "justification"),
+            (to("i", "why"), None, Some(agent(3)), "no Developer tool"),
+            (to("i", "why"), Some(&developer), Some(agent(4)), "another is calling"),
+            (to("i", "why"), Some(&developer), None, "another is calling"),
+        ] {
+            assert!(pusher(&to, developer, caller.as_ref()).is_err_and(|why| why.contains(says)), "{says}");
+        }
+    }
+
+    #[test]
+    fn a_pushed_build_answers_the_digest_a_template_names() {
+        let answer = answered(json!({ "digest": "sha256:b", "provider": { "issuer": "i", "subject": "s" }, "platforms": ["linux/amd64"], "pushed": true }), "sha256:a", "sha256:c", "STEP 1");
+        assert_eq!((&answer["digest"], &answer["built"], &answer["id"], &answer["output"], &answer["pushed"]), (&json!("sha256:b"), &json!("sha256:a"), &json!("sha256:c"), &json!("STEP 1"), &json!(true)));
     }
 
     #[test]
