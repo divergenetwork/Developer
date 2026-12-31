@@ -35,7 +35,7 @@
       "namespace"
     ]
   },
-  "memory": 134217728,
+  "memory": 100663296,
   "disk": 268435456,
   "mode": "lazy",
   "scope": "instance",
