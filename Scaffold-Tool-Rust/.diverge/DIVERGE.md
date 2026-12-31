@@ -32,14 +32,24 @@ every part a Diverge tool has is in it, each doing something small.
 
 ## Setting it up
 
-Make a tool template of it, and list the template on an agent:
+Make a tool template of it, and attach it to an agent:
 
-```bash
-diverge run tools templates create '{"image":{"digest":"<digest>"},"extra_memory":0,"extra_disk":0,"arguments":{"greeting":"Hello"}}'
-diverge run agents edit '{"agent":{"name":"<agent>"},"patch":[{"op":"add","path":"/tools/<tool template id>","value":{}}]}'
+```json
+{
+  "image": {"digest": "<digest>",
+            "references": [{"registry": "registry.diverge.network", "name": "<namespace>/scaffold-tool"}]},
+  "extra_memory": 0,
+  "extra_disk": 0,
+  "arguments": {"greeting": "Hello"},
+  "authorizer": "none"
+}
 ```
 
 - **`greeting`:** what a greeting begins with. Absent, `Hello`.
+- **`authorizer`:** `"none"` serves everything but
+  `civilization_version`, which asks the civilization. For that one, name
+  an authorizer that allows `info`; `"admin"` allows it, and everything
+  else on your civilization with it.
 
 It takes no credential. Each agent that has it has a tool of its own.
 
@@ -69,12 +79,21 @@ A page that lists the greetings and adds one.
 
 A request from the public, through a public URL, is refused.
 
+## What it is allowed to do
+
+What its template's `authorizer` allows. It makes one request, and gives a
+justification with it:
+
+| request | what for |
+|---|---|
+| `info` | to say the civilization's version, when an agent calls `civilization_version` |
+
 ## What it keeps
 
 Its greetings, in its own database. Another agent's tool has greetings
-of its own. A tool taken from its agent loses them.
+of its own. They are deleted with the tool or with the agent. Detached
+from its agent, the tool stops and keeps them.
 
 ## What it needs
 
-256 MiB of memory and 256 MiB of disk. It asks the civilization for no
-permission.
+256 MiB of memory and 256 MiB of disk.

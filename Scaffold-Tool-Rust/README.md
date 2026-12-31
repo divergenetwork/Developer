@@ -8,7 +8,7 @@ a tool has.
 | part | what the scaffold does with it | where |
 |---|---|---|
 | Arguments | one setting, `greeting`, checked at registration | `src/arguments.rs` |
-| Registration | `POST /register`, once; the permissions it asks for | `src/register.rs` |
+| Registration | `POST /register`, once | `src/register.rs` |
 | MCP tools | `hello`, `greetings`, `civilization_version` | `src/mcp.rs` |
 | The caller | who the civilization says is calling, on a tool call and on a request | `src/caller.rs` |
 | Database | the greetings, in the tool's own Postgres | `src/store.rs` |
@@ -107,7 +107,7 @@ curl -sS -i -X POST http://127.0.0.1:18080/register -H 'Content-Type: applicatio
   -d "{\"arguments\":{},\"template\":\"$Z\",\"owner\":{\"agent\":{\"template\":\"$Z\",\"index\":0}},\"image\":{\"digest\":\"sha256:$Z\"},\"kind\":\"tool\"}"
 ```
 
-`/register` answers `200`, and a second time `409`. Arguments the
+`/register` answers `204`, and a second time `409`. Arguments the
 schema refuses are `400`, with why. The tools list over `/mcp`.
 
 What needs the proxy is not there on your machine: the database and
@@ -131,6 +131,11 @@ prints.
   session timeouts are off: see `serve` in `src/main.rs`.
 - **The caller is the one the civilization attests**, never one a request
   claims.
+- **Every request to the civilization says why it is made**, and its
+  authorizer judges it: see `src/civilization.rs`. A refusal is final, and
+  what the authorizer said is passed on.
+- **No request is refused for its length.** The limits the libraries set
+  are off: see `serve` in `src/main.rs`.
 - **The SDK is one exact version.** It is the version of Diverge the
   image is built for.
 - **Base images are pinned by digest**, and the lockfile is committed:

@@ -13,7 +13,7 @@ use rmcp::model::MetaObject;
 /// A caller, in words, for a greeting to be kept under.
 ///
 /// `public` is a request through a public URL the tool is exposed at,
-/// which no grant was checked for.
+/// which no authorizer was asked about.
 fn named(caller: Caller) -> String {
     match caller {
         Caller::Agent(agent) => match agent.key.name {

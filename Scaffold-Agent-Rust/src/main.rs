@@ -79,6 +79,8 @@ async fn serve() {
         .route("/register", axum::routing::post(register::register))
         .route("/run", axum::routing::post(run::run))
         .route("/enqueue", axum::routing::post(run::enqueue))
+        // A body is as long as the civilization lets it be.
+        .layer(axum::extract::DefaultBodyLimit::disable())
         .with_state(Arc::new(State::default()));
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", diverge_sdk::container_proxy::inside::port())).await.expect("the port could not be bound");
     axum::serve(listener, app).await.expect("the server stopped unexpectedly");

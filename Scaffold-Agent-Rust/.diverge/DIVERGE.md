@@ -54,22 +54,31 @@ once.
 
 ## Setting it up
 
-Make an agent template of it, and an agent:
+Make an agent template of it, and an agent of that:
 
-```bash
-diverge run agents templates create '{"image":{"digest":"<digest>"},"extra_memory":0,"extra_disk":0,"arguments":{"greeting":"Hello"}}'
-diverge run agents create '{"template":"<agent template id>","name":"<agent>"}'
+```json
+{
+  "type": "agent",
+  "image": {"digest": "<digest>",
+            "references": [{"registry": "registry.diverge.network", "name": "<namespace>/scaffold-agent"}]},
+  "extra_memory": 0,
+  "extra_disk": 0,
+  "arguments": {"greeting": "Hello"},
+  "tools": [],
+  "authorizer": "none"
+}
 ```
 
 - **`greeting`:** what the agent's greeting begins with. Absent,
   `Hello`.
+- **`tools`:** the tool templates each agent of the template has, by id.
+  A tool can also be attached to one agent, and detached again.
+- **`authorizer`:** `"none"` serves everything but the word
+  `civilization`, which asks the civilization. For that one, name an
+  authorizer that allows `info`; `"admin"` allows it, and everything else
+  on your civilization with it.
 
-It takes no credential. Give it a tool by listing the tool's template
-on it:
-
-```bash
-diverge run agents edit '{"agent":{"name":"<agent>"},"patch":[{"op":"add","path":"/tools/<tool template id>","value":{}}]}'
-```
+It takes no credential.
 
 ## Chat
 
@@ -87,13 +96,21 @@ It takes text, and no image, audio or file. By a message's first word:
 It answers every question evenly, whatever is asked: one half for a
 yes or no, and the same probability for every option and every level.
 
+## What it is allowed to do
+
+What its template's `authorizer` allows. It makes one request, and gives a
+justification with it:
+
+| request | what for |
+|---|---|
+| `info` | to say the civilization's version, when a message says `civilization` |
+
 ## What it keeps
 
 How many messages it has answered, in its own database, and how many
 every agent of the image has answered, in the image's. It keeps no
-conversation.
+conversation. Its own count is deleted with the agent.
 
 ## What it needs
 
-256 MiB of memory and 256 MiB of disk. It asks the civilization for no
-permission.
+256 MiB of memory and 256 MiB of disk.

@@ -1,8 +1,7 @@
 //! The API, beneath `/api`: plain HTTP, for a caller that knows it.
 //!
-//! An agent or another tool reaches it over its own civilization connection,
-//! and a person with `diverge run tools api`. Nothing
-//! outside `/frontend` and `/api` is reachable from outside the
+//! An account, an agent or another tool reaches it through the
+//! civilization, where its own authorizer allows it. Nothing outside `/frontend` and `/api` is reachable from outside the
 //! container. The rules:
 //!
 //! 1. `GET /api/greetings` is the latest greetings, the newest first:

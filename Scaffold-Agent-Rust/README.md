@@ -6,8 +6,8 @@ with fixed words, and does once each thing an agent can do.
 
 | part | what the scaffold does with it | where |
 |---|---|---|
-| Arguments | `greeting`, and the tools it depends on, checked at registration | `src/arguments.rs` |
-| Registration | `POST /register`, once; its permissions | `src/register.rs` |
+| Arguments | `greeting`, checked at registration | `src/arguments.rs` |
+| Registration | `POST /register`, once | `src/register.rs` |
 | A run | `POST /run`, answered as a stream of chunks; one at a time | `src/run.rs`, `src/claim.rs` |
 | Chat | every message said back, then answered | `src/chat.rs` |
 | Messages mid-run | `POST /enqueue`, taken as one more turn | `src/run.rs`, `src/queue.rs` |
@@ -157,6 +157,11 @@ prints.
   began is a notification, fatal where the run cannot go on.
 - **One run at a time**, and no message accepted by a run that has
   decided to end.
+- **Every request to the civilization says why it is made**, and its
+  authorizer judges it: see `src/civilization.rs`. A refusal is final, and
+  what the authorizer said is passed on.
+- **No request is refused for its length.** The limits the libraries set
+  are off: see `serve` in `src/main.rs`.
 - **The SDK is one exact version.** It is the version of Diverge the
   image is built for.
 - **Base images are pinned by digest**, and the lockfile is committed:
