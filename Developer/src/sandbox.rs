@@ -1,38 +1,47 @@
 //! A sandbox, as the civilization has it: the template it is made from, and
 //! each thing asked of the civilization about one.
 //!
-//! A sandbox is a tool of the Developer-Sandbox image, and the calling
-//! agent's own. This tool makes its template, gives it to the agent
-//! that asked, and takes it away again, all through the civilization, as
-//! itself.
+//! A sandbox is a tool of the Developer-Sandbox image. This tool makes its
+//! template, gives it to the agent that asked, and deletes it, all
+//! through the civilization, as itself.
 //!
 //! The rules:
 //!
 //! 1. **The image is named here, by its digest**: see [`DIGEST`]. A
 //!    release of the sandbox this tool is to deploy is a new digest
 //!    here, and a release of this tool.
-//! 2. **A sandbox is made with its name and with this tool's own
-//!    template id**, as its arguments. Its MCP server names itself by
-//!    the name, and it has its GitHub accounts from this tool's API.
-//! 3. **A sandbox is a template of its own.** The name is part of the
-//!    template, so two sandboxes of one agent are two templates, and
-//!    the agent has a tool of each.
-//! 4. **A sandbox has no volume, no mount and no exposure.**
-//! 5. **Every template and every sandbox this tool makes carries
-//!    [`TAG`]**, and the civilization lets this tool act on what carries it
-//!    and on nothing else. A container has no leave over what it made
-//!    by having made it: the tag is the leave.
-//! 6. **A sandbox exists while its agent has it.** Nothing deletes
-//!    one: taken from its agent, it is gone, and its database with it.
+//! 2. **A sandbox is made with its name and with what names this tool**,
+//!    as its arguments. Its MCP server names itself by the name, and it
+//!    has its GitHub accounts from this tool's API.
+//! 3. **A sandbox is a template of its own.** The name and this tool are
+//!    part of the template, so two sandboxes of one agent are two
+//!    templates, and so are two agents' of one name.
+//! 4. **Its authorizer is this tool**, which allows it to have its
+//!    GitHub accounts and nothing else: see
+//!    [`authorizer`](crate::authorizer).
+//! 5. **It is shared by whoever has it**, as its image's scope says. So
+//!    another agent, such as one that reviews what is built in it, may
+//!    be given the same sandbox, and reads the same files.
+//! 6. **It is deleted here**: detached from the agent it was deployed
+//!    for, then deleted, and then its template. The civilization
+//!    deletes no tool that an agent still has.
 
 use diverge_sdk::shared::containers::request::{Image, Reference};
-use diverge_sdk::civilization::endpoints::tools;
+use diverge_sdk::civilization::authorizer::{Authorizer, Instance};
+use diverge_sdk::civilization::endpoints::{agents, tools};
 use diverge_sdk::civilization::endpoints::tools::templates::Template;
+use diverge_sdk::civilization::key::exact;
 use serde_json::json;
 
+use crate::civilization::asked;
+use crate::fault::Fault;
+use crate::instances;
+use crate::register::Registered;
+use crate::sandboxes::Owner;
 use crate::state::Shared;
 use crate::target;
-use crate::tools::{self as having, Refused};
+use crate::tools::{self as having, Named};
+use crate::why::For;
 
 /// The digest that stood where the sandbox's image was not released
 /// yet: no image has it. A test fails where it stands again.
@@ -61,30 +70,29 @@ pub const MEMORY: u64 = 134_217_728;
 /// its image's document says. 1 GiB.
 pub const DISK: u64 = 1_073_741_824;
 
-/// The tag on everything this tool makes: rule 5.
-pub const TAG: &str = "developer-sandbox";
-
 /// Whether the sandbox's image is released, and so can be deployed.
 pub fn released() -> bool {
     DIGEST != PLACEHOLDER
 }
 
 /// The template of the sandbox named `name`, with `extra_memory` and
-/// `extra_disk` bytes beyond its image's own, made by a Developer tool
-/// of the template `developer`: rules 2 to 4.
-pub fn template(name: &str, extra_memory: u64, extra_disk: u64, developer: &str) -> Template {
+/// `extra_disk` bytes beyond its image's own, made by the Developer
+/// tool `own`: rules 2 to 4.
+pub fn template(name: &str, extra_memory: u64, extra_disk: u64, own: &Registered) -> Template {
+    let agent = exact::Agent { template: own.agent.template.clone(), index: own.agent.index };
     Template {
         image: Image { digest: DIGEST.to_string(), references: vec![Reference { registry: REGISTRY.to_string(), name: REPOSITORY.to_string() }] },
         extra_memory,
         extra_disk,
-        arguments: json!({ "name": name, "developer_template": developer }),
-        provider: None,
-        fuse_file_mounts: Vec::new(),
-        fuse_directory_mounts: Vec::new(),
-        agent_fuse_file_mounts: Vec::new(),
-        agent_fuse_directory_mounts: Vec::new(),
+        arguments: json!({ "name": name, "developer": { "template": own.template, "agent": agent } }),
+        authorizer: Authorizer::Instance(Instance { template: own.template.clone(), agent }),
         expose: Vec::new(),
     }
+}
+
+/// Whether `image` is a sandbox's, of whichever release.
+fn sandboxed(image: &Image) -> bool {
+    image.digest == DIGEST || image.references.iter().any(|reference| reference.registry == REGISTRY && reference.name == REPOSITORY)
 }
 
 /// The name the sandbox named `name` gives its MCP server, which is
@@ -93,57 +101,25 @@ pub fn prefix(name: &str) -> String {
     format!("sandbox-{name}")
 }
 
-/// The tags a record is given: [`TAG`].
-fn tags() -> Vec<String> {
-    vec![TAG.to_string()]
+/// Make the template `template` of the sandbox named `name`, or find it
+/// made already. It answers the template's id.
+pub async fn make_template(state: &Shared, why: For<'_>, name: &str, template: &Template) -> Result<String, Fault> {
+    asked!(state, tools::templates::create, why, format!("make the tool template of the sandbox {name}"), { template: template.clone() }, {
+        // One made before is the same template: its id is its contents.
+        Answer::Created(id) | Answer::Exists(id) => Ok(id),
+        Answer::AuthorizerNotFound => Err(Fault::Settled("the civilization has no record of this Developer tool, which is to be the sandbox's authorizer".to_string())),
+    })
 }
 
-/// Make the template `template`, or find it made already, and tag it.
-/// It answers the template's id.
-pub async fn make_template(state: &Shared, template: Template) -> Result<String, String> {
-    use tools::templates::create::client::execute::execute;
-    use tools::templates::create::client::request::Frame as Request;
-    use tools::templates::create::server::response::Frame as Answer;
-    let request = &Request { template, relay: None };
-    let id = match state.civilization.open(&state.client, "the sandbox's template", |handle| async move { execute(&handle, request).await }).await? {
-        // One made before, by this tool or by any other, is the same
-        // template: its id is its contents.
-        Answer::Created(id) | Answer::Exists(id) => id,
-        Answer::Forbidden => return Err("the civilization does not let this tool make a tool template".to_string()),
-        Answer::Error(error) => return Err(format!("the sandbox's template could not be made: {}", error.0)),
-    };
-    use tools::templates::tag::client::execute::execute as tag;
-    use tools::templates::tag::client::request::Frame as Tag;
-    use tools::templates::tag::server::response::Frame as Tagged;
-    let request = &Tag { id: id.clone(), tags: tags(), relay: None };
-    match state.civilization.open(&state.client, "the sandbox's template", |handle| async move { tag(&handle, request).await }).await? {
-        Tagged::Tagged => Ok(id),
-        Tagged::NotFound => Err("the sandbox's template was made, and is gone".to_string()),
-        Tagged::Forbidden => Err("the civilization does not let this tool tag the template it made".to_string()),
-        Tagged::Error(error) => Err(format!("the sandbox's template could not be tagged: {}", error.0)),
-    }
-}
-
-/// Give the agent numbered `agent_index` of the template
-/// `agent_template` the sandbox of the template `template`, and tag
-/// it: rules 5 and 6. An agent that is running has the sandbox's tools
-/// at once.
-pub async fn give(state: &Shared, template: &str, agent_template: &str, agent_index: u64) -> Result<(), String> {
-    having::give(state, target::agent(agent_template, agent_index), template).await.map_err(|refused| match refused {
-        Refused::Forbidden => "the civilization does not let this tool give the sandbox to the agent that asked: it asks to give and take the tool templates it tagged, to and from the agent that has it".to_string(),
-        Refused::NoAgent => "the civilization has no such agent as the one that asked".to_string(),
-        other => other.to_string(),
-    })?;
-    use tools::tag::client::execute::execute;
-    use tools::tag::client::request::Frame as Request;
-    use tools::tag::server::response::Frame as Answer;
-    let request = &Request { tool: target::tool(template, Some(&(agent_template.to_string(), agent_index))), tags: tags(), relay: None };
-    match state.civilization.open(&state.client, "the sandbox", |handle| async move { execute(&handle, request).await }).await? {
-        Answer::Tagged => Ok(()),
-        Answer::NotFound => Err("the sandbox was given to the agent, and is gone".to_string()),
-        Answer::Forbidden => Err("the civilization does not let this tool tag the sandbox it made".to_string()),
-        Answer::Error(error) => Err(format!("the sandbox could not be tagged: {}", error.0)),
-    }
+/// Give `owner` the sandbox named `name`, of the template `template`:
+/// an agent that is running has its tools at once.
+pub async fn give(state: &Shared, why: For<'_>, name: &str, template: &str, owner: &Owner) -> Result<(), Fault> {
+    asked!(state, agents::attach, why, format!("attach the sandbox {name}, of the tool template {template}, to the agent {owner}"), { agent: target::agent(&owner.template, owner.index), template: template.to_string() }, {
+        Answer::Attached => Ok(()),
+        Answer::NotFound => Err(Fault::Settled(format!("the civilization has no agent {owner}"))),
+        Answer::TemplateNotFound => Err(Fault::Settled("the sandbox's template was made, and is gone".to_string())),
+        Answer::InTemplate => Err(Fault::Settled("the agent's own template lists that sandbox already".to_string())),
+    })
 }
 
 /// The name a sandbox was made with, as its template's arguments say
@@ -152,81 +128,60 @@ fn name_of(arguments: Option<&serde_json::Value>) -> Option<String> {
     arguments?.get("name")?.as_str().map(str::to_string)
 }
 
-/// The names of the sandboxes that agent has on the civilization now,
-/// whichever Developer tool deployed each: every tool it owns that
-/// carries [`TAG`], by the `name` its template was made with.
+/// The names of the sandboxes that `owner` has on the civilization now,
+/// whichever Developer tool deployed each.
 ///
 /// This tool's own database knows the sandboxes of its own release. A
 /// Developer tool of another release keeps another, and its sandboxes
 /// stay on the agent when it is replaced: the civilization is who knows
-/// every one.
-pub async fn names(state: &Shared, agent_template: &str, agent_index: u64) -> Result<Vec<String>, String> {
-    use futures_util::StreamExt as _;
-    use tools::list::client::execute::execute;
-    use tools::list::client::request::{Filter, Frame as Request};
-    use tools::list::server::response::Frame as Answer;
-    let owner = diverge_sdk::civilization::reference::Owner::Agent(target::agent(agent_template, agent_index));
-    let request = &Request { filter: Filter { owners: vec![owner], all_tags: tags(), ..Filter::default() }, arguments: true, count: None, relay: None };
-    let (mut answers, cancel) = state.civilization.open(&state.client, "the agent's sandboxes", |handle| async move { execute(&handle, request).await }).await?;
-    let mut found: Vec<(String, Option<String>)> = Vec::new();
-    let outcome = loop {
-        match answers.next().await {
-            Some(Ok(Answer::Added(listed) | Answer::Changed(listed))) => {
-                found.retain(|(id, _)| *id != listed.id);
-                let name = name_of(listed.template.arguments.as_ref());
-                found.push((listed.id, name));
-            }
-            Some(Ok(Answer::Removed(listed))) => found.retain(|(id, _)| *id != listed.id),
-            Some(Ok(Answer::Listed)) => break Ok(found.into_iter().filter_map(|(_, name)| name).collect()),
-            Some(Ok(Answer::Forbidden)) => break Err("the civilization does not let this tool list the agent's sandboxes".to_string()),
-            Some(Ok(Answer::Error(error))) => break Err(error.0.to_string()),
-            Some(Err(error)) => break Err(error.to_string()),
-            None => break Err("the civilization ended the list before it was whole".to_string()),
-        }
+/// every one. Only a sandbox's arguments are asked for: another tool's
+/// may hold a credential.
+pub async fn names(state: &Shared, why: For<'_>, owner: &Owner) -> Result<Vec<String>, Fault> {
+    let Some(record) = instances::agent::read(state, why, target::agent(&owner.template, owner.index)).await? else {
+        return Ok(Vec::new());
     };
-    let _ = cancel.cancel().await;
-    outcome
+    let has: Vec<String> = record.tools.into_keys().collect();
+    let sandboxes: Vec<String> = crate::templates::tool::listed(state, why, &has, false).await?.into_iter().filter(|listed| sandboxed(&listed.template.image)).map(|listed| listed.id).collect();
+    Ok(crate::templates::tool::listed(state, why, &sandboxes, true).await?.iter().filter_map(|listed| name_of(listed.template.arguments.as_ref())).collect())
 }
 
-/// What taking a sandbox from its agent came to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Taken {
-    /// The agent has it no more, and so it is gone: taken now, or not
-    /// there to take.
+/// What deleting a sandbox came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Deleted {
+    /// It is gone: deleted now, or not there to delete.
     Gone,
-    /// The agent is in the middle of a call into it: the civilization takes
-    /// no tool from an agent that is, and nothing was done.
-    Active,
+    /// The civilization does not delete it now, and why.
+    Waiting(String),
 }
 
-/// Take the sandbox of the template `template` from that agent: rule
-/// 6. One the agent has not, and an agent that is gone, are taken.
+/// Delete the sandbox named `name`, of the template `template`, which
+/// was deployed for `owner`: rule 6.
 ///
-/// The agent is read first: a sandbox whose deployment failed before
-/// it was given is not on its agent, and there is nothing to ask the
-/// civilization to take.
-pub async fn take(state: &Shared, template: &str, agent_template: &str, agent_index: u64) -> Result<Taken, String> {
-    match crate::instances::agent::read(state, target::agent(agent_template, agent_index)).await? {
-        Some(record) if record.tools.contains_key(template) => {}
-        _ => return Ok(Taken::Gone),
+/// It is read first: a sandbox whose deployment failed before it was
+/// given is not there, and there is nothing to ask for.
+pub async fn delete(state: &Shared, why: For<'_>, name: &str, template: &str, owner: &Owner) -> Result<Deleted, Fault> {
+    let named: Named = (template.to_string(), None);
+    let Some(record) = having::listed(state, why, std::slice::from_ref(&named)).await?.into_iter().next() else {
+        return Ok(Deleted::Gone);
+    };
+    if record.agents.iter().any(|agent| agent.template == owner.template && agent.index == owner.index) {
+        let waiting = having::take(state, why, &format!("detach the sandbox {name}, of the tool template {template}, from the agent {owner}"), owner, template).await?;
+        if let Some(why) = waiting {
+            return Ok(Deleted::Waiting(why));
+        }
     }
-    match having::take(state, target::agent(agent_template, agent_index), template).await {
-        Ok(()) | Err(Refused::NoAgent) => Ok(Taken::Gone),
-        Err(Refused::Active) => Ok(Taken::Active),
-        Err(Refused::Forbidden) => Err("the civilization does not let this tool take the sandbox from its agent".to_string()),
-        Err(other) => Err(other.to_string()),
-    }
+    asked!(state, tools::delete, why, format!("delete the sandbox {name}, of the tool template {template}, with everything in it"), { tool: target::tool(template, None) }, {
+        Answer::Deleted | Answer::NotFound => Ok(Deleted::Gone),
+        Answer::InUse { agents, named } => Ok(Deleted::Waiting(having::in_use(&agents, &named))),
+    })
 }
 
-/// Delete the template `id`, where no agent has a sandbox of it any
-/// longer. One that is in use, by another agent's sandbox of the same
-/// name and size, is left, and so is one that cannot be deleted: a
-/// template nobody uses costs nothing.
-pub async fn delete_template(state: &Shared, id: &str) {
-    use tools::templates::delete::client::execute::execute;
-    use tools::templates::delete::client::request::Frame as Request;
-    let request = &Request { id: id.to_string(), relay: None };
-    let _ = state.civilization.open(&state.client, "the sandbox's template", |handle| async move { execute(&handle, request).await }).await;
+/// Delete the template `id`, once its sandbox is gone. One that cannot
+/// be is left: a template nobody uses costs nothing.
+pub async fn delete_template(state: &Shared, why: For<'_>, name: &str, id: &str) {
+    let _: Result<(), Fault> = asked!(state, tools::templates::delete, why, format!("delete the tool template {id} of the sandbox {name}, which is deleted"), { id: id.to_string() }, {
+        Answer::Deleted | Answer::NotFound | Answer::InUse => Ok(()),
+    });
 }
 
 #[cfg(test)]
@@ -239,30 +194,48 @@ mod tests {
         assert!(DIGEST.strip_prefix("sha256:").is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))));
     }
 
+    /// The Developer tool of the template `own`, of the agent 2 of `9f2c`.
+    fn own(template: &str) -> Registered {
+        let agent = diverge_sdk::civilization::key::Agent { template: "9f2c".to_string(), index: 2, name: Some("dev".to_string()) };
+        Registered { arguments: serde_json::from_value(json!({ "namespace": "a" })).expect("arguments"), template: template.to_string(), image: "sha256:0".to_string(), agent }
+    }
+
     #[test]
-    fn a_sandbox_is_made_with_its_name_and_this_tools_own_template() {
-        let made = serde_json::to_value(template("main", 0, 1024, &"ab".repeat(32))).expect("JSON");
+    fn a_sandbox_is_made_with_its_name_and_this_tool_which_is_its_authorizer() {
+        let made = serde_json::to_value(template("main", 0, 1024, &own("ab"))).expect("JSON");
+        let tool = json!({ "template": "ab", "agent": { "template": "9f2c", "index": 2 } });
         assert_eq!(
             made,
             json!({
                 "image": { "digest": DIGEST, "references": [{ "registry": REGISTRY, "name": REPOSITORY }] },
                 "extra_memory": 0,
                 "extra_disk": 1024,
-                "arguments": { "name": "main", "developer_template": "ab".repeat(32) },
+                "arguments": { "name": "main", "developer": tool },
+                "authorizer": tool,
             })
         );
-        // Two names are two templates: an agent has a tool of each.
-        assert_ne!(template("main", 0, 0, "ab"), template("other", 0, 0, "ab"));
+        // Two names, and two Developer tools, are two templates.
+        assert_ne!(template("main", 0, 0, &own("ab")), template("other", 0, 0, &own("ab")));
+        assert_ne!(template("main", 0, 0, &own("ab")), template("main", 0, 0, &own("cd")));
         assert_eq!(prefix("main"), "sandbox-main");
     }
 
     #[test]
+    fn a_sandbox_is_told_from_any_other_tool_by_its_image_whatever_its_release() {
+        let image = |digest: &str, registry: &str, name: &str| Image { digest: digest.to_string(), references: vec![Reference { registry: registry.to_string(), name: name.to_string() }] };
+        assert!(sandboxed(&Image { digest: DIGEST.to_string(), references: Vec::new() }));
+        assert!(sandboxed(&image("sha256:old", REGISTRY, REPOSITORY)));
+        assert!(!sandboxed(&image("sha256:old", "docker.io", REPOSITORY)));
+        assert!(!sandboxed(&image("sha256:old", REGISTRY, "diverge/keyring")));
+    }
+
+    #[test]
     fn a_sandboxs_name_is_read_from_what_it_was_made_with() {
-        let made = template("api-v2", 0, 0, "ab");
+        let made = template("api-v2", 0, 0, &own("ab"));
         assert_eq!(name_of(Some(&made.arguments)), Some("api-v2".to_string()));
         // Arguments that were not answered, and ones that say no name, name nothing.
         assert_eq!(name_of(None), None);
-        assert_eq!(name_of(Some(&json!({ "developer_template": "ab" }))), None);
+        assert_eq!(name_of(Some(&json!({ "developer": "ab" }))), None);
         assert_eq!(name_of(Some(&json!({ "name": 7 }))), None);
     }
 
@@ -275,7 +248,7 @@ mod tests {
         assert!(document.contains(&format!("\"memory\": {MEMORY},\n")), "the sandbox's document states another memory");
         assert!(document.contains(&format!("\"disk\": {DISK},\n")), "the sandbox's document states another disk");
         assert_eq!((MEMORY, DISK), (128 * 1024 * 1024, 1024 * 1024 * 1024));
-        for member in ["\"name\": {", "\"developer_template\": {"] {
+        for member in ["\"name\": {", "\"developer\": {"] {
             assert!(document.contains(member), "the sandbox's document has no argument {member}");
         }
         // Its own source says how its server names itself.

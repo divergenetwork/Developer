@@ -16,8 +16,7 @@
 //!    One made of a person alone is seen in its maker's log, and is
 //!    not this tool's to answer.
 //! 2. **Only a request whose maker the caller owns is the caller's**:
-//!    an agent it made, a tool that an agent it made has, or a tool
-//!    it was given by `add_tool`. Any other request this tool hears is
+//!    an agent it made, or a tool of its own. Any other request this tool hears is
 //!    neither listed to the caller nor answered by it.
 //! 3. **Each call lists anew.** The civilization lists what is pending made
 //!    of this tool, then says the list is whole: a call reads it to
@@ -31,10 +30,10 @@
 use std::time::Duration;
 
 use diverge_sdk::civilization::creator::Creator;
-use diverge_sdk::civilization::endpoints::requests::list::client::execute::{ExecuteStream, execute};
+use diverge_sdk::civilization::endpoints::requests;
+use diverge_sdk::civilization::endpoints::requests::list::client::execute::execute;
 use diverge_sdk::civilization::endpoints::requests::list::client::request::Frame as Request;
 use diverge_sdk::civilization::endpoints::requests::list::server::response::{Frame as Answer, Request as Heard};
-use diverge_sdk::civilization::endpoints::requests::respond;
 use diverge_sdk::civilization::key;
 use futures_util::StreamExt as _;
 use rmcp::model::ContentBlock;
@@ -42,6 +41,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
+use crate::civilization::{asked, gathered};
+use crate::fault::{Fault, once_more};
 use crate::made::{self, Kind};
 use crate::owned::Whose;
 use crate::page::{self, Asked};
@@ -49,6 +50,7 @@ use crate::sandboxes::Owner;
 use crate::state::Shared;
 use crate::target::Reached;
 use crate::instances::At;
+use crate::why::For;
 use crate::{message, register, tools};
 
 /// `list_requests`'s parameters.
@@ -98,6 +100,8 @@ pub struct Respond {
     /// `text`.
     #[serde(default)]
     pub content: Option<Vec<ContentBlock>>,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// Who made a request, as one of the things an agent may own; `None`
@@ -115,90 +119,30 @@ fn maker(from: &Creator) -> Option<Reached> {
 }
 
 /// Whether `maker` is `whose`: rule 2.
-async fn mine(state: &Shared, whose: Whose<'_>, maker: &Reached) -> Result<bool, String> {
+async fn mine(state: &Shared, whose: Whose<'_>, why: For<'_>, maker: &Reached) -> Result<bool, String> {
     let pool = state.store.pool(&state.client).await?;
     match maker {
         Reached::Agent { template, index } => Ok(made::instance(pool, whose, Kind::Agent, template, *index).await?.is_some()),
         // An agent's own tool is whose the agent is.
         Reached::Tool { owner: Some((agent, index)), .. } if made::instance(pool, whose, Kind::Agent, agent, *index).await?.is_some() => Ok(true),
         // One the caller was given for itself, and a shared one that an agent of the caller's has.
-        Reached::Tool { template, owner } => Ok(tools::owned(state, whose, template, owner.as_ref().map(|(template, index)| At { template: template.clone(), index: *index }).as_ref()).await.is_ok()),
+        Reached::Tool { template, owner } => Ok(tools::owned(state, whose, why, template, owner.as_ref().map(|(template, index)| At { template: template.clone(), index: *index }).as_ref()).await.is_ok()),
     }
 }
 
-/// What is taken of a list: one frame of it, or its end.
-enum Taken {
-    /// A request is pending, or is pending still.
-    Told(Heard),
-    /// The request of this id is pending no more.
-    Withdrawn(String),
-    /// The list is whole.
-    Whole,
-}
-
-/// What is pending, kept as each frame is taken: a request told twice
-/// is kept once, and one withdrawn is dropped.
-fn keep(pending: &mut Vec<Heard>, taken: Taken) -> bool {
-    match taken {
-        Taken::Told(heard) => {
-            pending.retain(|known| known.id.0 != heard.id.0);
-            pending.push(heard);
-            true
-        }
-        Taken::Withdrawn(id) => {
-            pending.retain(|known| known.id.0 != id);
-            true
-        }
-        Taken::Whole => false,
-    }
-}
-
-/// One frame of a list, as what it tells; an error for a list the
-/// civilization would not make.
-fn taken(frame: Option<Result<Answer, impl std::fmt::Display>>) -> Result<Taken, String> {
-    match frame {
-        Some(Ok(Answer::Added(heard) | Answer::Changed(heard))) => Ok(Taken::Told(heard)),
-        Some(Ok(Answer::Removed(gone))) => Ok(Taken::Withdrawn(gone.id.0)),
-        Some(Ok(Answer::Listed)) => Ok(Taken::Whole),
-        Some(Ok(Answer::Forbidden)) => Err("the civilization does not let this tool list its requests".to_string()),
-        Some(Ok(Answer::Error(error))) => Err(error.0.to_string()),
-        Some(Err(error)) => Err(error.to_string()),
-        None => Err("the civilization ended the list".to_string()),
-    }
-}
-
-/// The list opened, kept open for as long as the stream is.
-async fn opened(state: &Shared) -> Result<(ExecuteStream, diverge_sdk::civilization::client::Cancel), String> {
-    let request = &Request { count: None, relay: None };
-    state.civilization.open(&state.client, "the requests", |handle| async move { execute(&handle, request).await }).await
-}
-
-/// What is pending made of this tool, read to the list's end: rule 3.
-async fn heard(state: &Shared) -> Result<Vec<Heard>, String> {
-    let (mut answers, cancel) = opened(state).await?;
-    let mut pending = Vec::new();
-    let outcome = loop {
-        match taken(answers.next().await) {
-            Ok(taken) => {
-                if !keep(&mut pending, taken) {
-                    break Ok(pending);
-                }
-            }
-            Err(why) => break Err(format!("the requests could not be listed: {why}")),
-        }
-    };
-    let _ = cancel.cancel().await;
-    outcome
-}
+/// What this tool asks to be told of.
+const DOING: &str = "hear the requests made of this Developer tool";
 
 /// What is pending that is `owner`'s, each with who made it: rules 2
 /// and 3.
-async fn pending(state: &Shared, owner: &Owner) -> Result<Vec<(Heard, Reached)>, String> {
-    let whose = Whose { namespace: register::namespace()?, owner };
+async fn pending(state: &Shared, why: For<'_>) -> Result<Vec<(Heard, Reached)>, String> {
+    let whose = Whose { namespace: register::namespace()?, owner: why.owner() };
     let mut owned = Vec::new();
-    for heard in heard(state).await? {
+    // Rule 3.
+    let heard = gathered!(state, requests::list, why, DOING, {}, |one: &Heard, other: &Heard| one.id.0 == other.id.0)?;
+    for heard in heard {
         let Some(maker) = maker(&heard.from) else { continue };
-        if mine(state, whose, &maker).await? {
+        if mine(state, whose, why, &maker).await? {
             owned.push((heard, maker));
         }
     }
@@ -210,7 +154,7 @@ async fn pending(state: &Shared, owner: &Owner) -> Result<Vec<(Heard, Reached)>,
 /// `more_before` and `more_after`. Each has its `id`; `from`, who made
 /// it; and `request`, what it asks, as content blocks. Rules 1 to 4.
 pub async fn list(state: &Shared, owner: &Owner, parameters: List) -> Result<Value, String> {
-    let mut owned = pending(state, owner).await?;
+    let mut owned = pending(state, For::agent(owner)).await?;
     owned.sort_by(|one, other| one.0.id.0.cmp(&other.0.id.0));
     let asked = Asked { after: parameters.after.as_deref(), before: parameters.before.as_deref(), count: parameters.count };
     let (page, more_before, more_after) = page::cut(owned, asked, |sorted, cursor| page::by_key(sorted, cursor.trim(), |(heard, _)| heard.id.0.as_str()))?;
@@ -228,29 +172,40 @@ pub async fn wait(state: &Shared, owner: &Owner, parameters: Wait) -> Result<Val
         return Err(format!("`timeout_seconds` is from 1 to {WAIT_MOST}, and {} is not", parameters.timeout_seconds));
     }
     let whose = Whose { namespace: register::namespace()?, owner };
-    let (mut answers, cancel) = opened(state).await?;
+    let why = For::agent(owner);
     let end = Instant::now() + Duration::from_secs(parameters.timeout_seconds);
-    let outcome = loop {
-        let Ok(frame) = tokio::time::timeout_at(end, answers.next()).await else { break Ok(None) };
-        match taken(frame) {
-            Ok(Taken::Told(heard)) => {
-                // Rule 2, and `from`.
-                let Some(maker) = maker(&heard.from) else { continue };
-                if parameters.from.as_ref().is_some_and(|from| *from != maker.named()) {
-                    continue;
+    let request = &Request { justification: Some(why.says(DOING)), count: None, relay: None };
+    let heard = once_more(|| async {
+        let (mut answers, cancel) = state.civilization.open(&state.client, |handle| async move { execute(&handle, request).await }).await?;
+        let outcome = loop {
+            let Ok(frame) = tokio::time::timeout_at(end, answers.next()).await else { break Ok(None) };
+            match frame {
+                Some(Ok(Answer::Added(heard) | Answer::Changed(heard))) => {
+                    // Rule 2, and `from`.
+                    let Some(maker) = maker(&heard.from) else { continue };
+                    if parameters.from.as_ref().is_some_and(|from| *from != maker.named()) {
+                        continue;
+                    }
+                    match mine(state, whose, why, &maker).await {
+                        Ok(true) => break Ok(Some((heard, maker))),
+                        Ok(false) => {}
+                        Err(why) => break Err(Fault::Settled(why)),
+                    }
                 }
-                match mine(state, whose, &maker).await {
-                    Ok(true) => break Ok(Some((heard, maker))),
-                    Ok(false) => {}
-                    Err(why) => break Err(why),
-                }
+                Some(Ok(Answer::Removed(_) | Answer::Listed)) => {}
+                Some(Ok(Answer::Unauthorized)) => break Err(Fault::refused(DOING, None)),
+                Some(Ok(Answer::UnauthorizedWithMessage(message))) => break Err(Fault::refused(DOING, Some(message))),
+                Some(Ok(Answer::UnauthorizedWithError(error))) => break Err(Fault::undecided(DOING, &error)),
+                Some(Ok(Answer::Error(error))) => break Err(Fault::failed(DOING, &error)),
+                Some(Err(error)) => break Err(Fault::Settled(format!("the requests could not be heard any longer: {error}"))),
+                None => break Err(Fault::Settled("the civilization ended the list of requests".to_string())),
             }
-            Ok(Taken::Withdrawn(_) | Taken::Whole) => {}
-            Err(why) => break Err(why),
-        }
-    };
-    let _ = cancel.cancel().await;
-    match outcome.map_err(|why| format!("the requests could not be listed: {why}"))? {
+        };
+        let _ = cancel.cancel().await;
+        outcome
+    })
+    .await?;
+    match heard {
         Some((heard, maker)) => Ok(json!({ "request": { "id": heard.id.0, "from": maker.named(), "respondable": heard.respondable, "request": heard.request } })),
         None => Ok(json!({ "request": null, "timed_out": true })),
     }
@@ -260,7 +215,8 @@ pub async fn wait(state: &Shared, owner: &Owner, parameters: Wait) -> Result<Val
 pub async fn answer(state: &Shared, owner: &Owner, parameters: Respond) -> Result<Value, String> {
     let id = parameters.id.trim().to_string();
     let content = message::content(parameters.text, parameters.content)?;
-    let owned = pending(state, owner).await?;
+    let why = For::asked(owner, &parameters.justification)?;
+    let owned = pending(state, why).await?;
     let not_pending = || format!("no request {id} that something this agent owns made of this tool is pending: `list_requests` lists the ones that are");
     let Some((heard, maker)) = owned.into_iter().find(|(heard, _)| heard.id.0 == id) else {
         // Rule 2: one that is not the caller's is as though it were not there.
@@ -270,17 +226,16 @@ pub async fn answer(state: &Shared, owner: &Owner, parameters: Respond) -> Resul
     if !heard.respondable {
         return Err(not_respondable());
     }
-    let request = &respond::client::request::Frame { id: heard.id, response: content, relay: None };
-    let said = state.civilization.open(&state.client, "the answer", |handle| async move { respond::client::execute::execute(&handle, request).await }).await;
-    match said {
-        Ok(respond::server::response::Frame::Responded) => Ok(json!({ "answered": true, "from": maker.named() })),
+    let said: Result<Value, Fault> = asked!(state, requests::respond, why, format!("answer the request {id}, which {} made of this Developer tool", maker.called()), { id: heard.id, response: content }, {
+        Answer::Responded => Ok(json!({ "answered": true, "from": maker.named() })),
         // Rule 5.
-        Ok(respond::server::response::Frame::NotFound) => Err(format!("the request {id} was answered or withdrawn first, and has no second answer")),
-        Ok(respond::server::response::Frame::NotRespondable) => Err(not_respondable()),
-        Ok(respond::server::response::Frame::Forbidden) => Err(format!("the civilization does not let this tool answer the request {id}")),
-        Ok(respond::server::response::Frame::Error(error)) => Err(format!("the answer to the request {id} could not be sent: {}", error.0)),
-        Err(why) => Err(format!("the answer to the request {id} could not be sent: {why}")),
-    }
+        Answer::NotFound => Err(Fault::Settled(format!("the request {id} was answered or withdrawn first, and has no second answer"))),
+        Answer::NotRespondable => Err(Fault::Settled(not_respondable())),
+    });
+    said.map_err(|fault| match fault {
+        Fault::Lost(why) => format!("whether the request {id} was answered is not known: {why}"),
+        other => other.to_string(),
+    })
 }
 
 #[cfg(test)]
@@ -302,31 +257,14 @@ mod tests {
     }
 
     #[test]
-    fn what_is_pending_is_each_request_once_without_the_withdrawn() {
-        let agent = json!({ "type": "agent", "template": "ab", "index": 2 });
-        let mut pending = Vec::new();
-        assert!(keep(&mut pending, Taken::Told(told("r1", agent.clone()))));
-        assert!(keep(&mut pending, Taken::Told(told("r2", agent.clone()))));
-        // Told again, it is kept once.
-        assert!(keep(&mut pending, Taken::Told(told("r1", agent.clone()))));
-        assert_eq!(pending.iter().map(|heard| heard.id.0.as_str()).collect::<Vec<_>>(), ["r2", "r1"]);
-        // Withdrawn, it is dropped; the withdrawal of one never told is nothing.
-        assert!(keep(&mut pending, Taken::Withdrawn("r2".to_string())));
-        assert!(keep(&mut pending, Taken::Withdrawn("r9".to_string())));
-        assert_eq!(pending.iter().map(|heard| heard.id.0.as_str()).collect::<Vec<_>>(), ["r1"]);
-        // The list's end ends the taking.
-        assert!(!keep(&mut pending, Taken::Whole));
-    }
-
-    #[test]
     fn the_parameters_are_read() {
         assert!(serde_json::from_value::<List>(json!({})).is_ok());
         assert!(serde_json::from_value::<List>(json!({ "after": "r1", "count": 5 })).is_ok());
         assert!(serde_json::from_value::<List>(json!({ "from": "x" })).is_err());
-        assert!(serde_json::from_value::<Respond>(json!({ "id": "r1", "text": "Yes." })).is_ok());
-        assert!(serde_json::from_value::<Respond>(json!({ "id": "r1", "content": [{ "type": "text", "text": "Yes." }] })).is_ok());
-        assert!(serde_json::from_value::<Respond>(json!({ "text": "Yes." })).is_err());
-        assert!(serde_json::from_value::<Respond>(json!({ "id": "r1", "text": "Yes.", "to": "x" })).is_err());
+        assert!(serde_json::from_value::<Respond>(json!({ "id": "r1", "text": "Yes.", "justification": "why" })).is_ok());
+        assert!(serde_json::from_value::<Respond>(json!({ "id": "r1", "content": [{ "type": "text", "text": "Yes." }], "justification": "why" })).is_ok());
+        assert!(serde_json::from_value::<Respond>(json!({ "text": "Yes.", "justification": "why" })).is_err());
+        assert!(serde_json::from_value::<Respond>(json!({ "id": "r1", "text": "Yes.", "to": "x", "justification": "why" })).is_err());
     }
 
     #[test]

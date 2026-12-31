@@ -26,6 +26,7 @@ use crate::register;
 use crate::sandboxes::Owner;
 use crate::state::Shared;
 use crate::sync::{self, Verdict};
+use crate::why::For;
 
 /// `list_images`' parameters.
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
@@ -117,7 +118,7 @@ async fn paged(state: &Shared, whose: Whose<'_>, parameters: &List, count: u64) 
             break;
         };
         // Rule 3.
-        let mut kept = sync::synchronize(state, images).await?;
+        let mut kept = sync::synchronize(state, For::agent(whose.owner), images).await?;
         match way {
             Way::Down => {
                 after = Some(oldest);

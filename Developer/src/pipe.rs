@@ -24,23 +24,25 @@
 //!    sender at its next send, which is how a layer nobody reads any
 //!    more stops being fetched.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 
 /// What the two ends share.
 struct Held {
     /// The most that is held: rule 1.
     capacity: usize,
-    inner: Mutex<Inner>,
+    /// A watch, because an end that is dropped has to say so where
+    /// nothing can be awaited.
+    inner: watch::Sender<Inner>,
     /// Told when something can be taken, or there is no more.
     readable: Notify,
     /// Told when there is room, or nobody takes any more.
     writable: Notify,
 }
 
-/// What the lock protects.
+/// What is held, and whether each end is there.
 #[derive(Default)]
 struct Inner {
     /// What is held now: rule 1.
@@ -49,14 +51,6 @@ struct Inner {
     ended: bool,
     /// The taker is gone: rule 5.
     closed: bool,
-}
-
-impl Held {
-    /// What the lock protects. A lock a panic left is taken all the
-    /// same: nothing here is left half done.
-    fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
-    }
 }
 
 /// The end that is sent into.
@@ -71,7 +65,7 @@ pub struct Closed;
 
 /// A pipe that holds at most `capacity` bytes: its two ends.
 pub fn pipe(capacity: usize) -> (Feed, Taken) {
-    let held = Arc::new(Held { capacity: capacity.max(1), inner: Mutex::default(), readable: Notify::new(), writable: Notify::new() });
+    let held = Arc::new(Held { capacity: capacity.max(1), inner: watch::Sender::new(Inner::default()), readable: Notify::new(), writable: Notify::new() });
     (Feed(held.clone()), Taken(held))
 }
 
@@ -80,18 +74,22 @@ impl Feed {
     /// or taken, and waits for room for as long as that takes.
     pub async fn send(&self, mut frame: Bytes) -> Result<(), Closed> {
         while !frame.is_empty() {
-            {
-                let mut inner = self.0.inner();
-                if inner.closed {
-                    return Err(Closed);
-                }
+            let mut closed = false;
+            let mut fitted = false;
+            self.0.inner.send_modify(|inner| {
+                closed = inner.closed;
                 let room = self.0.capacity - inner.bytes.len();
-                if room > 0 {
-                    let fitting = frame.split_to(room.min(frame.len()));
-                    inner.bytes.extend_from_slice(&fitting);
-                    self.0.readable.notify_one();
-                    continue;
+                if !closed && room > 0 {
+                    inner.bytes.extend_from_slice(&frame.split_to(room.min(frame.len())));
+                    fitted = true;
                 }
+            });
+            if closed {
+                return Err(Closed);
+            }
+            if fitted {
+                self.0.readable.notify_one();
+                continue;
             }
             self.0.writable.notified().await;
         }
@@ -102,7 +100,7 @@ impl Feed {
 /// Rule 5: there is no more.
 impl Drop for Feed {
     fn drop(&mut self) {
-        self.0.inner().ended = true;
+        self.0.inner.send_modify(|inner| inner.ended = true);
         self.0.readable.notify_one();
     }
 }
@@ -113,16 +111,14 @@ impl Taken {
     /// come.
     pub async fn next(&mut self) -> Option<Bytes> {
         loop {
-            {
-                let mut inner = self.0.inner();
-                if !inner.bytes.is_empty() {
-                    let piece = inner.bytes.split().freeze();
-                    self.0.writable.notify_one();
-                    return Some(piece);
-                }
-                if inner.ended {
-                    return None;
-                }
+            let (mut piece, mut ended) = (Bytes::new(), false);
+            self.0.inner.send_modify(|inner| (piece, ended) = (inner.bytes.split().freeze(), inner.ended));
+            if !piece.is_empty() {
+                self.0.writable.notify_one();
+                return Some(piece);
+            }
+            if ended {
+                return None;
             }
             self.0.readable.notified().await;
         }
@@ -137,7 +133,7 @@ impl Taken {
 /// Rule 5: nobody takes any more.
 impl Drop for Taken {
     fn drop(&mut self) {
-        self.0.inner().closed = true;
+        self.0.inner.send_modify(|inner| inner.closed = true);
         self.0.writable.notify_one();
     }
 }

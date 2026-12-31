@@ -28,21 +28,19 @@
 use std::collections::HashMap;
 
 use diverge_sdk::civilization::agent_log::Identity;
-use diverge_sdk::civilization::endpoints::images::get::client::execute::execute as get_image;
-use diverge_sdk::civilization::endpoints::images::get::client::request::Frame as ImageAsked;
-use diverge_sdk::civilization::endpoints::images::get::server::response::Frame as ImageAnswer;
-use diverge_sdk::civilization::endpoints::providers::Status;
-use diverge_sdk::civilization::endpoints::providers::get::client::execute::execute as get_provider;
-use diverge_sdk::civilization::endpoints::providers::get::client::request::Frame as ProviderAsked;
-use diverge_sdk::civilization::endpoints::providers::get::server::response::Frame as ProviderAnswer;
+use diverge_sdk::civilization::endpoints::images;
+use diverge_sdk::civilization::endpoints::providers::{self, Status};
 use diverge_sdk::civilization::endpoints::providers::list::server::response::Provider as Record;
 use futures_util::StreamExt as _;
 use tokio::sync::Mutex;
 
+use crate::civilization::asked;
+use crate::fault::Fault;
 use crate::owned::{self, Owned};
 use crate::providers::Provider;
 use crate::state::Shared;
 use crate::store::failed;
+use crate::why::For;
 
 /// How long after its push an image that is not found is taken to be
 /// pending, in seconds: rule 4.
@@ -122,33 +120,29 @@ fn standing(record: &Record) -> Standing {
         return Standing::Down("the provider is disabled".to_string());
     }
     match &record.status {
-        Status::Connected { info } if info.capabilities.images.store.is_some() => Standing::Up,
+        Status::Connected { info } if info.capabilities.images.store => Standing::Up,
         Status::Connected { .. } => Standing::Down("the provider keeps no Store".to_string()),
         _ => Standing::Down("the civilization is not connected to the provider now".to_string()),
     }
 }
 
 /// Ask the civilization of the image `digest` on `provider`: rule 1.
-pub async fn seen(state: &Shared, provider: &Provider, digest: &str) -> Seen {
-    let request = &ImageAsked { provider: identity(provider), digest: digest.to_string(), relay: None };
-    match state.civilization.open(&state.client, "the image", |handle| async move { get_image(&handle, request).await }).await {
-        Ok(ImageAnswer::Found(image)) => Seen::Found(Facts { platforms: image.platforms, manifest_platforms: image.manifest_platforms, bytes: image.bytes }),
-        Ok(ImageAnswer::NotFound) => Seen::NotFound,
-        Ok(ImageAnswer::Forbidden) => Seen::Unreachable("the civilization does not let this tool ask of images on that provider".to_string()),
-        Ok(ImageAnswer::Error(error)) => Seen::Unreachable(error.0.to_string()),
-        Err(why) => Seen::Unreachable(why),
-    }
+pub async fn seen(state: &Shared, why: For<'_>, provider: &Provider, digest: &str) -> Seen {
+    let seen: Result<Seen, Fault> = asked!(state, images::get, why, format!("check whether the image {digest} is on the provider {}", provider.subject), { provider: identity(provider), digest: digest.to_string() }, {
+        Answer::Found(image) => Ok(Seen::Found(Facts { platforms: image.platforms, manifest_platforms: image.manifest_platforms, bytes: image.bytes })),
+        Answer::NotFound => Ok(Seen::NotFound),
+    });
+    seen.unwrap_or_else(|why| Seen::Unreachable(why.to_string()))
 }
 
 /// Ask the civilization what `provider` is: rule 3. `None` where it did not
 /// say.
-pub async fn asked(state: &Shared, provider: &Provider) -> Option<Standing> {
-    let request = &ProviderAsked { identity: diverge_sdk::shared::Identity { issuer: provider.issuer.clone(), subject: provider.subject.clone() }, relay: None };
-    match state.civilization.open(&state.client, "the provider", |handle| async move { get_provider(&handle, request).await }).await {
-        Ok(ProviderAnswer::Found(record)) => Some(standing(&record)),
-        Ok(ProviderAnswer::NotFound) => Some(Standing::Down("the civilization has no record of that provider".to_string())),
-        Ok(ProviderAnswer::Forbidden | ProviderAnswer::Error(_)) | Err(_) => None,
-    }
+async fn standing_of(state: &Shared, why: For<'_>, provider: &Provider) -> Option<Standing> {
+    let asked: Result<Standing, Fault> = asked!(state, providers::get, why, format!("check whether the provider {} can be asked of its images", provider.subject), { identity: diverge_sdk::shared::Identity { issuer: provider.issuer.clone(), subject: provider.subject.clone() } }, {
+        Answer::Found(record) => Ok(standing(&record)),
+        Answer::NotFound => Ok(Standing::Down("the civilization has no record of that provider".to_string())),
+    });
+    asked.ok()
 }
 
 /// The providers asked of in one synchronization, each once.
@@ -156,15 +150,15 @@ type Asked = Mutex<HashMap<Provider, Option<Standing>>>;
 
 /// What is so of `image`: rules 1 to 5. A provider is asked of once,
 /// whatever number of its images were not found.
-async fn check(state: &Shared, providers: &Asked, image: &Owned) -> Verdict {
-    let seen = seen(state, &image.provider, &image.digest).await;
+async fn check(state: &Shared, why: For<'_>, providers: &Asked, image: &Owned) -> Verdict {
+    let seen = seen(state, why, &image.provider, &image.digest).await;
     let provider = match seen {
         Seen::NotFound => {
             let mut providers = providers.lock().await;
             match providers.get(&image.provider) {
                 Some(known) => known.clone(),
                 None => {
-                    let standing = asked(state, &image.provider).await;
+                    let standing = standing_of(state, why, &image.provider).await;
                     providers.insert(image.provider.clone(), standing.clone());
                     standing
                 }
@@ -191,13 +185,13 @@ async fn forget(state: &Shared, image: &Owned) -> Result<(), String> {
 /// Each of `images` with what is so of it, in their order: the ones
 /// that are gone deleted and left out, and what the civilization says of the
 /// ones that are there kept. Rules 1 to 6.
-pub async fn synchronize(state: &Shared, images: Vec<Owned>) -> Result<Vec<(Owned, Verdict)>, String> {
+pub async fn synchronize(state: &Shared, why: For<'_>, images: Vec<Owned>) -> Result<Vec<(Owned, Verdict)>, String> {
     let providers = Asked::default();
     let checked: Vec<(Owned, Verdict)> = futures_util::stream::iter(images)
         .map(|image| {
             let providers = &providers;
             async move {
-                let verdict = check(state, providers, &image).await;
+                let verdict = check(state, why, providers, &image).await;
                 (image, verdict)
             }
         })

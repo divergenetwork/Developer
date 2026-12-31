@@ -5,16 +5,18 @@
 //!
 //! 1. **An agent is the caller's where the caller made it** through
 //!    this tool: see [`made`](crate::made).
-//! 2. **A tool is the caller's where an agent the caller made has
-//!    it**, declared by that agent's image or listed on its record,
-//!    whenever and by whomever that tool was first started; **or where
-//!    the caller itself was given it** by `add_tool`: see
+//! 2. **A tool is the caller's where it is an agent's own that the
+//!    caller made**, or a shared one that such an agent has or had; **or
+//!    where the caller itself was given it** by `add_tool`. It stays the
+//!    caller's when no agent has it any more: see
 //!    [`tools`](crate::tools).
 //! 3. **The caller itself is not the caller's**, nor is any other tool
 //!    the caller has, this one and its sandboxes among them, nor
 //!    anything else on the civilization.
 //! 4. **What is not the caller's is answered as though it were not
 //!    there.**
+//! 5. **It is this tool's own record that says so.** The civilization
+//!    does not know who made a thing through this tool.
 
 use diverge_sdk::civilization::reference;
 use serde::Deserialize;
@@ -24,6 +26,7 @@ use crate::owned::Whose;
 use crate::register;
 use crate::sandboxes::Owner;
 use crate::state::Shared;
+use crate::why::For;
 
 /// A thing, as a caller names it, in the shape the civilization's own `logs`
 /// names one.
@@ -77,6 +80,16 @@ impl Reached {
             Reached::Tool { template, owner: None } => format!("the shared tool of the template {template}"),
         }
     }
+
+    /// What a request is answered with where the civilization has it not.
+    pub fn absent(&self) -> String {
+        let hint = match self {
+            Reached::Agent { .. } => "",
+            Reached::Tool { owner: Some(_), .. } => ": one that agents share is named without `owner`",
+            Reached::Tool { owner: None, .. } => ": one that is an agent's own is named with `owner`, the agent",
+        };
+        format!("the civilization has not {}{hint}", self.called())
+    }
 }
 
 /// How a request names an agent.
@@ -95,14 +108,14 @@ pub fn tool(template: &str, owner: Option<&(String, u64)>) -> reference::Tool {
 }
 
 /// The thing `target` names, where it is `owner`'s: rules 1 to 4.
-pub async fn reach(state: &Shared, owner: &Owner, target: &Target) -> Result<Reached, String> {
+pub async fn reach(state: &Shared, owner: &Owner, why: For<'_>, target: &Target) -> Result<Reached, String> {
     let whose = Whose { namespace: register::namespace()?, owner };
     match target {
         Target::Agent { template, index } => {
             let kept = instances::agent::owned(state, whose, &At { template: template.clone(), index: *index }).await?;
             Ok(Reached::Agent { template: kept.template, index: *index })
         }
-        Target::Tool { template, owner: of } => crate::tools::owned(state, whose, template.trim(), of.as_ref()).await,
+        Target::Tool { template, owner: of } => crate::tools::owned(state, whose, why, template.trim(), of.as_ref()).await,
     }
 }
 

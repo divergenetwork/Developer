@@ -60,14 +60,14 @@ Its digest is written in:
 
 - `DIGEST`, in `Developer/src/sandbox.rs`
 
-### `identity-diverge-network` (from [divergenetwork/Diverge-Network-Tools](https://github.com/divergenetwork/Diverge-Network-Tools)), then `developer`
+## A newer buildah or proot
 
-The tool `developer` asks the identity tool of `diverge/identity-diverge-network`, by its digest. That image is released from another repository; a new release of it is written here only when this tool is to ask the new one.
+The sandbox's image builds both from their own source, with the patches in `Developer-Sandbox/buildah/` and `Developer-Sandbox/proot/`. Each source is named by its commit, in `Developer-Sandbox/Containerfile`. To move to a newer one:
 
-Its digest is written in:
-
-- `DIGEST`, in `Developer/src/identity.rs`
-- the identity tool's digest in the example template, in `Developer/.diverge/DIVERGE.md`
+1. Set the commit there, that of the release's tag.
+2. Build the image. A patch that no longer applies fails the build: bring it to the new source, and change nothing else.
+3. In the built image, build the two scaffolds with `build_image`, an image with a `USER`, a cache mount and a `RUN` that fails, on an Alpine and on a Debian base.
+4. Release the sandbox, and then the Developer tool.
 
 ## When a release fails
 

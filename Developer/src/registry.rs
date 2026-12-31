@@ -27,7 +27,9 @@ use serde_json::{Value, json};
 
 use crate::identity::{self, Credential};
 use crate::page::{self, Asked};
+use crate::sandboxes::Owner;
 use crate::state::Shared;
+use crate::why::For;
 
 /// The registry's API.
 const REGISTRY: &str = "https://registry.diverge.network";
@@ -104,6 +106,8 @@ pub struct Visibility {
     /// Whether only the account may read it from now on: `true` makes
     /// it private, and `false` public, for anyone to pull.
     pub private: bool,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// `create_registry_repository`'s parameters.
@@ -123,6 +127,8 @@ pub struct CreateRepository {
     /// others are to use needs.
     #[serde(default)]
     pub private: Option<bool>,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// `add_registry_publisher`'s parameters.
@@ -146,6 +152,8 @@ pub struct AddPublisher {
     /// of any environment, and of none, is.
     #[serde(default)]
     pub environment: Option<String>,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// Whether `name` may be one part of a path at the registry.
@@ -188,11 +196,6 @@ async fn ask(http: &reqwest::Client, method: Method, segments: &[&str], query: &
     serde_json::from_slice(&answered).map_err(|error| format!("the registry answered what does not read as JSON: {error}"))
 }
 
-/// The credential of `account`, with why not said as a tool's error.
-async fn credential(state: &Shared, account: &str) -> Result<Credential, String> {
-    identity::of(state, account.trim()).await.map_err(|(_, why)| why)
-}
-
 /// `list_registry_accounts`: the accounts these tools may act as, as
 /// `accounts`, sorted by `account`, with `more_before` and
 /// `more_after`. They are the accounts the identity tool of this
@@ -200,8 +203,8 @@ async fn credential(state: &Shared, account: &str) -> Result<Credential, String>
 /// names it here; `issuer` and `id`; `username`, the namespace it owns
 /// at the registry, or null where it has set none and so owns none;
 /// and `added`. No token is answered.
-pub async fn accounts(state: &Shared, parameters: Accounts) -> Result<Value, String> {
-    let accounts = identity::accounts(state).await?;
+pub async fn accounts(state: &Shared, owner: &Owner, parameters: Accounts) -> Result<Value, String> {
+    let accounts = identity::accounts(state, For::agent(owner)).await?;
     let asked = Asked { after: parameters.after.as_deref(), before: parameters.before.as_deref(), count: parameters.count };
     let (page, more_before, more_after) = page::cut(accounts, asked, |sorted, cursor| page::by_key(sorted, cursor, |account| &account.account))?;
     Ok(page::answered("accounts", page.iter().map(|account| json!(account)).collect(), more_before, more_after))
@@ -215,12 +218,13 @@ pub async fn accounts(state: &Shared, parameters: Accounts) -> Result<Value, Str
 /// `latest_diverge_version`, `date_registered` and `last_updated`;
 /// `count`, how many there are in all; `page`; and `more_before` and
 /// `more_after`.
-pub async fn repositories(state: &Shared, parameters: Repositories) -> Result<Value, String> {
+pub async fn repositories(state: &Shared, owner: &Owner, parameters: Repositories) -> Result<Value, String> {
     let page = match parameters.page {
         Some(0) => return Err("`page` is from 1".to_string()),
         page => page.unwrap_or(1),
     };
-    let credential = credential(state, &parameters.account).await?;
+    let why = For::agent(owner);
+    let credential = identity::of(state, parameters.account.trim(), why).await?;
     let namespace = credential.namespace()?;
     let query = [("sort_by", parameters.sort_by.name().to_string()), ("page", page.to_string())];
     let answered = ask(&state.http, Method::GET, &["namespaces", namespace, "repositories"], &query, None, &credential).await?;
@@ -237,11 +241,12 @@ pub async fn repositories(state: &Shared, parameters: Repositories) -> Result<Va
 /// `set_registry_repository_visibility`: a repository of the account's
 /// made private, or public. Nothing else of it changes. It answers
 /// the repository, as the registry states it now.
-pub async fn visibility(state: &Shared, parameters: Visibility) -> Result<Value, String> {
+pub async fn visibility(state: &Shared, owner: &Owner, parameters: Visibility) -> Result<Value, String> {
     if !named(&parameters.repository) {
         return Err(format!("`repository` is a repository's name, as `my-tool` is, and {:?} is not", parameters.repository));
     }
-    let credential = credential(state, &parameters.account).await?;
+    let why = For::asked(owner, &parameters.justification)?.noting("It is then used to change who may read a repository of the account's at registry.diverge.network.");
+    let credential = identity::of(state, parameters.account.trim(), why).await?;
     let namespace = credential.namespace()?;
     ask(&state.http, Method::PATCH, &["namespaces", namespace, "repositories", &parameters.repository], &[], Some(&json!({ "is_private": parameters.private })), &credential).await
 }
@@ -249,11 +254,12 @@ pub async fn visibility(state: &Shared, parameters: Visibility) -> Result<Value,
 /// `create_registry_repository`: a repository, made in the account's own
 /// namespace. It answers `namespace`, `repository`, `private`, and
 /// `image`, the name the image is published and pulled by.
-pub async fn create_registry_repository(state: &Shared, parameters: CreateRepository) -> Result<Value, String> {
+pub async fn create_registry_repository(state: &Shared, owner: &Owner, parameters: CreateRepository) -> Result<Value, String> {
     if !named(&parameters.name) {
         return Err(format!("`name` is a repository's name, as `my-tool` is, and {:?} is not", parameters.name));
     }
-    let credential = credential(state, &parameters.account).await?;
+    let why = For::asked(owner, &parameters.justification)?.noting("It is then used to make a repository of the account's at registry.diverge.network.");
+    let credential = identity::of(state, parameters.account.trim(), why).await?;
     // Rule 2.
     let namespace = credential.namespace()?;
     let private = parameters.private.unwrap_or(false);
@@ -264,7 +270,7 @@ pub async fn create_registry_repository(state: &Shared, parameters: CreateReposi
 /// `add_registry_publisher`: a GitHub repository, named as the one whose
 /// workflow may publish to a repository of the account's. It answers
 /// what the registry answered: the publisher, with its `id`.
-pub async fn add_registry_publisher(state: &Shared, parameters: AddPublisher) -> Result<Value, String> {
+pub async fn add_registry_publisher(state: &Shared, owner: &Owner, parameters: AddPublisher) -> Result<Value, String> {
     if !named(&parameters.repository) {
         return Err(format!("`repository` is a repository's name, as `my-tool` is, and {:?} is not", parameters.repository));
     }
@@ -274,7 +280,8 @@ pub async fn add_registry_publisher(state: &Shared, parameters: AddPublisher) ->
     if parameters.environment.as_deref().is_some_and(|environment| environment.trim().is_empty()) {
         return Err("`environment` is a GitHub Actions environment's name, and is not empty: leave it out to let in a job of any".to_string());
     }
-    let credential = credential(state, &parameters.account).await?;
+    let why = For::asked(owner, &parameters.justification)?.noting("It is then used to let a GitHub repository publish to one of the account's at registry.diverge.network.");
+    let credential = identity::of(state, parameters.account.trim(), why).await?;
     let namespace = credential.namespace()?;
     let mut body = json!({ "kind": "github", "owner_id": parameters.owner_id, "repository_id": parameters.repository_id });
     if let Some(environment) = &parameters.environment {
@@ -289,13 +296,13 @@ mod tests {
 
     #[test]
     fn the_parameters_are_read() {
-        let create: CreateRepository = serde_json::from_value(json!({ "account": "ronald", "name": "my-tool" })).expect("an account and a name");
+        let create: CreateRepository = serde_json::from_value(json!({ "justification": "why", "account": "ronald", "name": "my-tool" })).expect("an account and a name");
         assert_eq!(create.private, None);
-        assert!(serde_json::from_value::<CreateRepository>(json!({ "name": "my-tool" })).is_err());
-        assert!(serde_json::from_value::<CreateRepository>(json!({ "account": "ronald", "name": "my-tool", "namespace": "other" })).is_err());
-        let add: AddPublisher = serde_json::from_value(json!({ "account": "ronald", "repository": "my-tool", "owner_id": 7, "repository_id": 9 })).expect("the ids");
+        assert!(serde_json::from_value::<CreateRepository>(json!({ "justification": "why", "name": "my-tool" })).is_err());
+        assert!(serde_json::from_value::<CreateRepository>(json!({ "justification": "why", "account": "ronald", "name": "my-tool", "namespace": "other" })).is_err());
+        let add: AddPublisher = serde_json::from_value(json!({ "justification": "why", "account": "ronald", "repository": "my-tool", "owner_id": 7, "repository_id": 9 })).expect("the ids");
         assert_eq!(add.environment, None);
-        assert!(serde_json::from_value::<AddPublisher>(json!({ "account": "ronald", "repository": "my-tool", "owner_id": 7 })).is_err());
+        assert!(serde_json::from_value::<AddPublisher>(json!({ "justification": "why", "account": "ronald", "repository": "my-tool", "owner_id": 7 })).is_err());
         let list: Repositories = serde_json::from_value(json!({ "account": "ronald", "sort_by": "updated" })).expect("an account and an order");
         assert_eq!((list.sort_by, list.page), (SortBy::Updated, None));
         assert!(serde_json::from_value::<Repositories>(json!({ "account": "ronald", "sort_by": "pulls", "page": 2 })).is_ok());
@@ -303,8 +310,8 @@ mod tests {
         assert!(serde_json::from_value::<Repositories>(json!({ "account": "ronald" })).is_err());
         assert!(serde_json::from_value::<Repositories>(json!({ "account": "ronald", "sort_by": "name" })).is_err());
         // Which way it goes is always said.
-        assert!(serde_json::from_value::<Visibility>(json!({ "account": "ronald", "repository": "my-tool", "private": true })).is_ok());
-        assert!(serde_json::from_value::<Visibility>(json!({ "account": "ronald", "repository": "my-tool" })).is_err());
+        assert!(serde_json::from_value::<Visibility>(json!({ "justification": "why", "account": "ronald", "repository": "my-tool", "private": true })).is_ok());
+        assert!(serde_json::from_value::<Visibility>(json!({ "justification": "why", "account": "ronald", "repository": "my-tool" })).is_err());
     }
 
     #[test]

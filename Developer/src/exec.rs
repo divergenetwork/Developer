@@ -4,8 +4,7 @@
 //! The rules:
 //!
 //! 1. **It runs where the caller owns**: in an agent the caller
-//!    made, a tool that an agent the caller made has, or a tool the
-//!    caller was given by `add_tool`. See [`target`](crate::target).
+//!    made, or a tool of its own. See [`target`](crate::target).
 //! 2. **The command is run as it is written**, with no shell between:
 //!    `argv`'s first item is a path, or a name looked up on the
 //!    container's `PATH`. A shell is asked for by name, as
@@ -28,9 +27,11 @@ use futures_util::StreamExt as _;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use crate::fault::{Fault, once_more};
 use crate::sandboxes::Owner;
 use crate::state::Shared;
 use crate::target::{self, Reached, Target};
+use crate::why::For;
 
 /// How many bytes of each output are answered at most: rule 3.
 pub const CAP: usize = 1 << 20;
@@ -54,10 +55,12 @@ pub struct Exec {
     /// Variables set for it, over the container's own environment.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
-    /// How many seconds the command may take: rule 4. Absent, as long
-    /// as it takes.
+    /// How many seconds the command may take: at the limit it is cancelled,
+    /// and the answer says `timed_out`. Absent, as long as it takes.
     #[serde(default)]
     pub timeout_seconds: Option<u64>,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// What is kept of one output: rule 3.
@@ -132,43 +135,49 @@ fn answered(ended: Ended, out: &Kept, err: &Kept) -> Value {
     Value::Object(answer)
 }
 
-/// Run `$command` in one kind of container, and read it to its end:
-/// `$family` is the SDK's module of that kind's requests, `$member`
+/// Run `$command` in one kind of container, `$reached`, and read it to its
+/// end: `$family` is the SDK's module of that kind's requests, `$member`
 /// the request's member that names the container.
 macro_rules! run {
-    ($state:expr, $family:ident, $member:ident, $reference:expr, $command:expr, $deadline:expr) => {{
+    ($state:expr, $why:expr, $reached:expr, $family:ident, $member:ident, $reference:expr, $command:expr, $deadline:expr) => {{
         use civilization::$family::exec::client::execute::execute;
         use civilization::$family::exec::client::request::Frame as Request;
         use civilization::$family::exec::server::response::Frame as Answer;
-        let request = &Request { $member: $reference, command: $command, relay: None };
-        let (mut answers, cancel) = $state.civilization.open(&$state.client, "the command", |handle| async move { execute(&handle, request).await }).await?;
-        let (mut out, mut err) = (Kept::default(), Kept::default());
-        let ended = loop {
-            let next = match $deadline {
-                Some(deadline) => match tokio::time::timeout_at(deadline, answers.next()).await {
-                    Ok(next) => next,
-                    // Rule 4.
-                    Err(_) => break Ok(Ended::TimedOut),
-                },
-                None => answers.next().await,
+        let doing = &format!("run a command in {}", $reached.called());
+        let request = &Request { justification: Some($why.says(doing)), $member: $reference, command: $command, relay: None };
+        once_more(|| async {
+            let (mut answers, cancel) = $state.civilization.open(&$state.client, |handle| async move { execute(&handle, request).await }).await?;
+            let (mut out, mut err) = (Kept::default(), Kept::default());
+            let ended = loop {
+                let next = match $deadline {
+                    Some(deadline) => match tokio::time::timeout_at(deadline, answers.next()).await {
+                        Ok(next) => next,
+                        // Rule 4.
+                        Err(_) => break Ok(Ended::TimedOut),
+                    },
+                    None => answers.next().await,
+                };
+                match next {
+                    Some(Ok(Answer::Stdout(bytes))) => out.take(&bytes),
+                    Some(Ok(Answer::Stderr(bytes))) => err.take(&bytes),
+                    Some(Ok(Answer::Exited(code))) => break Ok(Ended::Exited(code)),
+                    Some(Ok(Answer::Signaled(signal))) => break Ok(Ended::Signaled(signal)),
+                    Some(Ok(Answer::NotFound)) => break Err(Fault::Settled($reached.absent())),
+                    Some(Ok(Answer::Unauthorized)) => break Err(Fault::refused(doing, None)),
+                    Some(Ok(Answer::UnauthorizedWithMessage(message))) => break Err(Fault::refused(doing, Some(message))),
+                    Some(Ok(Answer::UnauthorizedWithError(error))) => break Err(Fault::undecided(doing, &error)),
+                    Some(Ok(Answer::Error(error))) => break Err(Fault::failed(doing, &error)),
+                    Some(Err(error)) => break Err(Fault::Lost(error.to_string())),
+                    None => break Err(Fault::Lost("the civilization ended the command's stream before the command ended".to_string())),
+                }
             };
-            match next {
-                Some(Ok(Answer::Stdout(bytes))) => out.take(&bytes),
-                Some(Ok(Answer::Stderr(bytes))) => err.take(&bytes),
-                Some(Ok(Answer::Exited(code))) => break Ok(Ended::Exited(code)),
-                Some(Ok(Answer::Signaled(signal))) => break Ok(Ended::Signaled(signal)),
-                Some(Ok(Answer::NotFound)) => break Err("the civilization no longer has it".to_string()),
-                Some(Ok(Answer::Forbidden)) => break Err("the civilization does not let this tool run a command there".to_string()),
-                Some(Ok(Answer::Error(error))) => break Err(error.0.to_string()),
-                Some(Err(error)) => break Err(error.to_string()),
-                None => break Err("the civilization ended the command's stream before the command ended".to_string()),
+            // A command that ended has nothing left to cancel.
+            if !matches!(ended, Ok(Ended::Exited(_) | Ended::Signaled(_))) {
+                let _ = cancel.cancel().await;
             }
-        };
-        // A command that ended has nothing left to cancel.
-        if !matches!(ended, Ok(Ended::Exited(_) | Ended::Signaled(_))) {
-            let _ = cancel.cancel().await;
-        }
-        ended.map(|ended| answered(ended, &out, &err))
+            ended.map(|ended| answered(ended, &out, &err))
+        })
+        .await
     }};
 }
 
@@ -176,14 +185,18 @@ macro_rules! run {
 /// `stdout` and `stderr`.
 pub async fn exec(state: &Shared, owner: &Owner, parameters: Exec) -> Result<Value, String> {
     let command = command(&parameters)?;
+    let why = For::asked(owner, &parameters.justification)?;
     // Rule 1.
-    let reached = target::reach(state, owner, &parameters.within).await?;
+    let reached = target::reach(state, owner, why, &parameters.within).await?;
     let deadline = parameters.timeout_seconds.map(|seconds| tokio::time::Instant::now() + std::time::Duration::from_secs(seconds));
-    let ran: Result<Value, String> = match &reached {
-        Reached::Agent { template, index } => run!(state, agents, agent, target::agent(template, *index), command, deadline),
-        Reached::Tool { template, owner } => run!(state, tools, tool, target::tool(template, owner.as_ref()), command, deadline),
+    let ran: Result<Value, Fault> = match &reached {
+        Reached::Agent { template, index } => run!(state, why, reached, agents, agent, target::agent(template, *index), command, deadline),
+        Reached::Tool { template, owner } => run!(state, why, reached, tools, tool, target::tool(template, owner.as_ref()), command, deadline),
     };
-    ran.map_err(|why| format!("the command did not run in {}: {why}", reached.called()))
+    ran.map_err(|fault| match fault {
+        Fault::Lost(why) => format!("the command may have run in {}, and how it ended is not known: {why}", reached.called()),
+        other => format!("the command did not run: {other}"),
+    })
 }
 
 #[cfg(test)]
@@ -197,20 +210,20 @@ mod tests {
     #[test]
     fn the_parameters_are_a_command() {
         let within = json!({ "type": "agent", "template": "ab", "index": 0 });
-        let least = asked(json!({ "in": within, "argv": ["ls"] })).expect("a command");
+        let least = asked(json!({ "in": within, "argv": ["ls"], "justification": "why" })).expect("a command");
         assert_eq!(serde_json::to_value(command(&least).expect("a command")).expect("JSON"), json!({ "argv": ["ls"] }));
-        let whole = asked(json!({ "in": within, "argv": ["sh", "-c", "echo $A"], "cwd": "/var//log/", "env": { "A": "1" }, "timeout_seconds": 5 })).expect("a command");
+        let whole = asked(json!({ "in": within, "argv": ["sh", "-c", "echo $A"], "cwd": "/var//log/", "env": { "A": "1" }, "timeout_seconds": 5, "justification": "why" })).expect("a command");
         assert_eq!(serde_json::to_value(command(&whole).expect("a command")).expect("JSON"), json!({ "argv": ["sh", "-c", "echo $A"], "cwd": ["var", "log"], "env": { "A": "1" } }));
         // The root is a directory too.
         assert_eq!(components("/"), Ok(Vec::new()));
         // No command, a directory that is not absolute, and no time at all are refused.
-        assert!(command(&asked(json!({ "in": within, "argv": [] })).expect("parameters")).is_err());
-        assert!(command(&asked(json!({ "in": within, "argv": ["ls"], "cwd": "var/log" })).expect("parameters")).is_err());
-        assert!(command(&asked(json!({ "in": within, "argv": ["ls"], "timeout_seconds": 0 })).expect("parameters")).is_err());
+        assert!(command(&asked(json!({ "in": within, "argv": [], "justification": "why" })).expect("parameters")).is_err());
+        assert!(command(&asked(json!({ "in": within, "argv": ["ls"], "cwd": "var/log", "justification": "why" })).expect("parameters")).is_err());
+        assert!(command(&asked(json!({ "in": within, "argv": ["ls"], "timeout_seconds": 0, "justification": "why" })).expect("parameters")).is_err());
         // Where it runs is required, and a member there is none of is refused.
-        assert!(asked(json!({ "argv": ["ls"] })).is_err());
-        assert!(asked(json!({ "in": within, "argv": ["ls"], "shell": true })).is_err());
-        assert!(asked(json!({ "in": { "type": "account" }, "argv": ["ls"] })).is_err());
+        assert!(asked(json!({ "argv": ["ls"], "justification": "why" })).is_err());
+        assert!(asked(json!({ "in": within, "argv": ["ls"], "shell": true, "justification": "why" })).is_err());
+        assert!(asked(json!({ "in": { "type": "account" }, "argv": ["ls"], "justification": "why" })).is_err());
     }
 
     #[test]

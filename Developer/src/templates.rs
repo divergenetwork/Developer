@@ -2,13 +2,13 @@
 //! each made, read, listed and deleted.
 //!
 //! A template says what an agent or a tool is made from: an image, the
-//! memory and disk beyond the image's own, and the arguments. An agent
-//! is then made from an agent template: see
-//! [`instances`](crate::instances). A tool is not made: an agent is
-//! given a tool template, and the tool is there while an agent has
-//! it: see [`tools`](crate::tools). The two kinds are the same here
-//! but for what the civilization calls them, and a tool template may say
-//! what it exposes.
+//! memory and disk beyond the image's own, the arguments, and the
+//! authorizer its requests are judged by. An agent is then made from an
+//! agent template: see [`instances`](crate::instances). A tool is made by
+//! giving an agent a tool template: see [`tools`](crate::tools). The two
+//! kinds are the same here but for what the civilization calls them, for
+//! the tools an agent template may list, and for what a tool template may
+//! expose.
 //!
 //! The rules:
 //!
@@ -18,8 +18,10 @@
 //!    it says. Making one that is there already makes nothing, and
 //!    answers the same id, with `created` false. Either way it is the
 //!    calling agent's from then.
-//! 3. **Every template made is tagged** with this tool's own tag, which
-//!    is what this tool reaches it by afterwards.
+//! 3. **An authorizer is held to `allow_admin`**: see
+//!    [`authority`](crate::authority). And whoever authorizes the
+//!    template is told where its image was built: see
+//!    [`origin`](crate::origin).
 //! 4. **A template is deleted from the civilization only by its last owner,
 //!    and only where this tool created it.** Where other agents own it
 //!    too, or it was there before this tool made it, only the calling
@@ -29,19 +31,24 @@
 //! 5. **One the civilization no longer has is the agent's no longer**: it is
 //!    forgotten when that is found, and not listed.
 
-use diverge_sdk::civilization::endpoints::agents::create::client::request::{FuseMount, Image, Provider};
+use diverge_sdk::civilization::authorizer::Authorizer as Judge;
+use diverge_sdk::civilization::endpoints::agents::create::client::request::Image;
 use diverge_sdk::civilization::expose::Expose;
-use futures_util::StreamExt as _;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use crate::authority::Authorizer;
+use crate::civilization::{asked, gathered};
+use crate::fault::Fault;
 use crate::made::{self, Kind};
-use crate::owned::Whose;
+use crate::owned::{self, Whose};
 use crate::page::{self, Asked};
 use crate::register;
 use crate::sandboxes::Owner;
 use crate::state::Shared;
 use crate::store::failed;
+use crate::why::For;
+use crate::{origin, tools};
 
 /// `create_agent_template`'s parameters.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -61,16 +68,15 @@ pub struct CreateAgent {
     /// schema says: `get_image_schema` answers it. Absent, `{}`.
     #[serde(default = "none")]
     pub arguments: Value,
-    /// The provider an agent of it runs on, with the volumes of it the
-    /// agent mounts. Absent, wherever the civilization chooses.
+    /// What its requests are judged by: `"none"`, `"admin"`, or an
+    /// authorizer tool.
+    pub authorizer: Authorizer,
+    /// Tool templates the calling agent made, by id: every agent of the
+    /// template has a tool of each, for as long as it exists.
     #[serde(default)]
-    pub provider: Option<Provider>,
-    /// Files of providers' volumes, mounted into the container.
-    #[serde(default)]
-    pub fuse_file_mounts: Vec<FuseMount>,
-    /// Directories of providers' volumes, mounted into the container.
-    #[serde(default)]
-    pub fuse_directory_mounts: Vec<FuseMount>,
+    pub tools: Vec<String>,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// `create_tool_template`'s parameters.
@@ -91,20 +97,15 @@ pub struct CreateTool {
     /// says: `get_image_schema` answers it. Absent, `{}`.
     #[serde(default = "none")]
     pub arguments: Value,
-    /// The provider a tool of it runs on, with the volumes of it the
-    /// tool mounts. Absent, wherever the civilization chooses.
-    #[serde(default)]
-    pub provider: Option<Provider>,
-    /// Files of providers' volumes, mounted into the container.
-    #[serde(default)]
-    pub fuse_file_mounts: Vec<FuseMount>,
-    /// Directories of providers' volumes, mounted into the container.
-    #[serde(default)]
-    pub fuse_directory_mounts: Vec<FuseMount>,
+    /// What its requests are judged by: `"none"`, `"admin"`, or an
+    /// authorizer tool.
+    pub authorizer: Authorizer,
     /// What a tool of it exposes to the internet: its frontend, its
     /// API, or both. Absent, nothing.
     #[serde(default)]
     pub expose: Vec<Expose>,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// No arguments: `{}`.
@@ -118,6 +119,16 @@ fn none() -> Value {
 pub struct One {
     /// The template, by its id, as its creation answered it.
     pub template: String,
+}
+
+/// The parameters of a tool that deletes one template.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Delete {
+    /// The template, by its id, as its creation answered it.
+    pub template: String,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// The parameters of a tool that lists templates.
@@ -154,6 +165,9 @@ enum Plan {
     /// The ownership ended, and the template left, for this reason.
     Ownership(&'static str),
 }
+
+/// Why a template in use is not deleted, and what to do.
+const IN_USE: &str = "something was made from it, or lists it, and is still there. Delete that first";
 
 /// Why a template is left on the civilization where others own it too.
 const OTHERS: &str = "other agents own it too";
@@ -197,7 +211,7 @@ fn stated(listed: &impl serde::Serialize) -> Value {
 /// that kind: `$family` is the SDK's module of them, `$kind` the kind
 /// as [`made`] keeps it.
 macro_rules! family {
-    ($name:ident, $family:path, $kind:expr) => {
+    ($name:ident, $family:path, $kind:expr, { $($more:tt)* }) => {
         pub mod $name {
             use super::*;
             use $family as civilization;
@@ -205,99 +219,57 @@ macro_rules! family {
             /// The kind of template this is.
             pub const KIND: Kind = $kind;
 
-            /// Make `template` on the civilization, or find it made, and tag
-            /// it: rules 2 and 3. Its id, and whether it was new.
-            pub async fn make(state: &Shared, template: civilization::Template) -> Result<(String, bool), String> {
-                use civilization::create::client::execute::execute;
-                use civilization::create::client::request::Frame as Request;
-                use civilization::create::server::response::Frame as Answer;
+            /// Make `template` on the civilization, or find it made: rule
+            /// 2. Its id, and whether it was new.
+            async fn make(state: &Shared, why: For<'_>, template: &civilization::Template) -> Result<(String, bool), Fault> {
                 let what = KIND.called();
-                let request = &Request { template, relay: None };
-                let (id, created) = match state.civilization.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await? {
-                    Answer::Created(id) => (id, true),
-                    Answer::Exists(id) => (id, false),
-                    Answer::Forbidden => return Err(format!("the civilization does not let this tool make {} {what}", article(what))),
-                    Answer::Error(error) => return Err(format!("the {what} could not be made: {}", error.0)),
-                };
-                use civilization::tag::client::execute::execute as tag;
-                use civilization::tag::client::request::Frame as Tag;
-                use civilization::tag::server::response::Frame as Tagged;
-                let request = &Tag { id: id.clone(), tags: vec![register::tag()?], relay: None };
-                match state.civilization.open(&state.client, what, |handle| async move { tag(&handle, request).await }).await? {
-                    Tagged::Tagged => Ok((id, created)),
-                    Tagged::NotFound => Err(format!("the {what} was made, and is gone")),
-                    Tagged::Forbidden => Err(format!("the civilization does not let this tool tag the {what} it made")),
-                    Tagged::Error(error) => Err(format!("the {what} could not be tagged: {}", error.0)),
-                }
+                asked!(state, civilization::create, why, format!("make {} {what}", article(what)), { template: template.clone() }, {
+                    Answer::Created(id) => Ok((id, true)),
+                    Answer::Exists(id) => Ok((id, false)),
+                    Answer::AuthorizerNotFound => Err(Fault::Settled("the civilization has no such tool as the `authorizer` names, or it is no authorizer".to_string())),
+                    $($more)*
+                })
             }
 
             /// The template `id`, as the civilization has it, with its
-            /// arguments. `None` where it has none such.
-            pub async fn read(state: &Shared, id: &str) -> Result<Option<civilization::list::server::response::Listed>, String> {
-                use civilization::get::client::execute::execute;
-                use civilization::get::client::request::Frame as Request;
-                use civilization::get::server::response::Frame as Answer;
-                let what = KIND.called();
-                let request = &Request { id: id.to_string(), arguments: true, relay: None };
-                match state.civilization.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await? {
+            /// arguments where `arguments` asks for them. `None` where it
+            /// has none such.
+            pub async fn read(state: &Shared, why: For<'_>, id: &str, arguments: bool) -> Result<Option<civilization::list::server::response::Listed>, Fault> {
+                asked!(state, civilization::get, why, format!("read the {} {id}", KIND.called()), { id: id.to_string(), arguments }, {
                     Answer::Found(listed) => Ok(Some(listed)),
                     Answer::NotFound => Ok(None),
-                    Answer::Forbidden => Err(format!("the civilization does not let this tool read that {what}")),
-                    Answer::Error(error) => Err(format!("the {what} could not be read: {}", error.0)),
-                }
+                })
             }
 
-            /// The templates `ids`, as the civilization lists them, without
-            /// their arguments: the ones it has, in no order.
-            pub async fn listed(state: &Shared, ids: &[String]) -> Result<Vec<civilization::list::server::response::Listed>, String> {
-                use civilization::list::client::execute::execute;
-                use civilization::list::client::request::{Filter, Frame as Request};
-                use civilization::list::server::response::Frame as Answer;
+            /// The templates `ids`, as the civilization lists them, with
+            /// their arguments where `arguments` asks for them: the ones it
+            /// has, in no order.
+            pub async fn listed(state: &Shared, why: For<'_>, ids: &[String], arguments: bool) -> Result<Vec<civilization::list::server::response::Listed>, Fault> {
+                use civilization::list::client::request::Filter;
+                use civilization::list::server::response::Listed;
                 if ids.is_empty() {
                     return Ok(Vec::new());
                 }
-                let what = KIND.called();
-                let request = &Request { filter: Filter { ids: ids.to_vec(), ..Filter::default() }, arguments: false, count: None, relay: None };
-                let (mut answers, cancel) = state.civilization.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await?;
-                let mut found: Vec<civilization::list::server::response::Listed> = Vec::new();
-                let outcome = loop {
-                    match answers.next().await {
-                        Some(Ok(Answer::Added(listed) | Answer::Changed(listed))) => {
-                            found.retain(|known| known.id != listed.id);
-                            found.push(listed);
-                        }
-                        Some(Ok(Answer::Removed(listed))) => found.retain(|known| known.id != listed.id),
-                        Some(Ok(Answer::Listed)) => break Ok(found),
-                        Some(Ok(Answer::Forbidden)) => break Err(format!("the civilization does not let this tool list its {what}s")),
-                        Some(Ok(Answer::Error(error))) => break Err(error.0.to_string()),
-                        Some(Err(error)) => break Err(error.to_string()),
-                        None => break Err("the civilization ended the list before it was whole".to_string()),
-                    }
-                };
-                let _ = cancel.cancel().await;
-                outcome
+                gathered!(state, civilization::list, why, format!("list {} {}s", ids.len(), KIND.called()), { filter: Filter { ids: ids.to_vec(), ..Filter::default() }, arguments }, |one: &Listed, other: &Listed| one.id == other.id)
             }
 
             /// Have the civilization delete the template `id`.
-            pub async fn remove(state: &Shared, id: &str) -> Result<Deleted, String> {
-                use civilization::delete::client::execute::execute;
-                use civilization::delete::client::request::Frame as Request;
-                use civilization::delete::server::response::Frame as Answer;
-                let what = KIND.called();
-                let request = &Request { id: id.to_string(), relay: None };
-                match state.civilization.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await? {
+            async fn remove(state: &Shared, why: For<'_>, id: &str) -> Result<Deleted, Fault> {
+                asked!(state, civilization::delete, why, format!("delete the {} {id}", KIND.called()), { id: id.to_string() }, {
                     Answer::Deleted | Answer::NotFound => Ok(Deleted::Gone),
                     Answer::InUse => Ok(Deleted::InUse),
-                    Answer::Forbidden => Err(format!("the civilization does not let this tool delete that {what}")),
-                    Answer::Error(error) => Err(format!("the {what} could not be deleted: {}", error.0)),
-                }
+                })
             }
 
-            /// Make `template` for `owner`: rules 2 and 3. The answer
-            /// is `template`, its id, and `created`.
-            pub async fn create(state: &Shared, owner: &Owner, template: civilization::Template) -> Result<Value, String> {
-                let whose = Whose { namespace: register::namespace()?, owner };
-                let (id, created) = make(state, template).await?;
+            /// Make `template` for the agent `why` is for: rules 2 and 3.
+            /// The answer is `template`, its id, and `created`.
+            pub async fn create(state: &Shared, why: For<'_>, template: civilization::Template) -> Result<Value, String> {
+                let whose = Whose { namespace: register::namespace()?, owner: why.owner() };
+                // Rule 3.
+                let digest = &template.image.digest;
+                let image = owned::anywhere(state.store.pool(&state.client).await?, whose, digest).await?.into_iter().next();
+                let built = origin::said(digest, image.as_ref().map(|image| &image.origin));
+                let (id, created) = make(state, why.noting(&built), &template).await?;
                 let mut transaction = state.store.pool(&state.client).await?.begin().await.map_err(failed)?;
                 made::lock(&mut transaction, KIND, &id).await?;
                 made::own(&mut transaction, whose, KIND, &id).await?;
@@ -323,7 +295,7 @@ macro_rules! family {
                 if !made::owns(state.store.pool(&state.client).await?, whose, KIND, id).await? {
                     return Err(unowned(what, id));
                 }
-                match read(state, id).await? {
+                match read(state, For::agent(owner), id, true).await? {
                     Some(listed) => Ok(stated(&listed)),
                     None => {
                         gone(state, whose, id).await?;
@@ -339,7 +311,7 @@ macro_rules! family {
                 let ids = made::templates(state.store.pool(&state.client).await?, whose, KIND).await?;
                 let asked = Asked { after: parameters.after.as_deref(), before: parameters.before.as_deref(), count: parameters.count };
                 let (page, more_before, more_after) = page::cut(ids, asked, |sorted, cursor| page::by_key(sorted, cursor.trim(), |id| id.as_str()))?;
-                let mut found = listed(state, &page).await?;
+                let mut found = listed(state, For::agent(owner), &page, false).await?;
                 let mut templates = Vec::with_capacity(page.len());
                 for id in &page {
                     match found.iter().position(|listed| listed.id == *id) {
@@ -352,8 +324,9 @@ macro_rules! family {
             }
 
             /// Delete one template of `owner`'s: rules 1 and 4.
-            pub async fn delete(state: &Shared, owner: &Owner, parameters: One) -> Result<Value, String> {
+            pub async fn delete(state: &Shared, owner: &Owner, parameters: Delete) -> Result<Value, String> {
                 let whose = Whose { namespace: register::namespace()?, owner };
+                let why = For::asked(owner, &parameters.justification)?;
                 let (id, what) = (parameters.template.trim(), KIND.called());
                 let pool = state.store.pool(&state.client).await?;
                 let mut transaction = pool.begin().await.map_err(failed)?;
@@ -363,13 +336,13 @@ macro_rules! family {
                 }
                 let (others, created) = (made::others(&mut transaction, whose, KIND, id).await?, made::created(&mut transaction, KIND, id).await?);
                 let answer = match plan(others, created) {
-                    Plan::Civilization => match remove(state, id).await? {
+                    Plan::Civilization => match remove(state, why, id).await? {
                         Deleted::Gone => {
                             made::disown(&mut transaction, whose, KIND, id).await?;
                             made::uncreate(&mut transaction, KIND, id).await?;
                             json!({ "deleted": true, "template": id, "removed_from_civilization": true })
                         }
-                        Deleted::InUse => return Err(format!("the {what} {id} was not deleted, and is still this agent's: something made from it is still there. Delete what was made from it first")),
+                        Deleted::InUse => return Err(format!("the {what} {id} was not deleted, and is still this agent's: {IN_USE}")),
                     },
                     Plan::Ownership(why) => {
                         made::disown(&mut transaction, whose, KIND, id).await?;
@@ -383,8 +356,10 @@ macro_rules! family {
     };
 }
 
-family!(agent, diverge_sdk::civilization::endpoints::agents::templates, Kind::AgentTemplate);
-family!(tool, diverge_sdk::civilization::endpoints::tools::templates, Kind::ToolTemplate);
+family!(agent, diverge_sdk::civilization::endpoints::agents::templates, Kind::AgentTemplate, {
+    Answer::ToolTemplateNotFound { templates } => Err(Fault::Settled(format!("the civilization has no tool template {}, which `tools` lists", templates.join(", ")))),
+});
+family!(tool, diverge_sdk::civilization::endpoints::tools::templates, Kind::ToolTemplate, {});
 
 /// `a` or `an`, before `what`.
 fn article(what: &str) -> &'static str {
@@ -397,28 +372,41 @@ fn unowned(what: &str, id: &str) -> String {
 }
 
 impl CreateAgent {
-    /// The template these parameters say.
-    pub fn template(self) -> diverge_sdk::civilization::endpoints::agents::templates::Template {
-        diverge_sdk::civilization::template::Template { r#type: Default::default(), image: self.image, extra_memory: self.extra_memory, extra_disk: self.extra_disk, arguments: self.arguments, provider: self.provider, fuse_file_mounts: self.fuse_file_mounts, fuse_directory_mounts: self.fuse_directory_mounts }
+    /// The template these parameters say, judged by `authorizer`.
+    fn template(self, authorizer: Judge) -> diverge_sdk::civilization::endpoints::agents::templates::Template {
+        diverge_sdk::civilization::template::Template { r#type: Default::default(), image: self.image, extra_memory: self.extra_memory, extra_disk: self.extra_disk, arguments: self.arguments, authorizer, tools: self.tools }
     }
 }
 
 impl CreateTool {
-    /// The template these parameters say.
-    pub fn template(self) -> diverge_sdk::civilization::endpoints::tools::templates::Template {
-        diverge_sdk::civilization::endpoints::tools::templates::Template {
-            image: self.image,
-            extra_memory: self.extra_memory,
-            extra_disk: self.extra_disk,
-            arguments: self.arguments,
-            provider: self.provider,
-            fuse_file_mounts: self.fuse_file_mounts,
-            fuse_directory_mounts: self.fuse_directory_mounts,
-            agent_fuse_file_mounts: Vec::new(),
-            agent_fuse_directory_mounts: Vec::new(),
-            expose: self.expose,
+    /// The template these parameters say, judged by `authorizer`.
+    fn template(self, authorizer: Judge) -> diverge_sdk::civilization::endpoints::tools::templates::Template {
+        diverge_sdk::civilization::endpoints::tools::templates::Template { image: self.image, extra_memory: self.extra_memory, extra_disk: self.extra_disk, arguments: self.arguments, authorizer, expose: self.expose }
+    }
+}
+
+/// `create_agent_template`: rules 1 to 3. The tools it lists are of
+/// templates `owner` made, as every tool it gives an agent is.
+pub async fn create_agent(state: &Shared, owner: &Owner, mut parameters: CreateAgent) -> Result<Value, String> {
+    let justification = std::mem::take(&mut parameters.justification);
+    let why = For::asked(owner, &justification)?;
+    let pool = state.store.pool(&state.client).await?;
+    for id in &mut parameters.tools {
+        *id = id.trim().to_string();
+        if !made::owns(pool, Whose { namespace: register::namespace()?, owner }, Kind::ToolTemplate, id).await? {
+            return Err(tools::unmade(id));
         }
     }
+    let authorizer = parameters.authorizer.allowed(state, why).await?;
+    agent::create(state, why, parameters.template(authorizer)).await
+}
+
+/// `create_tool_template`: rules 1 to 3.
+pub async fn create_tool(state: &Shared, owner: &Owner, mut parameters: CreateTool) -> Result<Value, String> {
+    let justification = std::mem::take(&mut parameters.justification);
+    let why = For::asked(owner, &justification)?;
+    let authorizer = parameters.authorizer.allowed(state, why).await?;
+    tool::create(state, why, parameters.template(authorizer)).await
 }
 
 #[cfg(test)]
@@ -429,18 +417,26 @@ mod tests {
     fn the_parameters_are_a_template() {
         let digest = format!("sha256:{}", "ab".repeat(32));
         // An image alone is a template: no extras, and no arguments.
-        let least: CreateAgent = serde_json::from_value(json!({ "image": { "digest": digest } })).expect("a template");
-        let template = serde_json::to_value(least.template()).expect("JSON");
-        assert_eq!(template, json!({ "type": "agent", "image": { "digest": digest }, "extra_memory": 0, "extra_disk": 0, "arguments": {} }));
+        let least: CreateAgent = serde_json::from_value(json!({ "image": { "digest": digest }, "authorizer": "none", "justification": "why" })).expect("a template");
+        let template = serde_json::to_value(least.template(Judge::NONE)).expect("JSON");
+        assert_eq!(template, json!({ "type": "agent", "image": { "digest": digest }, "extra_memory": 0, "extra_disk": 0, "arguments": {}, "authorizer": "none" }));
         // Everything it may say.
-        let whole: CreateTool = serde_json::from_value(json!({ "image": { "digest": digest, "references": [{ "registry": "registry.diverge.network", "name": "diverge/x" }] }, "extra_memory": 1024, "extra_disk": 2048, "arguments": { "greeting": "hi" } })).expect("a template");
-        let template = serde_json::to_value(whole.template()).expect("JSON");
+        let whole: CreateTool = serde_json::from_value(json!({ "image": { "digest": digest, "references": [{ "registry": "registry.diverge.network", "name": "diverge/x" }] }, "extra_memory": 1024, "extra_disk": 2048, "arguments": { "greeting": "hi" }, "authorizer": { "template": "ab" }, "justification": "why" })).expect("a template");
+        let template = serde_json::to_value(whole.template(Judge::ADMIN)).expect("JSON");
         // A tool template says no type: there is one kind of tool.
         assert_eq!((template.get("type"), template["extra_memory"].clone(), template["arguments"]["greeting"].clone(), template["image"]["references"][0]["name"].clone()), (None, json!(1024), json!("hi"), json!("diverge/x")));
         // No image, and a member no template has, are refused.
-        assert!(serde_json::from_value::<CreateAgent>(json!({})).is_err());
-        assert!(serde_json::from_value::<CreateAgent>(json!({ "image": { "digest": digest }, "name": "x" })).is_err());
-        assert!(serde_json::from_value::<CreateAgent>(json!({ "image": { "digest": digest }, "expose": [] })).is_err());
+        let with = |more: Value| {
+            let mut said = json!({ "image": { "digest": digest }, "authorizer": "none", "justification": "why" });
+            said.as_object_mut().expect("an object").extend(more.as_object().expect("an object").clone());
+            serde_json::from_value::<CreateAgent>(said)
+        };
+        assert!(with(json!({ "tools": ["ab"] })).is_ok());
+        // What judges it is never left unsaid, nor why it is made.
+        assert!(serde_json::from_value::<CreateAgent>(json!({ "image": { "digest": digest }, "justification": "why" })).is_err());
+        assert!(serde_json::from_value::<CreateAgent>(json!({ "image": { "digest": digest }, "authorizer": "none" })).is_err());
+        assert!(with(json!({ "name": "x" })).is_err());
+        assert!(with(json!({ "expose": [] })).is_err() && with(json!({ "provider": null })).is_err());
         assert!(serde_json::from_value::<One>(json!({ "template": "ab" })).is_ok());
         assert!(serde_json::from_value::<List>(json!({ "after": "ab", "count": 5 })).is_ok());
     }

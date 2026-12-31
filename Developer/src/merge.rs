@@ -36,6 +36,7 @@ use futures_util::StreamExt as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::fault::{Fault, once_more, said};
 use crate::owned::{self, Whose};
 use crate::providers::Provider;
 use crate::register;
@@ -43,6 +44,7 @@ use crate::sandboxes::Owner;
 use crate::state::Shared;
 use crate::store::failed;
 use crate::sync::{self, Seen};
+use crate::why::For;
 
 /// `merge_images`' parameters.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -52,6 +54,8 @@ pub struct Merge {
     pub provider: Provider,
     /// The images merged, one or more.
     pub images: Vec<Entry>,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// One image merged, and what is taken of it.
@@ -77,44 +81,54 @@ fn refused(images: &[Entry]) -> Option<String> {
     })
 }
 
-/// How a merge ended otherwise than with an image made: in words, and
-/// whether anything may have moved before it. Rule 5.
-fn why(answer: Option<Result<Answer, String>>) -> (String, bool) {
+/// How a merge, which is `doing`, ended otherwise than with an image made:
+/// [`Fault::Lost`] where something may have moved before it. Rule 5.
+fn why(doing: &str, answer: Option<Result<Answer, String>>) -> Fault {
+    let settled = |why: &str| Fault::Settled(why.to_string());
+    let moved = |why: &str| Fault::Lost(why.to_string());
     match answer {
         // Refused before anything was asked for.
-        Some(Ok(Answer::Forbidden)) => ("the civilization does not let this tool merge on that provider".to_string(), false),
-        Some(Ok(Answer::NotFound)) => ("the civilization has no record of that provider".to_string(), false),
-        Some(Ok(Answer::Unsupported)) => ("the provider keeps no Store".to_string(), false),
-        Some(Ok(Answer::PlatformRepeated)) => ("two entries take one platform, and an image holds a platform once".to_string(), false),
+        Some(Ok(Answer::Unauthorized)) => Fault::refused(doing, None),
+        Some(Ok(Answer::UnauthorizedWithMessage(message))) => Fault::refused(doing, Some(message)),
+        Some(Ok(Answer::UnauthorizedWithError(error))) => Fault::undecided(doing, &error),
+        Some(Ok(Answer::NotFound)) => settled("the civilization has no record of that provider"),
+        Some(Ok(Answer::Unsupported)) => settled("the provider keeps no Store"),
+        Some(Ok(Answer::PlatformRepeated)) => settled("two entries take one platform, and an image holds a platform once"),
         // Ended on the way.
-        Some(Ok(Answer::Unavailable)) => ("an image, or a platform taken of it, was found nowhere the civilization can read it from".to_string(), true),
-        Some(Ok(Answer::PlatformNotFound)) => ("an entry takes a platform its image has not".to_string(), true),
-        Some(Ok(Answer::InsufficientCapacity)) => ("the provider's Store has no room for it".to_string(), true),
-        Some(Ok(Answer::ProofFailed)) => ("a source did not show that it holds what it supplied".to_string(), true),
-        Some(Ok(Answer::Malformed)) => ("what a source supplied is no image".to_string(), true),
-        Some(Ok(Answer::Error(error))) => (error.0.to_string(), true),
-        Some(Err(error)) => (error, true),
-        Some(Ok(Answer::Blob(_) | Answer::Added(_) | Answer::Merged(_))) | None => ("the civilization ended the merge before saying how it ended".to_string(), true),
+        Some(Ok(Answer::Unavailable)) => moved("an image, or a platform taken of it, was found nowhere the civilization can read it from"),
+        Some(Ok(Answer::PlatformNotFound)) => moved("an entry takes a platform its image has not"),
+        Some(Ok(Answer::InsufficientCapacity)) => moved("the provider's Store has no room for it"),
+        Some(Ok(Answer::ProofFailed)) => moved("a source did not show that it holds what it supplied"),
+        Some(Ok(Answer::Malformed)) => moved("what a source supplied is no image"),
+        Some(Ok(Answer::Error(error))) => moved(&said(&error)),
+        Some(Err(error)) => moved(&error),
+        Some(Ok(Answer::Blob(_) | Answer::Added(_) | Answer::Merged(_))) | None => moved("the civilization ended the merge before saying how it ended"),
     }
 }
 
 /// Have the civilization merge `images` on `provider`: rule 2. The image
-/// made, or why none was, and whether anything may have moved.
-async fn merged(state: &Shared, provider: &Provider, images: &[Entry]) -> Result<Merged, (String, bool)> {
-    let request = &Request { provider: sync::identity(provider), images: images.iter().map(|entry| Part { digest: entry.digest.clone(), platforms: entry.platforms.clone() }).collect(), relay: None };
-    let mut answers = state.civilization.open(&state.client, "the merge", |handle| async move { execute(&handle, request).await }).await.map_err(|why| (why, false))?;
-    loop {
-        match answers.next().await {
-            Some(Ok(Answer::Blob(_) | Answer::Added(_))) => {}
-            Some(Ok(Answer::Merged(merged))) => return Ok(merged),
-            other => return Err(why(other.map(|answer| answer.map_err(|error| error.to_string())))),
+/// made, or why none was.
+async fn merged(state: &Shared, reason: For<'_>, provider: &Provider, images: &[Entry]) -> Result<Merged, Fault> {
+    let digests: Vec<&str> = images.iter().map(|entry| entry.digest.as_str()).collect();
+    let doing = &format!("merge {} into one image on the provider {}", digests.join(" and "), provider.subject);
+    let request = &Request { justification: Some(reason.says(doing)), provider: sync::identity(provider), images: images.iter().map(|entry| Part { digest: entry.digest.clone(), platforms: entry.platforms.clone() }).collect(), relay: None };
+    once_more(|| async {
+        let mut answers = state.civilization.open(&state.client, |handle| async move { execute(&handle, request).await }).await?;
+        loop {
+            match answers.next().await {
+                Some(Ok(Answer::Blob(_) | Answer::Added(_))) => {}
+                Some(Ok(Answer::Merged(merged))) => return Ok(merged),
+                other => return Err(why(doing, other.map(|answer| answer.map_err(|error| error.to_string())))),
+            }
         }
-    }
+    })
+    .await
 }
 
 /// `merge_images`: rules 1 to 5.
 pub async fn merge(state: &Shared, owner: Owner, parameters: Merge) -> Result<Value, String> {
-    let Merge { provider, images } = parameters;
+    let Merge { provider, images, justification } = parameters;
+    let reason = For::asked(&owner, &justification)?;
     if let Some(why) = crate::push::unnamed(&provider).or_else(|| refused(&images)) {
         return Err(why);
     }
@@ -133,16 +147,13 @@ pub async fn merge(state: &Shared, owner: Owner, parameters: Merge) -> Result<Va
     // Rule 4, before anything moves: which of them the provider lacks.
     let mut lacking = Vec::new();
     for image in &known {
-        if matches!(sync::seen(state, &provider, &image.digest).await, Seen::NotFound) {
+        if matches!(sync::seen(state, reason, &provider, &image.digest).await, Seen::NotFound) {
             lacking.push(image);
         }
     }
-    let outcome = merged(state, &provider, &images).await;
+    let outcome = merged(state, reason, &provider, &images).await;
     let place = json!({ "issuer": provider.issuer, "subject": provider.subject });
-    let moved = match &outcome {
-        Ok(_) => true,
-        Err((_, moved)) => *moved,
-    };
+    let moved = matches!(&outcome, Ok(_) | Err(Fault::Lost(_)));
     // Rules 4 and 5.
     let mut brought = Vec::new();
     if moved {
@@ -153,25 +164,32 @@ pub async fn merge(state: &Shared, owner: Owner, parameters: Merge) -> Result<Va
             }
             let mut transaction = pool.begin().await.map_err(failed)?;
             owned::lock(&mut transaction, &provider, &image.digest).await?;
-            owned::keep(&mut transaction, whose, &provider, &image.digest, &image.platforms, image.bytes, &json!({ "merge": true, "provider": { "issuer": image.provider.issuer, "subject": image.provider.subject } })).await?;
+            owned::keep(&mut transaction, whose, &provider, &image.digest, &image.platforms, image.bytes, &json!({ "merge": true, "provider": { "issuer": image.provider.issuer, "subject": image.provider.subject }, "of": image.origin })).await?;
             owned::bring(&mut transaction, &provider, &image.digest).await?;
             transaction.commit().await.map_err(failed)?;
             brought.push(image.digest.clone());
         }
     }
-    let made = outcome.map_err(|(why, _)| match brought.is_empty() {
+    let made = outcome.map_err(|why| match brought.is_empty() {
         true => format!("no image was made: {why}"),
         false => format!("no image was made: {why}. What the merge may have brought onto the provider first is kept as this agent's there, and `list_images` says which of it arrived: {}", brought.join(", ")),
     })?;
     // Rule 3. What the provider holds of it is asked, where it lists it yet.
-    let platforms = match sync::seen(state, &provider, &made.digest).await {
+    let platforms = match sync::seen(state, reason, &provider, &made.digest).await {
         Seen::Found(facts) => facts.platforms,
         _ => images.iter().flat_map(|entry| entry.platforms.clone().unwrap_or_default()).collect(),
+    };
+    // Each with where it came from: see `origin`.
+    let of = |digest: &str| known.iter().find(|image| image.digest == digest).map(|image| &image.origin);
+    let origin = match known.iter().find(|image| image.digest == made.digest) {
+        // The image itself, of which nothing new was made.
+        Some(image) => image.origin.clone(),
+        None => json!({ "merged": images.iter().map(|entry| json!({ "digest": entry.digest, "platforms": entry.platforms, "of": of(&entry.digest) })).collect::<Vec<_>>() }),
     };
     let was_lacking = lacking.iter().any(|image| image.digest == made.digest);
     let mut transaction = pool.begin().await.map_err(failed)?;
     owned::lock(&mut transaction, &provider, &made.digest).await?;
-    owned::keep(&mut transaction, whose, &provider, &made.digest, &platforms, made.bytes, &json!({ "merged": images.iter().map(|entry| json!({ "digest": entry.digest, "platforms": entry.platforms })).collect::<Vec<_>>() })).await?;
+    owned::keep(&mut transaction, whose, &provider, &made.digest, &platforms, made.bytes, &origin).await?;
     if made.created || was_lacking {
         owned::bring(&mut transaction, &provider, &made.digest).await?;
     }
@@ -190,25 +208,27 @@ mod tests {
     #[test]
     fn the_parameters_are_read() {
         let provider = json!({ "issuer": "i", "subject": "s" });
-        let merge: Merge = serde_json::from_value(json!({ "provider": provider, "images": [{ "digest": "sha256:aa" }, { "digest": "sha256:bb", "platforms": ["linux/arm64"] }] })).expect("a merge");
+        let merge: Merge = serde_json::from_value(json!({ "provider": provider, "images": [{ "digest": "sha256:aa" }, { "digest": "sha256:bb", "platforms": ["linux/arm64"] }], "justification": "why" })).expect("a merge");
         assert_eq!((merge.images[0].platforms.clone(), merge.images[1].platforms.clone()), (None, Some(vec!["linux/arm64".to_string()])));
         assert_eq!(refused(&merge.images), None);
         // No image, and an entry that takes no platform, ask for nothing.
         assert!(refused(&[]).is_some());
         assert!(refused(&[Entry { digest: "sha256:aa".to_string(), platforms: Some(Vec::new()) }]).is_some_and(|why| why.contains("sha256:aa")));
-        assert!(serde_json::from_value::<Merge>(json!({ "provider": provider })).is_err());
-        assert!(serde_json::from_value::<Merge>(json!({ "provider": provider, "images": [{ "digest": "sha256:aa", "tag": "latest" }] })).is_err());
+        assert!(serde_json::from_value::<Merge>(json!({ "provider": provider, "justification": "why" })).is_err());
+        assert!(serde_json::from_value::<Merge>(json!({ "provider": provider, "images": [{ "digest": "sha256:aa", "tag": "latest" }], "justification": "why" })).is_err());
     }
 
     #[test]
     fn a_merge_that_was_refused_moved_nothing_and_one_that_ended_on_the_way_may_have() {
-        for refused in [Answer::Forbidden, Answer::NotFound, Answer::Unsupported, Answer::PlatformRepeated] {
-            assert!(!why(Some(Ok(refused.clone()))).1, "{refused:?}");
+        for refused in [Answer::Unauthorized, Answer::UnauthorizedWithMessage("no".to_string()), Answer::NotFound, Answer::Unsupported, Answer::PlatformRepeated] {
+            assert!(!matches!(why("merge", Some(Ok(refused.clone()))), Fault::Lost(_)), "{refused:?}");
         }
         for ended in [Answer::Unavailable, Answer::InsufficientCapacity, Answer::ProofFailed, Answer::Malformed] {
-            assert!(why(Some(Ok(ended.clone()))).1, "{ended:?}");
+            assert!(matches!(why("merge", Some(Ok(ended.clone()))), Fault::Lost(_)), "{ended:?}");
         }
-        assert!(why(Some(Err("the connection ended".to_string()))).1);
-        assert!(why(None).0.contains("before saying how it ended"));
+        assert!(matches!(why("merge", Some(Err("the connection ended".to_string()))), Fault::Lost(_)));
+        // A refusal says what was refused, in the authorizer's words.
+        assert!(why("merge", Some(Ok(Answer::UnauthorizedWithMessage("not there".to_string())))).to_string().ends_with("merge: not there"));
+        assert!(why("merge", None).to_string().contains("before saying how it ended"));
     }
 }

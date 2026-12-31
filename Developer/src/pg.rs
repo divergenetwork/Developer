@@ -29,12 +29,13 @@
 //!    fails leaves no table.
 
 use std::pin::pin;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use bytes::Bytes;
 use futures_util::{SinkExt as _, Stream, StreamExt as _};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
+use tokio::sync::OnceCell;
 use tokio_postgres::config::SslMode;
 use tokio_postgres::{Client, Config, NoTls, SimpleQueryMessage};
 
@@ -51,7 +52,7 @@ pub const CAP: usize = 1 << 20;
 const FIRST_OWN: u32 = 16384;
 
 /// Why a carried connection ended, where the far side said: rule 3.
-pub type Failure = Arc<Mutex<Option<String>>>;
+pub type Failure = Arc<OnceCell<String>>;
 
 /// The far side of a carried connection: where what the client writes
 /// is sent.
@@ -96,7 +97,7 @@ pub fn carried<O: Outward>(outward: O, inward: impl Stream<Item = Result<Bytes, 
                         }
                     }
                     Some(Err(why)) => {
-                        *failed.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(why);
+                        let _ = failed.set(why);
                         break;
                     }
                     None => break,
@@ -143,8 +144,8 @@ pub fn said(error: &tokio_postgres::Error, failure: &Failure) -> String {
         }
         return said;
     }
-    match failure.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone() {
-        Some(why) => why,
+    match failure.get() {
+        Some(why) => why.clone(),
         None => error.to_string(),
     }
 }
@@ -286,7 +287,7 @@ mod tests {
         // The far side ending with a reason: the client reads the end, and the reason is kept.
         arriving.send(Err("the civilization has no such database".to_string())).expect("sent");
         assert_eq!(stream.read(&mut read).await.expect("the end"), 0);
-        assert_eq!(failure.lock().expect("the failure").clone(), Some("the civilization has no such database".to_string()));
+        assert_eq!(failure.get().map(String::as_str), Some("the civilization has no such database"));
         // The client gone: the connection is closed on the far side.
         drop(stream);
         assert_eq!(seen.recv().await, Some(None));

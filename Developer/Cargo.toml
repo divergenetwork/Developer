@@ -1,7 +1,7 @@
 [package]
 name = "developer"
 publish = false
-version = "1.0.6"
+version = "1.0.7"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
@@ -28,7 +28,6 @@ sqlx = { workspace = true }
 reqwest = { workspace = true }
 # The identity tool is named by the hash of its template, as the
 # civilization names it.
-sha2 = { version = "=0.11.1" }
 # The answers to a request the tool puts, read as they come.
 futures-util = { workspace = true, features = ["sink"] }
 # A layer's bytes, carried from a sandbox to a provider a piece at a

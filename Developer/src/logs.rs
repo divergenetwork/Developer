@@ -8,23 +8,25 @@
 //!    no `watch`: what is in the log now is answered, and the call
 //!    ends.
 //! 2. **`of` is required, and names something the caller owns**: an
-//!    agent it made, a tool that an agent it made has, or a tool it
-//!    was given by `add_tool`. See [`target`](crate::target). An
-//!    account's log and an administrator's are not read here.
+//!    agent it made, or a tool of its own. See
+//!    [`target`](crate::target). An account's log and an administrator's are not read here.
 //! 3. **Nothing is cut here.** `last` and `count` are what bound an
 //!    answer, as they bound the civilization's.
 
-use diverge_sdk::civilization::endpoints::logs::client::execute::execute;
-use diverge_sdk::civilization::endpoints::logs::client::request::{Every, Exclude, Frame as Request, Include, ItemType, Subject, Types};
-use diverge_sdk::civilization::endpoints::logs::server::response::Frame as Answer;
+use diverge_sdk::civilization::endpoints::logs::list::client::execute::execute;
+use diverge_sdk::civilization::endpoints::logs::list::client::request::{Every, Exclude, Frame as Request, Include, ItemType, Types};
+use diverge_sdk::civilization::endpoints::logs::Subject;
+use diverge_sdk::civilization::endpoints::logs::list::server::response::Frame as Answer;
 use futures_util::StreamExt as _;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::fault::{Fault, once_more};
 use crate::sandboxes::Owner;
 use crate::state::Shared;
 use crate::target::{self, Reached, Target};
+use crate::why::For;
 
 /// `logs`'s parameters: rule 1.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -72,7 +74,7 @@ fn time<T: DeserializeOwned>(member: &str, written: &Option<String>) -> Result<O
 }
 
 /// The request these parameters say, of the log of `subject`: rule 1.
-fn request(parameters: &Logs, of: Subject) -> Result<Request, String> {
+fn request(parameters: &Logs, justification: Option<String>, of: Subject) -> Result<Request, String> {
     let types = match (&parameters.include, &parameters.exclude) {
         (Some(_), Some(_)) => return Err("a read names the kinds it wants, `include`, or the kinds it does not, `exclude`, and not both".to_string()),
         (Some(include), None) => Types::Include(Include { include: include.clone() }),
@@ -80,6 +82,7 @@ fn request(parameters: &Logs, of: Subject) -> Result<Request, String> {
         (None, None) => Types::Every(Every {}),
     };
     Ok(Request {
+        justification,
         of,
         logs_index_from: parameters.logs_index_from,
         logs_index_to: parameters.logs_index_to,
@@ -105,27 +108,33 @@ fn subject(reached: &Reached) -> Subject {
 /// the civilization has them, oldest first.
 pub async fn logs(state: &Shared, owner: &Owner, parameters: Logs) -> Result<Value, String> {
     // What is wrong with the request is said before anything is reached.
-    request(&parameters, Subject::Agent(target::agent("", 0)))?;
+    request(&parameters, None, Subject::Agent(target::agent("", 0)))?;
     // Rule 2.
-    let reached = target::reach(state, owner, &parameters.of).await?;
-    let request = &request(&parameters, subject(&reached))?;
-    let unread = |why: String| format!("the log of {} was not read: {why}", reached.called());
-    let (mut answers, cancel) = state.civilization.open(&state.client, "the log", |handle| async move { execute(&handle, request).await }).await.map_err(unread)?;
-    let mut items = Vec::new();
-    let outcome = loop {
-        match answers.next().await {
-            Some(Ok(Answer::Item(entry))) => items.push(serde_json::to_value(&entry).unwrap_or_default()),
-            // What is in the log now was sent: rule 1.
-            Some(Ok(Answer::Watch)) | None => break Ok(()),
-            Some(Ok(Answer::Forbidden)) => break Err("the civilization does not let this tool read that log".to_string()),
-            Some(Ok(Answer::Error(error))) => break Err(error.0.to_string()),
-            Some(Err(error)) => break Err(error.to_string()),
+    let why = For::agent(owner);
+    let reached = target::reach(state, owner, why, &parameters.of).await?;
+    let doing = &format!("read the log of {}", reached.called());
+    let request = &request(&parameters, Some(why.says(doing)), subject(&reached))?;
+    let items = once_more(|| async {
+        let (mut answers, cancel) = state.civilization.open(&state.client, |handle| async move { execute(&handle, request).await }).await?;
+        let mut items = Vec::new();
+        let outcome = loop {
+            match answers.next().await {
+                Some(Ok(Answer::Item(entry))) => items.push(serde_json::to_value(&entry).unwrap_or_default()),
+                // What is in the log now was sent: rule 1.
+                Some(Ok(Answer::Watch)) | None => break Ok(items),
+                Some(Ok(Answer::Unauthorized)) => break Err(Fault::refused(doing, None)),
+                Some(Ok(Answer::UnauthorizedWithMessage(message))) => break Err(Fault::refused(doing, Some(message))),
+                Some(Ok(Answer::UnauthorizedWithError(error))) => break Err(Fault::undecided(doing, &error)),
+                Some(Ok(Answer::Error(error))) => break Err(Fault::failed(doing, &error)),
+                Some(Err(error)) => break Err(Fault::Settled(format!("the log of {} did not arrive whole: {error}", reached.called()))),
+            }
+        };
+        if outcome.is_err() {
+            let _ = cancel.cancel().await;
         }
-    };
-    if outcome.is_err() {
-        let _ = cancel.cancel().await;
-    }
-    outcome.map_err(unread)?;
+        outcome
+    })
+    .await?;
     Ok(json!({ "items": items }))
 }
 
@@ -145,16 +154,16 @@ mod tests {
     fn the_request_is_the_civilizations_own_without_a_watch() {
         let agent = || Subject::Agent(target::agent("ab", 3));
         // The least: whose log, and so every item of it.
-        let least = request(&asked(json!({ "of": of() })).expect("parameters"), agent()).expect("a request");
+        let least = request(&asked(json!({ "of": of() })).expect("parameters"), None, agent()).expect("a request");
         assert_eq!(serde_json::to_value(&least).expect("JSON"), json!({ "of": { "type": "agent", "template": "ab", "index": 3 } }));
         // Every member, as the civilization takes it.
         let whole = asked(json!({ "of": of(), "logs_index_from": 2, "logs_index_to": 9, "created_from": "2026-12-10T08:00:00Z", "created_to": "2026-12-10T09:00:00+00:00", "include": ["assistant_text_content", "error"], "last": 5, "count": 3 })).expect("parameters");
-        let sent = serde_json::to_value(request(&whole, agent()).expect("a request")).expect("JSON");
+        let sent = serde_json::to_value(request(&whole, None, agent()).expect("a request")).expect("JSON");
         assert_eq!((sent["logs_index_from"].clone(), sent["logs_index_to"].clone(), sent["last"].clone(), sent["count"].clone()), (json!(2), json!(9), json!(5), json!(3)));
         assert_eq!(sent["include"], json!(["assistant_text_content", "error"]));
         assert!(sent["created_from"].as_str().is_some_and(|time| time.starts_with("2026-12-10T08:00:00")));
         assert!(sent.get("watch").is_none() && sent.get("exclude").is_none());
-        let without = request(&asked(json!({ "of": of(), "exclude": ["notification"] })).expect("parameters"), agent()).expect("a request");
+        let without = request(&asked(json!({ "of": of(), "exclude": ["notification"] })).expect("parameters"), None, agent()).expect("a request");
         assert_eq!(serde_json::to_value(&without).expect("JSON")["exclude"], json!(["notification"]));
         // A tool's log is named by its template and its owner.
         let shared = Reached::Tool { template: "cd".to_string(), owner: None };
@@ -167,8 +176,8 @@ mod tests {
     fn what_is_no_read_is_refused() {
         let agent = || Subject::Agent(target::agent("ab", 3));
         // Both kinds of filter, and a time that is none.
-        assert!(request(&asked(json!({ "of": of(), "include": ["error"], "exclude": ["error"] })).expect("parameters"), agent()).is_err());
-        assert!(request(&asked(json!({ "of": of(), "created_from": "yesterday" })).expect("parameters"), agent()).is_err());
+        assert!(request(&asked(json!({ "of": of(), "include": ["error"], "exclude": ["error"] })).expect("parameters"), None, agent()).is_err());
+        assert!(request(&asked(json!({ "of": of(), "created_from": "yesterday" })).expect("parameters"), None, agent()).is_err());
         // No `of`, a watch, a kind of item there is none of, and a log that is not a container's.
         assert!(asked(json!({})).is_err());
         assert!(asked(json!({ "of": of(), "watch": true })).is_err());

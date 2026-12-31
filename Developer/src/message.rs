@@ -15,20 +15,22 @@
 //!    takes no chat, or no structured decisions, or not the kinds of
 //!    content sent, refuses the message, and the answer says which.
 
-use diverge_sdk::civilization::endpoints::agents::message::client::execute::execute;
-use diverge_sdk::civilization::endpoints::agents::message::client::request::{Frame as Request, Message};
-use diverge_sdk::civilization::endpoints::agents::message::server::response::Frame as Answer;
+use diverge_sdk::civilization::endpoints::agents;
+use diverge_sdk::civilization::endpoints::agents::message::client::request::Message;
 use diverge_sdk::shared::containers::structured_decisions::Question;
 use rmcp::model::ContentBlock;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::civilization::asked;
+use crate::fault::Fault;
 use crate::instances::{self, At};
 use crate::owned::Whose;
 use crate::register;
 use crate::sandboxes::Owner;
 use crate::state::Shared;
 use crate::target;
+use crate::why::For;
 
 /// `message_agent_chat`'s parameters.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -45,6 +47,8 @@ pub struct Chat {
     /// Not beside `text`.
     #[serde(default)]
     pub content: Option<Vec<ContentBlock>>,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// `message_agent_structured_decision`'s parameters.
@@ -67,6 +71,8 @@ pub struct Decision {
     /// a probability for each option; `{"type": "score", …,
     /// "levels"}`, with a probability for each level.
     pub questions: Vec<Question>,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// The content a message carries: `text` or `content`, and exactly
@@ -81,35 +87,32 @@ pub fn content(text: Option<String>, content: Option<Vec<ContentBlock>>) -> Resu
     }
 }
 
-/// What the civilization's answer to a message says: rules 2 and 4.
-fn answered(answer: Answer) -> Result<Value, String> {
-    match answer {
-        Answer::Delivered => Ok(json!({ "delivered": true })),
-        Answer::NoChat => Err("the agent's image takes no chat: `get_image_info` says what an image takes".to_string()),
-        Answer::NoStructuredDecisions => Err("the agent's image takes no structured decisions: `get_image_info` says what an image takes".to_string()),
-        Answer::UnsupportedModalities(lacking) => Err(format!("the agent's image does not take every kind of content sent: {}", serde_json::to_value(&lacking).unwrap_or_default())),
-        Answer::Forbidden => Err("the civilization does not let this tool message that agent".to_string()),
-        Answer::Error(error) => Err(error.0.to_string()),
-        // What follows a delivery, to one that watches: this does not.
-        Answer::Item(_) | Answer::Dropped => Err("the civilization answered as to one that watches, and the message was not watched".to_string()),
-    }
-}
-
-/// Send `message` to the agent at `agent`, one of `owner`'s: rules 1
-/// and 2.
-async fn send(state: &Shared, owner: &Owner, agent: &At, message: Message) -> Result<Value, String> {
+/// Send `message` to the agent at `agent`, one of `owner`'s: rules 1, 2
+/// and 4.
+async fn send(state: &Shared, owner: &Owner, agent: &At, justification: &str, message: Message) -> Result<Value, String> {
     let whose = Whose { namespace: register::namespace()?, owner };
+    let why = For::asked(owner, justification)?;
     // Rule 1.
     let kept = instances::agent::owned(state, whose, agent).await?;
-    let request = &Request { agent: target::agent(&kept.template, agent.index), message, watch: None, relay: None };
-    let answer = state.civilization.open(&state.client, "the agent", |handle| async move { execute(&handle, request).await }).await?;
-    answered(answer).map_err(|why| format!("the message was not delivered to the agent {} of the template {}: {why}", agent.index, kept.template))
+    let settled = |why: &str| Err(Fault::Settled(format!("the agent's image {why}: `get_image_info` says what an image takes")));
+    let delivered: Result<Value, Fault> = asked!(state, agents::message, why, format!("message the agent {}/{}", kept.template, agent.index), { agent: target::agent(&kept.template, agent.index), message: message, watch: None }, {
+        Answer::Delivered => Ok(json!({ "delivered": true })),
+        Answer::NoChat => settled("takes no chat"),
+        Answer::NoStructuredDecisions => settled("takes no structured decisions"),
+        Answer::UnsupportedModalities(lacking) => settled(&format!("does not take every kind of content sent, {}", serde_json::to_string(&lacking).unwrap_or_default())),
+        // What follows a delivery, to one that watches: this does not.
+        Answer::Item(_) | Answer::Dropped => Err(Fault::Lost("the civilization answered as to one that watches, and the message was not watched".to_string())),
+    });
+    delivered.map_err(|fault| match fault {
+        Fault::Lost(why) => format!("whether the message was delivered is not known: {why}"),
+        other => format!("the message was not delivered: {other}"),
+    })
 }
 
 /// `message_agent_chat`. The answer is `delivered`, true.
 pub async fn chat(state: &Shared, owner: &Owner, parameters: Chat) -> Result<Value, String> {
     let message = Message::Chat { content: content(parameters.text, parameters.content)? };
-    send(state, owner, &parameters.agent, message).await
+    send(state, owner, &parameters.agent, &parameters.justification, message).await
 }
 
 /// `message_agent_structured_decision`. The answer is `delivered`,
@@ -124,7 +127,7 @@ pub async fn decision(state: &Shared, owner: &Owner, parameters: Decision) -> Re
         return Err(format!("the question id {:?} is used twice: each question has an `id` no other has", twice[0]));
     }
     let message = Message::StructuredDecisions { content: content(parameters.text, parameters.content)?, questions: parameters.questions };
-    send(state, owner, &parameters.agent, message).await
+    send(state, owner, &parameters.agent, &parameters.justification, message).await
 }
 
 #[cfg(test)]
@@ -134,44 +137,35 @@ mod tests {
     #[test]
     fn a_message_is_text_or_content_and_one_of_them() {
         let agent = json!({ "template": "ab", "index": 0 });
-        let text: Chat = serde_json::from_value(json!({ "agent": agent, "text": "hello" })).expect("a message");
+        let text: Chat = serde_json::from_value(json!({ "agent": agent, "text": "hello", "justification": "why" })).expect("a message");
         let blocks = content(text.text, text.content).expect("content");
         assert_eq!(serde_json::to_value(&blocks).expect("JSON"), json!([{ "type": "text", "text": "hello" }]));
-        let written: Chat = serde_json::from_value(json!({ "agent": agent, "content": [{ "type": "text", "text": "a" }, { "type": "text", "text": "b" }] })).expect("a message");
+        let written: Chat = serde_json::from_value(json!({ "agent": agent, "content": [{ "type": "text", "text": "a" }, { "type": "text", "text": "b" }], "justification": "why" })).expect("a message");
         assert_eq!(content(written.text, written.content).expect("content").len(), 2);
         // Both, neither, and no blocks at all are no message.
-        let both: Chat = serde_json::from_value(json!({ "agent": agent, "text": "a", "content": [{ "type": "text", "text": "a" }] })).expect("parameters");
+        let both: Chat = serde_json::from_value(json!({ "agent": agent, "text": "a", "content": [{ "type": "text", "text": "a" }], "justification": "why" })).expect("parameters");
         assert!(content(both.text, both.content).is_err());
         assert!(content(None, None).is_err());
         assert!(content(None, Some(Vec::new())).is_err());
         // The agent is required, and named by its template and its number.
-        assert!(serde_json::from_value::<Chat>(json!({ "text": "a" })).is_err());
-        assert!(serde_json::from_value::<Chat>(json!({ "agent": { "name": "main" }, "text": "a" })).is_err());
-        assert!(serde_json::from_value::<Chat>(json!({ "agent": agent, "text": "a", "watch": true })).is_err());
+        assert!(serde_json::from_value::<Chat>(json!({ "text": "a", "justification": "why" })).is_err());
+        assert!(serde_json::from_value::<Chat>(json!({ "agent": { "name": "main" }, "text": "a", "justification": "why" })).is_err());
+        assert!(serde_json::from_value::<Chat>(json!({ "agent": agent, "text": "a", "watch": true, "justification": "why" })).is_err());
     }
 
     #[test]
     fn a_structured_decision_carries_its_questions_as_the_civilization_takes_them() {
         let agent = json!({ "template": "ab", "index": 0 });
         let instructions = json!([{ "type": "text", "text": "Is it done?" }]);
-        let asked: Decision = serde_json::from_value(json!({ "agent": agent, "text": "The build.", "questions": [{ "type": "noul", "id": "done", "instructions": instructions }] })).expect("a decision");
+        let asked: Decision = serde_json::from_value(json!({ "agent": agent, "text": "The build.", "questions": [{ "type": "noul", "id": "done", "instructions": instructions }], "justification": "why" })).expect("a decision");
         let message = Message::StructuredDecisions { content: content(asked.text, asked.content).expect("content"), questions: asked.questions };
-        let sent = serde_json::to_value(&Request { agent: target::agent("ab", 0), message, watch: None, relay: None }).expect("JSON");
+        let sent = serde_json::to_value(&agents::message::client::request::Frame { justification: None, agent: target::agent("ab", 0), message, watch: None, relay: None }).expect("JSON");
         assert_eq!(sent["type"], json!("structured_decisions"));
         assert_eq!(sent["questions"][0], json!({ "type": "noul", "id": "done", "instructions": instructions }));
         assert_eq!(sent["agent"], json!({ "template": "ab", "index": 0 }));
         assert!(sent.get("watch").is_none());
         // Questions are required, and a kind there is none of is refused.
-        assert!(serde_json::from_value::<Decision>(json!({ "agent": agent, "text": "x" })).is_err());
-        assert!(serde_json::from_value::<Decision>(json!({ "agent": agent, "text": "x", "questions": [{ "type": "essay", "id": "a", "instructions": instructions }] })).is_err());
-    }
-
-    #[test]
-    fn the_answer_says_it_was_delivered_or_why_not() {
-        assert_eq!(answered(Answer::Delivered), Ok(json!({ "delivered": true })));
-        assert!(answered(Answer::NoChat).is_err_and(|why| why.contains("no chat")));
-        assert!(answered(Answer::NoStructuredDecisions).is_err_and(|why| why.contains("no structured decisions")));
-        assert!(answered(Answer::Forbidden).is_err());
-        assert!(answered(Answer::Dropped).is_err());
+        assert!(serde_json::from_value::<Decision>(json!({ "agent": agent, "text": "x", "justification": "why" })).is_err());
+        assert!(serde_json::from_value::<Decision>(json!({ "agent": agent, "text": "x", "questions": [{ "type": "essay", "id": "a", "instructions": instructions }], "justification": "why" })).is_err());
     }
 }

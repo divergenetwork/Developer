@@ -29,7 +29,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use bytes::Bytes;
 use diverge_sdk::civilization::endpoints::tools::api::client::execute::execute;
@@ -41,9 +41,13 @@ use diverge_sdk::shared::containers::oci::prove::request::Request as Proving;
 use diverge_sdk::shared::containers::request::Image;
 use futures_util::{Stream, StreamExt as _};
 use serde::Deserialize;
+use tokio::sync::OnceCell;
 
+use crate::fault::{Fault, once_more, said};
 use crate::pipe::pipe;
+use crate::sandboxes::Owner;
 use crate::state::Shared;
+use crate::why::For;
 
 /// The path an export is made at: the sandbox's own.
 const EXPORTS: &str = "/api/exports";
@@ -92,14 +96,16 @@ pub trait Asks: Send + Sync + 'static {
     fn ask(&self, method: &'static str, path: String, body: Option<Vec<u8>>) -> impl Future<Output = Result<Answered, String>> + Send;
 }
 
-/// A sandbox, by its tool's template and the agent that owns it, asked
-/// through the civilization.
+/// A sandbox, asked through the civilization.
 pub struct Sandbox {
     pub state: Shared,
-    /// The sandbox's template, by id.
+    /// The sandbox's name, which its agent gave it.
+    pub name: String,
+    /// Its template, by id: a sandbox is that template's one tool.
     pub template: String,
-    /// The agent whose own it is: its template, and its number.
-    pub agent: (String, u64),
+    /// The agent an image is pushed for, and the reason it gave.
+    pub owner: Owner,
+    pub reason: String,
 }
 
 impl Asks for Sandbox {
@@ -109,27 +115,36 @@ impl Asks for Sandbox {
             Some(body) => vec![("content-type".to_string(), "application/json".to_string()), ("content-length".to_string(), body.len().to_string())],
             None => Vec::new(),
         };
-        let request = &Request { tool: crate::target::tool(&self.template, Some(&self.agent)), head: Head { method: method.to_string(), path, headers }, relay: None };
-        let (mut answers, api) = self.state.civilization.open(&self.state.client, "the sandbox", |handle| async move { execute(&handle, request).await }).await?;
-        let unsent = |error| format!("the sandbox could not be asked: {error}");
-        if let Some(body) = &body {
-            api.body(body).await.map_err(unsent)?;
-        }
-        api.end().await.map_err(unsent)?;
-        let head = match answers.next().await {
-            Some(Ok(Answer::Head(head))) => head,
-            Some(Ok(Answer::Body(_))) => return Err("the sandbox answered a body before a status".to_string()),
-            Some(Ok(Answer::NotFound)) => return Err("the civilization has no such sandbox any more".to_string()),
-            Some(Ok(Answer::Forbidden)) => return Err("the civilization does not let this tool use the sandbox's API".to_string()),
-            Some(Ok(Answer::NoApi)) => return Err("the sandbox's image serves no API: it is an older sandbox than this tool pushes from".to_string()),
-            Some(Ok(Answer::Error(error))) => return Err(format!("the sandbox could not be asked: {}", error.0)),
-            Some(Err(error)) => return Err(format!("the sandbox's answer did not arrive: {error}")),
-            None => return Err("the sandbox answered nothing".to_string()),
-        };
+        let doing = &format!("read an image to push out of the sandbox {}, of the tool template {}: {method} {path}", self.name, self.template);
+        let justification = For::asked(&self.owner, &self.reason)?.says(doing);
+        let request = &Request { justification: Some(justification), tool: crate::target::tool(&self.template, None), head: Head { method: method.to_string(), path, headers }, relay: None };
+        let (head, answers) = once_more(|| async {
+            let (mut answers, api) = self.state.civilization.open(&self.state.client, |handle| async move { execute(&handle, request).await }).await?;
+            // The answer is read however the sending ended: one that is
+            // refused is answered before the body is taken.
+            if let Some(body) = &body {
+                let _ = api.body(body).await;
+            }
+            let _ = api.end().await;
+            let settled = |why: String| Err(Fault::Settled(why));
+            match answers.next().await {
+                Some(Ok(Answer::Head(head))) => Ok((head, answers)),
+                Some(Ok(Answer::Body(_))) => settled("the sandbox answered a body before a status".to_string()),
+                Some(Ok(Answer::NotFound)) => settled("the civilization has no such sandbox any more".to_string()),
+                Some(Ok(Answer::NoApi)) => settled("the sandbox's image serves no API".to_string()),
+                Some(Ok(Answer::Unauthorized)) => Err(Fault::refused(doing, None)),
+                Some(Ok(Answer::UnauthorizedWithMessage(message))) => Err(Fault::refused(doing, Some(message))),
+                Some(Ok(Answer::UnauthorizedWithError(error))) => Err(Fault::undecided(doing, &error)),
+                Some(Ok(Answer::Error(error))) => Err(Fault::failed(doing, &error)),
+                Some(Err(error)) => settled(format!("the sandbox's answer did not arrive: {error}")),
+                None => settled("the sandbox answered nothing".to_string()),
+            }
+        })
+        .await?;
         // The stream is the request: dropped with the body, it is let go.
         let body = answers.map(|answer| match answer {
             Ok(Answer::Body(bytes)) => Ok(bytes),
-            Ok(Answer::Error(error)) => Err(format!("the sandbox's answer broke off: {}", error.0)),
+            Ok(Answer::Error(error)) => Err(format!("the sandbox's answer broke off: {}", said(&error))),
             Ok(_) => Err("the sandbox's answer broke off".to_string()),
             Err(error) => Err(format!("the sandbox's answer broke off: {error}")),
         });
@@ -172,6 +187,12 @@ pub struct Stated {
     pub digest: String,
     /// The one platform the image is for.
     pub platform: String,
+    /// The folder its build named, and the Containerfile, where the
+    /// sandbox built it.
+    #[serde(default)]
+    pub context: Option<String>,
+    #[serde(default)]
+    pub containerfile: Option<String>,
 }
 
 /// An export, held: rule 2. Dropped, the sandbox removes it.
@@ -221,11 +242,11 @@ pub struct Relay<A> {
 
 /// The first thing that went wrong in a push, where anything did: rule
 /// 4. Shared with the tasks that carry its layers.
-type Failed = Arc<Mutex<Option<String>>>;
+type Failed = Arc<OnceCell<String>>;
 
 /// Rule 4: `why` is what went wrong, where nothing did before.
 fn fail(failed: &Failed, why: String) {
-    failed.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert(why);
+    let _ = failed.set(why);
 }
 
 impl<A: Asks> Relay<A> {
@@ -241,7 +262,7 @@ impl<A: Asks> Relay<A> {
 
     /// The first thing that went wrong here, where anything did: rule 4.
     pub fn failure(&self) -> Option<String> {
-        self.failed.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.failed.get().cloned()
     }
 
     /// Ask the sandbox, and answer what it said where it holds what was
@@ -363,6 +384,8 @@ pub(crate) mod tests {
 
     use serde_json::json;
 
+    use tokio::sync::Mutex;
+
     use super::*;
 
     /// What a sandbox in a test answers one request with.
@@ -401,7 +424,7 @@ pub(crate) mod tests {
 
     impl Asks for Fake {
         async fn ask(&self, method: &'static str, path: String, body: Option<Vec<u8>>) -> Result<Answered, String> {
-            self.asked.lock().expect("a lock").push((method.to_string(), path.clone(), body));
+            self.asked.lock().await.push((method.to_string(), path.clone(), body));
             let canned = self.answers.get(&(method, path.clone())).cloned().ok_or_else(|| format!("the civilization has no such sandbox any more ({path})"))?;
             let frames = futures_util::stream::iter(canned.frames);
             let body: Body = if canned.held { Box::pin(frames.chain(futures_util::stream::pending())) } else { Box::pin(frames) };
@@ -414,7 +437,7 @@ pub(crate) mod tests {
     }
 
     fn stated() -> Stated {
-        Stated { export: 3, digest: digest(1), platform: "linux/amd64".to_string() }
+        Stated { export: 3, digest: digest(1), platform: "linux/amd64".to_string(), context: None, containerfile: None }
     }
 
     fn image() -> Image {
@@ -448,7 +471,7 @@ pub(crate) mod tests {
         let export = open(&fake, &digest(1)).await.expect("an export");
         assert_eq!(export.stated, stated());
         // What was asked: the digest, as JSON.
-        let asked = fake.asked.lock().expect("a lock").clone();
+        let asked = fake.asked.lock().await.clone();
         assert_eq!(asked.len(), 1);
         assert_eq!(serde_json::from_slice::<serde_json::Value>(asked[0].2.as_deref().expect("a body")).expect("JSON"), json!({ "digest": digest(1) }));
         // A refusal is said in the sandbox's words.
@@ -480,7 +503,7 @@ pub(crate) mod tests {
         // The proof is the sandbox's, asked for with the provider's own request.
         let request = Proving { platform: None, nonce: [4u8; 32] };
         assert_eq!(relay.prove(&image(), &request).await, Some([0x0f; 32]));
-        let asked = fake.asked.lock().expect("a lock").clone();
+        let asked = fake.asked.lock().await.clone();
         let sent = asked.iter().find(|(method, ..)| method == "POST").and_then(|(.., body)| body.clone()).expect("the request");
         assert_eq!(serde_json::from_slice::<Proving>(&sent).expect("the provider's request"), request);
         assert_eq!(relay.failure(), None);

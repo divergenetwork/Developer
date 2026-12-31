@@ -15,6 +15,7 @@
 //! 4. **An image with no document is no agent and no tool**, and that
 //!    is this tool's error too.
 
+use diverge_sdk::civilization::client::stream::OpenError;
 use diverge_sdk::civilization::endpoints::images::read::client::execute::{ExecuteError, execute};
 use diverge_sdk::civilization::endpoints::images::read::client::request::Frame as Request;
 use diverge_sdk::shared::containers::info::response::Frame as Info;
@@ -22,7 +23,10 @@ use diverge_sdk::shared::containers::request::{Image, Reference};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::fault::{Fault, once_more, said};
+use crate::sandboxes::Owner;
 use crate::state::Shared;
+use crate::why::For;
 
 /// The parameters of the three tools: one image.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -75,23 +79,31 @@ fn answered(part: Part, mut document: Value, digest: &str, platforms: &[String])
 
 /// The document of the image `digest`, whole, as JSON, and the
 /// platforms it was found for: rules 3 and 4.
-pub async fn document(state: &Shared, digest: &str, references: Vec<Reference>) -> Result<(Value, Vec<String>), String> {
-    let request = &Request { image: Image { digest: digest.to_string(), references }, platforms: None, ignore: Vec::new(), relay: None };
-    // A refusal is an answer, and is not asked for twice.
-    let reading = state
-        .civilization
-        .open(&state.client, "the image", |handle| async move {
-            match execute(&handle, request).await {
-                Ok(reading) => Ok(Ok(reading)),
-                // Rule 3.
-                Err(ExecuteError::NotFound) => Ok(Err("no provider the civilization reaches holds it, and no registry named holds it".to_string())),
-                Err(ExecuteError::Forbidden) => Ok(Err("the civilization does not let this tool read an image".to_string())),
-                Err(ExecuteError::Civilization(error)) => Ok(Err(error.0.to_string())),
-                Err(other) => Err(other),
-            }
+pub async fn document(state: &Shared, why: For<'_>, digest: &str, references: Vec<Reference>) -> Result<(Value, Vec<String>), String> {
+    let doing = &format!("read what the image {digest} says of itself");
+    let request = &Request { justification: Some(why.says(doing)), image: Image { digest: digest.to_string(), references }, platforms: None, ignore: Vec::new(), relay: None };
+    let reading = once_more(|| async {
+        let opened = state
+            .civilization
+            .open(&state.client, |handle| async move {
+                match execute(&handle, request).await {
+                    Err(ExecuteError::Send(error)) => Err(OpenError::Send(error)),
+                    Err(ExecuteError::Request(error)) => Err(OpenError::Request(error)),
+                    answered => Ok(answered),
+                }
+            })
+            .await?;
+        opened.map_err(|error| match error {
+            // Rule 3.
+            ExecuteError::NotFound => Fault::Settled(format!("the image {digest} was not read: no provider the civilization reaches holds it, and no registry named holds it")),
+            ExecuteError::Unauthorized => Fault::refused(doing, None),
+            ExecuteError::UnauthorizedWithMessage(message) => Fault::refused(doing, Some(message)),
+            ExecuteError::UnauthorizedWithError(error) => Fault::undecided(doing, &error),
+            ExecuteError::Civilization(error) => Fault::failed(doing, &error),
+            other => Fault::Settled(format!("the image {digest} was not read: {other}")),
         })
-        .await?
-        .map_err(|why| format!("the image {digest} was not read: {why}"))?;
+    })
+    .await?;
     let platforms = reading.platforms().to_vec();
     let info = reading.info_frame().await;
     let _ = reading.cancel().await;
@@ -100,17 +112,17 @@ pub async fn document(state: &Shared, digest: &str, references: Vec<Reference>) 
         // Rule 4.
         Info::Missing => Err(format!("the image {digest} has no `/.diverge/DIVERGE.md`: it is no agent and no tool")),
         Info::TooLarge => Err(format!("the `/.diverge/DIVERGE.md` of the image {digest} is larger than a document may be")),
-        Info::Error(error) => Err(format!("the document of the image {digest} was not read: {}", error.0)),
+        Info::Error(error) => Err(format!("the document of the image {digest} was not read: {}", said(&error))),
     }
 }
 
 /// One of the three tools: rules 1 to 4.
-pub async fn get(state: &Shared, part: Part, parameters: One) -> Result<Value, String> {
+pub async fn get(state: &Shared, owner: &Owner, part: Part, parameters: One) -> Result<Value, String> {
     let digest = parameters.digest.trim().to_string();
     if let Some(why) = refused(&digest) {
         return Err(why);
     }
-    let (document, platforms) = document(state, &digest, parameters.references).await?;
+    let (document, platforms) = document(state, For::agent(owner), &digest, parameters.references).await?;
     Ok(answered(part, document, &digest, &platforms))
 }
 

@@ -12,8 +12,8 @@
 //!    an agent tells its sandboxes apart by their names, which are
 //!    what it has their tools under. So the name is one agent's
 //!    across every namespace: see [`NAMES`]. Two agents may each have
-//!    one named the same. The name is taken until the sandbox is taken
-//!    from its agent, and not before.
+//!    one named the same. The name is taken until the sandbox is
+//!    deleted, and not before.
 //! 3. **It is kept under this tool's namespace**, as the GitHub
 //!    accounts are.
 //! 4. **A row is written before the civilization is asked for anything**,
@@ -21,14 +21,19 @@
 //!    `attached`, then `deleting`, and then the row is gone. So a
 //!    sandbox half made or half deleted when the container stopped is
 //!    found again, and finished.
-//! 5. **It is known on the civilization by its template's id and its
-//!    agent**: a sandbox is the tool of that template that its agent
-//!    owns.
+//! 5. **It is known on the civilization by its template's id**: a sandbox
+//!    is the one tool of that template, which whoever is given the
+//!    template shares.
+//! 6. **Each has its agent's reason**, for the deployment, and then for
+//!    the deletion: what is asked again later is asked with it.
+//! 7. **A deletion that was refused is not asked for again** until its
+//!    agent asks: see [`reaper`](crate::reaper).
 
 use diverge_sdk::container_proxy::inside::Client;
 use sqlx::Row as _;
 use sqlx::postgres::PgRow;
 
+use crate::register::Registered;
 use crate::store::{Store, failed};
 
 /// The table: rule 4. `template` is null until the civilization has made
@@ -43,6 +48,8 @@ pub const STATEMENT: &str = "create table if not exists sandboxes (
         extra_disk bigint not null,
         status text not null,
         waiting_on text,
+        refused boolean not null default false,
+        reason text not null,
         created timestamptz not null default now(),
         primary key (namespace, agent_template, agent_index, name)
     )";
@@ -68,12 +75,19 @@ pub const DELETING: &str = "deleting";
 const ABANDONED: i64 = 600;
 
 /// An agent, as a sandbox is its: rule 1.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Owner {
     /// The agent's template, by id.
     pub template: String,
     /// The agent's number among the agents of that template.
     pub index: u64,
+}
+
+/// An agent as every message and every justification names it.
+impl std::fmt::Display for Owner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.template, self.index)
+    }
 }
 
 /// Which sandbox: the one of that name, of that agent, under that
@@ -105,6 +119,10 @@ pub struct Sandbox {
     pub status: String,
     /// Why it is not deleted yet, where it is to be.
     pub waiting_on: Option<String>,
+    /// Whether that is a refusal: rule 7.
+    pub refused: bool,
+    /// Its agent's reason: rule 6.
+    pub reason: String,
     /// When it was deployed, in seconds since 1970.
     pub created: i64,
 }
@@ -112,7 +130,7 @@ pub struct Sandbox {
 /// The beginning of every read of a sandbox: what it selects.
 macro_rules! select {
     () => {
-        "select agent_template, agent_index, name, template, extra_memory, extra_disk, status, waiting_on, extract(epoch from created)::bigint as created from sandboxes"
+        "select agent_template, agent_index, name, template, extra_memory, extra_disk, status, waiting_on, refused, reason, extract(epoch from created)::bigint as created from sandboxes"
     };
 }
 
@@ -145,6 +163,8 @@ fn read(row: &PgRow) -> Result<Sandbox, sqlx::Error> {
         extra_disk: unsigned(row.try_get("extra_disk")?),
         status: row.try_get("status")?,
         waiting_on: row.try_get("waiting_on")?,
+        refused: row.try_get("refused")?,
+        reason: row.try_get("reason")?,
         created: row.try_get("created")?,
     })
 }
@@ -153,8 +173,8 @@ impl Store {
     /// Keep a sandbox that is about to be deployed: rule 4. `false`
     /// where its agent has one of that name already, under this
     /// namespace or any other, and nothing is kept: rule 2.
-    pub async fn begin(&self, client: &Client, which: Which<'_>, extra_memory: u64, extra_disk: u64) -> Result<bool, String> {
-        let kept = sqlx::query("insert into sandboxes (namespace, agent_template, agent_index, name, extra_memory, extra_disk, status) values ($1, $2, $3, $4, $5, $6, $7) on conflict do nothing")
+    pub async fn begin(&self, client: &Client, which: Which<'_>, extra_memory: u64, extra_disk: u64, reason: &str) -> Result<bool, String> {
+        let kept = sqlx::query("insert into sandboxes (namespace, agent_template, agent_index, name, extra_memory, extra_disk, status, reason) values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict do nothing")
             .bind(which.namespace)
             .bind(&which.owner.template)
             .bind(signed(which.owner.index))
@@ -162,6 +182,7 @@ impl Store {
             .bind(signed(extra_memory))
             .bind(signed(extra_disk))
             .bind(DEPLOYING)
+            .bind(reason)
             .execute(self.pool(client).await?)
             .await
             .map_err(failed)?;
@@ -190,14 +211,17 @@ impl Store {
         self.change(client, concat!("update sandboxes set status = $5", named!()), which, Some(ATTACHED)).await
     }
 
-    /// The sandbox is to be deleted, from here on.
-    pub async fn deleting(&self, client: &Client, which: Which<'_>) -> Result<(), String> {
-        self.change(client, concat!("update sandboxes set status = $5", named!()), which, Some(DELETING)).await
+    /// The sandbox is to be deleted from here on, for `reason`: rules 6
+    /// and 7.
+    pub async fn deleting(&self, client: &Client, which: Which<'_>, reason: &str) -> Result<(), String> {
+        self.change(client, concat!("update sandboxes set status = 'deleting', refused = false, waiting_on = null, reason = $5", named!()), which, Some(reason)).await
     }
 
-    /// Why the sandbox is not deleted yet.
-    pub async fn waiting(&self, client: &Client, which: Which<'_>, why: &str) -> Result<(), String> {
-        self.change(client, concat!("update sandboxes set waiting_on = $5", named!()), which, Some(why)).await
+    /// Why the sandbox is not deleted yet, and whether that is a
+    /// refusal: rule 7.
+    pub async fn waiting(&self, client: &Client, which: Which<'_>, why: &str, refused: bool) -> Result<(), String> {
+        let statement = if refused { concat!("update sandboxes set status = 'deleting', refused = true, waiting_on = $5", named!()) } else { concat!("update sandboxes set waiting_on = $5", named!()) };
+        self.change(client, statement, which, Some(why)).await
     }
 
     /// The sandbox is gone from the civilization: forget it, and free its
@@ -219,12 +243,26 @@ impl Store {
         Ok(self.of(client, which.namespace, which.owner).await?.into_iter().find(|sandbox| sandbox.name == which.name))
     }
 
+    /// Whether a sandbox that the tool `own` deployed is of the template
+    /// `template`, however far it has come: what a request that says it
+    /// is from one is held to.
+    pub async fn knows(&self, client: &Client, own: &Registered, template: &str) -> Result<bool, String> {
+        sqlx::query_scalar("select exists(select 1 from sandboxes where namespace = $1 and agent_template = $2 and agent_index = $3 and template = $4)")
+            .bind(&own.arguments.namespace)
+            .bind(&own.agent.template)
+            .bind(signed(own.agent.index))
+            .bind(template)
+            .fetch_one(self.pool(client).await?)
+            .await
+            .map_err(failed)
+    }
+
     /// Every sandbox of `owner` that is owed a deletion: one that is
-    /// `deleting`, and one left `deploying` by a container that
+    /// `deleting` and was not refused, and one left `deploying` by a container that
     /// stopped part way. Another agent's are its own Developer tool's
     /// to delete: this one may take nothing from that agent.
     pub async fn owed(&self, client: &Client, namespace: &str, owner: &Owner) -> Result<Vec<Sandbox>, String> {
-        let rows = sqlx::query(concat!(select!(), " where namespace = $1 and (status = $2 or (status = $3 and created < now() - make_interval(secs => $4))) and agent_template = $5 and agent_index = $6"))
+        let rows = sqlx::query(concat!(select!(), " where namespace = $1 and not refused and (status = $2 or (status = $3 and created < now() - make_interval(secs => $4))) and agent_template = $5 and agent_index = $6"))
             .bind(namespace)
             .bind(DELETING)
             .bind(DEPLOYING)

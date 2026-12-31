@@ -514,7 +514,7 @@ dependencies = [
 
 [[package]]
 name = "developer"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -526,7 +526,6 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
- "sha2",
  "sqlx",
  "tokio",
  "tokio-postgres",

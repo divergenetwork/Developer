@@ -9,16 +9,11 @@
 //!
 //! The rules:
 //!
-//! 1. **The identity tool asked is the one of this tool's own
-//!    namespace**, and no other. The identity tool is made with a
-//!    namespace, as this tool is, and keeps that namespace's accounts
-//!    alone. This tool names it by the id of its template, which is
-//!    made from the namespace: so it asks for, and reaches, the
-//!    accounts of its own namespace, and has no name for another's.
-//! 2. **The identity tool is a dependency tool, shared**: one for
-//!    every agent that declares it. An agent declares exactly
-//!    [`template`], or this tool finds no identity tool: the same
-//!    image, nothing beyond what the image needs, and the namespace.
+//! 1. **The identity tool asked is the one this tool's arguments name**,
+//!    by its template's id, as `identity_diverge_network`. Named by none,
+//!    there is no account to act as, and that is said.
+//! 2. **It must be there already**: a request to a tool makes none. It is
+//!    one tool for every agent that has it.
 //! 3. **An account is named two ways**: by its username, as `ronald`
 //!    is, which is the namespace it owns at the registry; or as the
 //!    identity tool's `list_accounts` names it, `<issuer>.<id>`, as
@@ -28,70 +23,18 @@
 //!    is used: the identity tool keeps its tokens good, and says when
 //!    an account is gone.
 
-use std::sync::OnceLock;
-
 use diverge_sdk::civilization::endpoints::tools::api::client::execute::execute;
 use diverge_sdk::civilization::endpoints::tools::api::client::request::Frame as Request;
 use diverge_sdk::civilization::endpoints::tools::api::server::response::Frame as Answer;
 use diverge_sdk::civilization::reference::{Owner, Tool};
-use diverge_sdk::shared::canonical;
 use diverge_sdk::shared::containers::api::request::Head;
-use diverge_sdk::shared::containers::dependencies::Template;
-use diverge_sdk::shared::containers::request::{Image, Reference};
 use futures_util::StreamExt as _;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
 
+use crate::fault::{Fault, once_more};
+use crate::register;
 use crate::state::Shared;
-
-/// The identity tool's image: Identity-Diverge-Network 1.0.7, by its
-/// digest. A release of the identity tool this tool is to ask is a
-/// new digest here, and a release of this tool.
-pub const DIGEST: &str = "sha256:137a5e291dfdc2f4984b7a950bae6c912d6f2d515d2bf837ae35cce23babdcec";
-
-/// The registry the identity tool's image is fetched from.
-pub const REGISTRY: &str = "registry.diverge.network";
-
-/// The identity tool's repository there. It is no part of the
-/// template's id: a reference says where the bytes are, not what the
-/// tool is.
-pub const REPOSITORY: &str = "diverge/identity-diverge-network";
-
-/// The identity tool of `namespace`, as an agent has it: its tool
-/// template. Rule 2.
-pub fn template(namespace: &str) -> Template {
-    Template {
-        image: Image { digest: DIGEST.to_string(), references: vec![Reference { registry: REGISTRY.to_string(), name: REPOSITORY.to_string() }] },
-        extra_memory: 0,
-        extra_disk: 0,
-        arguments: serde_json::json!({ "namespace": namespace }),
-        provider: None,
-        fuse_file_mounts: Vec::new(),
-        fuse_directory_mounts: Vec::new(),
-        agent_fuse_file_mounts: Vec::new(),
-        agent_fuse_directory_mounts: Vec::new(),
-        expose: Vec::new(),
-    }
-}
-
-/// The identity tool of `namespace`, as the civilization names it: the id of
-/// [`template`], which is the lowercase hexadecimal SHA-256 of the
-/// template's canonical bytes, its image's references left out.
-pub fn id_of(namespace: &str) -> String {
-    // A template of strings and numbers always serializes.
-    let bytes = canonical::bytes(&template(namespace).hashed()).unwrap_or_default();
-    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// The identity tool this tool asks, by its id: rule 1. Kept at
-/// registration, and the same from then on.
-static ASKED: OnceLock<String> = OnceLock::new();
-
-/// Keep the identity tool of `namespace` as the one this tool asks,
-/// and answer its id. Called once, at registration.
-pub fn asks(namespace: &str) -> &'static str {
-    ASKED.get_or_init(|| id_of(namespace))
-}
+use crate::why::For;
 
 /// An account's credential at the registry, as the identity tool
 /// answers it. It has no `Debug`: its token is the account.
@@ -136,10 +79,6 @@ fn path(account: &str) -> Option<String> {
     Some(if account.contains('.') { format!("/api/accounts/{account}/token") } else { format!("/api/usernames/{account}/token") })
 }
 
-/// Why a credential was not had: the status an API of this tool's
-/// answers it with, and why.
-pub type Refused = (u16, String);
-
 /// The path of the identity tool's API that answers its accounts.
 const ACCOUNTS: &str = "/api/accounts";
 
@@ -173,52 +112,59 @@ fn why(body: &[u8]) -> String {
     serde_json::from_slice::<serde_json::Value>(body).ok().and_then(|body| body.get("error").and_then(serde_json::Value::as_str).map(str::to_string)).unwrap_or_else(|| String::from_utf8_lossy(body).into_owned())
 }
 
-/// Ask the identity tool of this tool's namespace for `path` of its
-/// API: one request, through the civilization. It answers the status and
-/// the body. Rules 1 and 2.
-async fn get(state: &Shared, path: String) -> Result<(u16, Vec<u8>), Refused> {
-    let asked = ASKED.get().ok_or_else(|| (502, "the tool is not registered yet, so it has no identity tool to ask".to_string()))?;
-    let request = &Request { tool: Tool { template: asked.clone(), owner: Owner::Template }, head: Head { method: "GET".to_string(), path, headers: Vec::new() }, relay: None };
-    let unreachable = |why: String| (502, why);
-    let (mut answers, api) = state.civilization.open(&state.client, "the identity tool", |handle| async move { execute(&handle, request).await }).await.map_err(unreachable)?;
-    // The request has no body.
-    api.end().await.map_err(|error| unreachable(format!("the identity tool could not be asked: {error}")))?;
+/// Ask the identity tool `template` for `path` of its API: one request,
+/// through the civilization. It answers the status and the body.
+async fn get(state: &Shared, template: &str, path: &str, why: For<'_>, doing: &str) -> Result<(u16, Vec<u8>), Fault> {
+    let request = &Request { justification: Some(why.says(doing)), relay: None, tool: Tool { template: template.to_string(), owner: Owner::Template }, head: Head { method: "GET".to_string(), path: path.to_string(), headers: Vec::new() } };
+    let (mut answers, api) = state.civilization.open(&state.client, |handle| async move { execute(&handle, request).await }).await?;
+    // The request has no body, and is not served until that is said. It
+    // fails where the answer is here already, as a refusal is, and the
+    // answer is what says why.
+    let _ = api.end().await;
     let (mut status, mut body) = (None, Vec::new());
     while let Some(answer) = answers.next().await {
-        match answer.map_err(|error| unreachable(format!("the identity tool's answer did not arrive: {error}")))? {
+        match answer.map_err(|error| Fault::Settled(format!("the identity tool's answer did not arrive: {error}")))? {
             Answer::Head(head) => status = Some(head.status),
             Answer::Body(bytes) => body.extend_from_slice(&bytes),
-            Answer::NotFound => return Err(unreachable("the civilization has no identity tool of this tool's namespace to ask: an agent is given it, made exactly as this tool's page says, and none has".to_string())),
-            Answer::Forbidden => return Err(unreachable("the civilization does not let this tool use the identity tool's API".to_string())),
-            Answer::NoApi => return Err(unreachable("the tool the civilization has under the identity tool's template serves no API".to_string())),
-            Answer::Error(error) => return Err(unreachable(format!("the identity tool could not be asked: {}", error.0))),
+            Answer::NotFound => return Err(Fault::Settled(format!("the civilization has no tool of the template {template}, which this tool's `identity_diverge_network` names: an agent is given the identity tool first"))),
+            Answer::NoApi => return Err(Fault::Settled(format!("the tool of the template {template}, which this tool's `identity_diverge_network` names, serves no API, so it is no identity tool"))),
+            Answer::Unauthorized => return Err(Fault::refused(doing, None)),
+            Answer::UnauthorizedWithMessage(message) => return Err(Fault::refused(doing, Some(message))),
+            Answer::UnauthorizedWithError(error) => return Err(Fault::undecided(doing, &error)),
+            Answer::Error(error) => return Err(Fault::failed(doing, &error)),
         }
     }
-    status.map(|status| (status, body)).ok_or_else(|| unreachable("the identity tool answered nothing".to_string()))
+    status.map(|status| (status, body)).ok_or_else(|| Fault::Settled("the identity tool answered nothing".to_string()))
+}
+
+/// Ask the identity tool this tool's arguments name: rules 1 and 2.
+async fn ask(state: &Shared, path: &str, why: For<'_>, doing: &str) -> Result<(u16, Vec<u8>), String> {
+    let template = register::registered()?.arguments.identity_diverge_network.as_deref().ok_or("this Developer tool was made with no identity tool, so it has no account at registry.diverge.network: its `identity_diverge_network` argument names one")?;
+    Ok(once_more(|| get(state, template, path, why, doing)).await?)
 }
 
 /// The credential of `account`, good now. Rule 4.
-pub async fn of(state: &Shared, account: &str) -> Result<Credential, Refused> {
-    let path = path(account).ok_or_else(|| (404, format!("`account` is an account's username, or the account as the identity tool names it, `<issuer>.<id>`, and {account:?} is neither")))?;
-    match get(state, path).await? {
-        (200, body) => serde_json::from_slice(&body).map_err(|error| (502, format!("the identity tool answered a token that does not read: {error}"))),
+pub async fn of(state: &Shared, account: &str, why: For<'_>) -> Result<Credential, String> {
+    let path = path(account).ok_or_else(|| format!("`account` is an account's username, or the account as the identity tool names it, `<issuer>.<id>`, and {account:?} is neither"))?;
+    match ask(state, &path, why, &format!("have the token of the registry.diverge.network account {account}")).await? {
+        (200, body) => serde_json::from_slice(&body).map_err(|error| format!("the identity tool answered a token that does not read: {error}")),
         // An account it does not keep, and one signed out at its
         // issuer, are said as the identity tool said them.
-        (status @ (404 | 409), body) => Err((status, format!("the identity tool has no credential for the account {account}: {}", why(&body)))),
-        (status, body) => Err((502, format!("the identity tool answered {status}: {}", why(&body)))),
+        (404 | 409, body) => Err(format!("the identity tool has no credential for the account {account}: {}", self::why(&body))),
+        (status, body) => Err(format!("the identity tool answered {status}: {}", self::why(&body))),
     }
 }
 
-/// Every account the identity tool of this tool's namespace keeps,
-/// sorted by `account`, with no token.
-pub async fn accounts(state: &Shared) -> Result<Vec<Account>, String> {
-    match get(state, ACCOUNTS.to_string()).await.map_err(|(_, why)| why)? {
+/// Every account the identity tool keeps, sorted by `account`, with no
+/// token.
+pub async fn accounts(state: &Shared, why: For<'_>) -> Result<Vec<Account>, String> {
+    match ask(state, ACCOUNTS, why, "list the registry.diverge.network accounts").await? {
         (200, body) => {
             let mut accounts = serde_json::from_slice::<Listed>(&body).map(|listed| listed.accounts).map_err(|error| format!("the identity tool answered accounts that do not read: {error}"))?;
             accounts.sort_by(|a, b| a.account.cmp(&b.account));
             Ok(accounts)
         }
-        (status, body) => Err(format!("the identity tool did not answer its accounts ({status}): {}", why(&body))),
+        (status, body) => Err(format!("the identity tool did not answer its accounts ({status}): {}", self::why(&body))),
     }
 }
 
@@ -241,17 +187,6 @@ mod tests {
         assert_eq!(listed.accounts[0], Account { account: "github.12345".to_string(), issuer: "github".to_string(), id: "12345".to_string(), username: Some("ronald".to_string()), added: 7 });
         assert_eq!(listed.accounts[1].username, None);
         assert_eq!(why(br#"{"error":"the public is not served"}"#), "the public is not served");
-    }
-
-    #[test]
-    fn the_identity_tool_asked_is_the_one_of_the_namespace() {
-        // The template, as it is hashed: no reference, and no member that is absent.
-        let hashed = String::from_utf8(canonical::bytes(&template("my-team").hashed()).expect("the template serializes")).expect("JSON is text");
-        assert_eq!(hashed, format!(r#"{{"arguments":{{"namespace":"my-team"}},"extra_disk":0,"extra_memory":0,"image":{{"digest":"{DIGEST}"}}}}"#));
-        let id = id_of("my-team");
-        assert!(id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)), "{id}");
-        // Another namespace is another tool, which this one has no name for.
-        assert_ne!(id, id_of("other-team"));
     }
 
     #[test]

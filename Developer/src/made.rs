@@ -34,7 +34,11 @@
 //! 7. **A tool an agent was given for itself is kept as a template
 //!    is**: one row for the agent and the tool's template, of the kind
 //!    [`Kind::Given`]. A tool has no number and no name of its own:
-//!    it is that template's, and that agent's. See
+//!    it is that template's, and that agent's.
+//! 8. **A shared tool that an agent it made has, or had, is kept so
+//!    too**, of the kind [`Kind::Shared`]: a tool stays when no agent has
+//!    it, and nothing on the civilization then says whose it was. A tool
+//!    that is an agent's own says that itself. See
 //!    [`tools`](crate::tools).
 
 use sqlx::postgres::PgRow;
@@ -88,6 +92,8 @@ pub enum Kind {
     ToolTemplate,
     /// A tool the agent was given for itself: rule 7.
     Given,
+    /// A shared tool that an agent it made has or had: rule 8.
+    Shared,
 }
 
 impl Kind {
@@ -98,6 +104,7 @@ impl Kind {
             Kind::Agent => "agent",
             Kind::ToolTemplate => "tool_template",
             Kind::Given => "given_tool",
+            Kind::Shared => "shared_tool",
         }
     }
 
@@ -107,7 +114,7 @@ impl Kind {
             Kind::AgentTemplate => "agent template",
             Kind::Agent => "agent",
             Kind::ToolTemplate => "tool template",
-            Kind::Given => "tool",
+            Kind::Given | Kind::Shared => "tool",
         }
     }
 }
@@ -300,8 +307,8 @@ mod tests {
         assert!(TEMPLATES.contains("(namespace, agent_template, agent_index, kind, template) where name is null"));
         assert!(NAMES.contains("(kind, name) where name is not null"));
         assert!(CREATED.contains("primary key (kind, template)"));
-        let words: Vec<&str> = [Kind::AgentTemplate, Kind::Agent, Kind::ToolTemplate, Kind::Given].iter().map(|kind| kind.word()).collect();
-        assert_eq!(words, ["agent_template", "agent", "tool_template", "given_tool"]);
+        let words: Vec<&str> = [Kind::AgentTemplate, Kind::Agent, Kind::ToolTemplate, Kind::Given, Kind::Shared].iter().map(|kind| kind.word()).collect();
+        assert_eq!(words, ["agent_template", "agent", "tool_template", "given_tool", "shared_tool"]);
     }
 
     /// Everything this asks of the database, against a real one: run

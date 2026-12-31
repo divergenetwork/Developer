@@ -14,6 +14,7 @@
 //! | path | what it is | where |
 //! |---|---|---|
 //! | `POST /register` | the registration, once | [`register`] |
+//! | `POST /authorizer` | what this tool's sandboxes may do | [`authorizer`] |
 //! | `/mcp` | the MCP server: the tools an agent calls | [`mcp`] |
 //! | `/api/…` | the API: the accounts, for a sandbox | [`api`] |
 //!
@@ -29,12 +30,15 @@
 
 mod api;
 mod arguments;
+mod authority;
+mod authorizer;
 mod caller;
 mod civilization;
 mod databases;
 mod delete;
 mod deploy;
 mod exec;
+mod fault;
 mod github;
 mod http;
 mod identity;
@@ -46,6 +50,7 @@ mod made;
 mod mcp;
 mod merge;
 mod message;
+mod origin;
 mod owned;
 mod page;
 mod pg;
@@ -67,6 +72,7 @@ mod target;
 mod templates;
 mod tools;
 mod usage;
+mod why;
 
 use std::io::Write as _;
 use std::sync::Arc;
@@ -134,8 +140,11 @@ async fn serve() {
         // The usage trackers that were running go on.
         usage::resume(&owed);
     });
-    let mcp = StreamableHttpService::new(move || Ok(mcp::Server(state.clone())), Arc::new(sessions), StreamableHttpServerConfig::default());
-    let app = axum::Router::new().route("/register", axum::routing::post(register::register)).nest_service("/mcp", mcp).merge(api);
+    // No limit on a request here or at the MCP server: the civilization's
+    // own, 64 MiB for each message, is the only one.
+    let routes = axum::Router::new().route("/register", axum::routing::post(register::register)).route("/authorizer", axum::routing::post(authorizer::authorize)).layer(axum::extract::DefaultBodyLimit::disable()).with_state(state.clone());
+    let mcp = StreamableHttpService::new(move || Ok(mcp::Server(state.clone())), Arc::new(sessions), StreamableHttpServerConfig::default().with_max_request_body_bytes(usize::MAX));
+    let app = routes.nest_service("/mcp", mcp).merge(api);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", diverge_sdk::container_proxy::inside::port())).await.expect("the port could not be bound");
     axum::serve(listener, app).await.expect("the server stopped unexpectedly");
 }
@@ -156,6 +165,9 @@ mod tests {
         let document = serde_json::to_value(&document).expect("the document is JSON");
         assert_eq!(document["type"], "tool");
         assert_eq!(document["name"], NAME);
+        // It is asked what its sandboxes may do only where the document says it answers.
+        assert_eq!(document["authorizer"], true);
+        assert_eq!(document["scope"], "instance");
         // The API is served only where the document says there is one.
         assert_eq!(document["api"], true);
         assert_eq!(document["schema"], serde_json::to_value(schemars::schema_for!(Arguments)).expect("the schema is JSON"));

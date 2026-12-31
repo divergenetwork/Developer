@@ -1,10 +1,10 @@
 //! The sandboxes owed a deletion, deleted as soon as the civilization lets
 //! them be.
 //!
-//! A sandbox is deleted by taking it from its agent: a tool is there
-//! only while an agent has it. The civilization takes no tool from an agent
-//! in the middle of a call into it, so a sandbox that is working is
-//! waited for.
+//! The civilization detaches no tool from an agent in the middle of a call
+//! into it, and deletes none that an agent still has. So a sandbox that
+//! is working is waited for, and so is one that another agent, such as
+//! one that reviews what was built in it, was given.
 //!
 //! The rules:
 //!
@@ -21,7 +21,11 @@
 //! 4. **While it lives, it holds a list open on the civilization**, which is
 //!    how it hears of a change, and what keeps this tool's container
 //!    from being stopped as idle with a deletion still owed.
-//! 5. **A container that is stopped anyway**, as when the civilization
+//! 5. **A refusal is respected.** A deletion the authorizer refused is
+//!    owed no longer: the sandbox stays listed, with the refusal, and is
+//!    tried again once its agent asks again. One the authorizer could
+//!    not decide on is tried again.
+//! 6. **A container that is stopped anyway**, as when the civilization
 //!    restarts, tries again when it next starts, which is when this
 //!    tool is next used: nothing wakes a tool that nobody uses.
 
@@ -33,10 +37,13 @@ use diverge_sdk::civilization::endpoints::tools::list::client::request::{Filter,
 use diverge_sdk::civilization::endpoints::tools::list::server::response::Frame as Listed;
 use futures_util::StreamExt as _;
 
-use crate::sandbox::{self, Taken};
+use crate::fault::Fault;
+use crate::register;
+use crate::sandbox::{self, Deleted};
 use crate::sandboxes::{Sandbox, Which};
 use crate::state::Shared;
-use crate::register;
+use crate::tools::exactly;
+use crate::why::For;
 
 /// How often what is owed is tried again, in seconds.
 pub const INTERVAL: u64 = 60;
@@ -51,36 +58,39 @@ pub struct Attempt {
     pub deleted: bool,
     /// Why it is not, where it is not.
     pub waiting_on: Option<String>,
+    /// Whether it was refused: rule 5.
+    pub refused: bool,
 }
 
-/// Try to delete `sandbox`: take it from its agent, which is the end
-/// of it. What it comes to is kept beside the sandbox, and one that is
-/// gone is forgotten.
+/// Try to delete `sandbox`. What it comes to is kept beside the sandbox,
+/// and one that is gone is forgotten.
 ///
 /// A sandbox whose template the civilization never made was never given to
-/// its agent, and there is nothing of it to take.
+/// its agent, and there is nothing of it to delete.
 pub async fn attempt(state: &Shared, namespace: &str, sandbox: &Sandbox) -> Attempt {
-    let owner = &sandbox.owner;
-    let which = Which { namespace, owner, name: &sandbox.name };
-    let waiting = |why: String| async move {
-        let _ = state.store.waiting(&state.client, which, &why).await;
-        Attempt { deleted: false, waiting_on: Some(why) }
+    let (owner, name) = (&sandbox.owner, sandbox.name.as_str());
+    let which = Which { namespace, owner, name };
+    let waiting = |why: String, refused: bool| async move {
+        let _ = state.store.waiting(&state.client, which, &why, refused).await;
+        Attempt { deleted: false, waiting_on: Some(why), refused }
     };
+    let why = For::asked(owner, &sandbox.reason).unwrap_or(For::agent(owner));
     if let Some(template) = &sandbox.template {
-        match sandbox::take(state, template, &owner.template, owner.index).await {
-            Ok(Taken::Gone) => {}
-            Ok(Taken::Active) => return waiting("its agent is in the middle of a call into it, and a tool is not taken from an agent that is".to_string()).await,
-            Err(why) => return waiting(why).await,
+        match sandbox::delete(state, why, name, template, owner).await {
+            Ok(Deleted::Gone) => {}
+            Ok(Deleted::Waiting(why)) => return waiting(why, false).await,
+            // Rule 5.
+            Err(refused @ Fault::Refused(_)) => return waiting(refused.to_string(), true).await,
+            Err(other) => return waiting(other.to_string(), false).await,
         }
     }
     if let Err(why) = state.store.forget(&state.client, which).await {
-        return Attempt { deleted: true, waiting_on: Some(format!("it is deleted, and could not be taken off the list: {why}")) };
+        return Attempt { deleted: true, waiting_on: Some(format!("it is deleted, and could not be taken off the list: {why}")), refused: false };
     }
-    // Its template, where no other agent has a sandbox of it.
     if let Some(template) = &sandbox.template {
-        sandbox::delete_template(state, template).await;
+        sandbox::delete_template(state, why, name, template).await;
     }
-    Attempt { deleted: true, waiting_on: None }
+    Attempt { deleted: true, waiting_on: None, refused: false }
 }
 
 /// Begin the task, where it is not running: rule 3. Called when a
@@ -113,10 +123,11 @@ async fn run(state: &Shared) {
     let (Ok(namespace), Ok(owner)) = (register::namespace(), register::agent()) else {
         return;
     };
-    // Rule 4. Where the list cannot be opened, the interval alone is
-    // what tries again.
-    let request = &Request { filter: Filter { all_tags: vec![sandbox::TAG.to_string()], ..Filter::default() }, arguments: false, count: None, relay: None };
-    let mut held = state.civilization.open(&state.client, "this tool's sandboxes", |handle| async move { execute(&handle, request).await }).await.ok();
+    // Rule 4: the list of the sandboxes owed, opened anew where they are
+    // others. Where it cannot be opened, the interval alone is what tries
+    // again.
+    let mut held = None;
+    let mut listed: Vec<String> = Vec::new();
     loop {
         let Ok(owed) = state.store.owed(&state.client, namespace, &owner).await else {
             break;
@@ -124,9 +135,17 @@ async fn run(state: &Shared) {
         if owed.is_empty() {
             break;
         }
+        let templates: Vec<String> = owed.iter().filter_map(|sandbox| sandbox.template.clone()).collect();
+        if !templates.is_empty() && (held.is_none() || templates != listed) {
+            let tools = templates.iter().map(|template| exactly(&(template.clone(), None))).collect();
+            let request = &Request { justification: Some(For::agent(&owner).says("watch the sandboxes it is deleting")), filter: Filter { tools, ..Filter::default() }, arguments: false, count: None, relay: None };
+            held = state.civilization.open(&state.client, |handle| async move { execute(&handle, request).await }).await.ok();
+            listed = templates;
+        }
         let mut left = false;
         for sandbox in &owed {
-            left |= !attempt(state, namespace, sandbox).await.deleted;
+            let attempt = attempt(state, namespace, sandbox).await;
+            left |= !attempt.deleted && !attempt.refused;
         }
         if !left {
             continue;
@@ -147,7 +166,7 @@ async fn run(state: &Shared) {
                     // What the list opens with, which is no change.
                     Some(Ok(Listed::Added(_) | Listed::Listed)) => {}
                     // The list is over: the interval is what is left.
-                    Some(Ok(Listed::Forbidden | Listed::Error(_))) | Some(Err(_)) | None => held = None,
+                    Some(Ok(Listed::Unauthorized | Listed::UnauthorizedWithError(_) | Listed::UnauthorizedWithMessage(_) | Listed::Error(_))) | Some(Err(_)) | None => held = None,
                 },
             }
         }

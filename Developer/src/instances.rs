@@ -9,22 +9,21 @@
 //!    from then, and no other agent reads, lists or deletes it: see
 //!    [`made`](crate::made).
 //! 2. **An agent is known as the civilization knows it**: by its template's
-//!    id and its number among the agents of that template. The civilization
-//!    answers a creation with neither, so each is made under a name,
-//!    tagged with this tool's own tag, and then asked for by that
-//!    name. So every agent has a name: the one its maker gave it, or
-//!    one made up here.
-//! 3. **Making is several requests, and may die between any two.** A
-//!    row is kept from before the first: see [`made`](crate::made).
-//!    One left with no number for longer than a making takes is cleaned
-//!    up when agents are next listed: tagged, since it may have been
-//!    made and not yet tagged, then deleted, then forgotten. Only what
-//!    this tool itself made is deleted: a making may have died before
-//!    the civilization refused its name, and the agent of that name is then
-//!    another's, and is left.
-//! 4. **An agent is not deleted while it is in a run**: the civilization
-//!    refuses, and that is the tool's error. The tools that were its
-//!    alone go with it.
+//!    id and its number among the agents of that template, which its
+//!    creation answers. Every one has a name too: the one its maker gave
+//!    it, or one made up here.
+//! 3. **Making may die between the civilization's answer and this tool's
+//!    record of it.** A row is kept from before it is asked for: see
+//!    [`made`](crate::made). Where the answer was lost, the agent is
+//!    looked for by its name, if that was made up here and so is no
+//!    other's. A row left with no number for longer than a making takes is
+//!    cleaned up when agents are next listed: the agent is deleted, then
+//!    forgotten. Only what this tool itself made is deleted: the
+//!    civilization may have refused the name, and the agent of that name
+//!    is then another's, and is left.
+//! 4. **An agent is not deleted while it is in a run**, nor while
+//!    something that stays names a tool of its own as its authorizer:
+//!    that is the tool's error. The tools that were its own go with it.
 //! 5. **One the civilization no longer has is the agent's no longer**: it is
 //!    forgotten when that is found, and not listed.
 //! 6. **The calling agent reads itself, and this tool**, as the civilization
@@ -36,20 +35,22 @@ use std::hash::{BuildHasher as _, Hasher as _};
 
 use diverge_sdk::civilization::create::Inner;
 use diverge_sdk::civilization::endpoints::agents;
+use diverge_sdk::civilization::endpoints::agents::list::server::response::Agent as Record;
+use diverge_sdk::civilization::key::exact;
 use diverge_sdk::civilization::reference;
-use diverge_sdk::shared::permission;
-use futures_util::StreamExt as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::civilization::{asked, gathered};
+use crate::fault::Fault;
 use crate::made::{self, Kind, Made};
 use crate::owned::Whose;
 use crate::page::{self, Asked};
-use crate::providers::Provider;
 use crate::register;
 use crate::sandboxes::Owner;
 use crate::state::Shared;
-use crate::sync;
+use crate::why::For;
+use crate::{target, tools};
 
 /// `create_agent_instance`'s parameters.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -62,10 +63,8 @@ pub struct Create {
     /// letters, digits, `-`, `_` and `.`. Absent, one is made up.
     #[serde(default)]
     pub name: Option<String>,
-    /// The provider it runs on, by its identity, where its template
-    /// names none. Absent, wherever the civilization chooses.
-    #[serde(default)]
-    pub provider: Option<Provider>,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// One instance, as a caller names it: rule 2.
@@ -76,6 +75,18 @@ pub struct At {
     pub template: String,
     /// Its number among the agents of that template.
     pub index: u64,
+}
+
+/// `delete_agent_instance`'s parameters.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Delete {
+    /// Its template, by id.
+    pub template: String,
+    /// Its number among the agents of that template.
+    pub index: u64,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// The parameters of a tool that lists instances.
@@ -142,196 +153,133 @@ fn unowned(kind: Kind, at: &At) -> String {
     format!("this agent has no {} {} of the template {}: it lists the ones it made, and reaches no other", kind.called(), at.index, at.template.trim())
 }
 
-/// How the civilization's deletion of an instance ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Deleted {
-    /// It is gone, or was gone already.
-    Gone,
-    /// It is working, and was not deleted.
-    Held,
-}
+/// The requests about agents, and what is kept of them.
+pub mod agent {
+    use super::*;
 
-/// The requests the civilization has for one kind of instance, each read to
-/// its answer: `$family` is the SDK's module of them, `$reference` how
-/// a request names one, `$member` the request's member that names it,
-/// `$record` the record the civilization answers, and `$held` the answer to
-/// a deletion that was refused for what the instance is doing.
-macro_rules! family {
-    ($name:ident, $family:ident, $kind:expr, $reference:ident, $member:ident, $record:ty, $keys:ident, $key:ty, $held:ident) => {
-        pub mod $name {
-            use super::*;
+    /// The one `reference` names, as the civilization has it.
+    pub async fn read(state: &Shared, why: For<'_>, reference: reference::Agent) -> Result<Option<Record>, Fault> {
+        let named = match &reference {
+            reference::Agent::TemplateIndex { template, index } => format!("{template}/{index}"),
+            reference::Agent::Name { name } => format!("named {name}"),
+        };
+        asked!(state, agents::get, why, format!("read the agent {named}"), { agent: reference.clone() }, {
+            Answer::Found(agent) => Ok(Some(agent)),
+            Answer::NotFound => Ok(None),
+        })
+    }
 
-            pub const KIND: Kind = $kind;
+    /// The ones `made`, as the civilization lists them: the ones it has,
+    /// in no order.
+    pub async fn listed(state: &Shared, why: For<'_>, made: &[Made]) -> Result<Vec<Record>, Fault> {
+        use agents::list::client::request::Filter;
+        let named: Vec<exact::Agent> = made.iter().filter_map(|made| made.index.map(|index| exact::Agent { template: made.template.clone(), index })).collect();
+        if named.is_empty() {
+            return Ok(Vec::new());
+        }
+        gathered!(state, agents::list, why, "list the agents it made", { filter: Filter { agents: named.clone(), ..Filter::default() } }, |one: &Record, other: &Record| one.template == other.template && one.index == other.index)
+    }
 
-            /// How a list names one.
-            type Key = $key;
+    /// Have the civilization delete the one `reference` names, called
+    /// `called`: rule 4. `None` where it is gone, or why it is not.
+    async fn remove(state: &Shared, why: For<'_>, called: &str, reference: reference::Agent) -> Result<Option<String>, Fault> {
+        asked!(state, agents::delete, why, format!("delete {called}"), { agent: reference.clone() }, {
+            Answer::Deleted | Answer::NotFound => Ok(None),
+            Answer::Active => Ok(Some("it is in a run, or a tool of its own is working, and an agent is deleted only while it is idle".to_string())),
+            Answer::InUse(named) => Ok(Some(format!("a tool of its own is an authorizer still: {}", tools::in_use(&[], &named)))),
+        })
+    }
 
-            fn named(name: &str) -> reference::$reference {
-                reference::$reference::Name { name: name.to_string() }
-            }
-
-            pub fn at(template: &str, index: u64) -> reference::$reference {
-                reference::$reference::TemplateIndex { template: template.to_string(), index }
-            }
-
-            /// Tag the one made under `name`: rule 2. `false` where the
-            /// civilization has none of that name.
-            pub async fn tag(state: &Shared, name: &str) -> Result<bool, String> {
-                use $family::tag::client::execute::execute;
-                use $family::tag::client::request::Frame as Request;
-                use $family::tag::server::response::Frame as Answer;
-                let what = KIND.called();
-                let request = &Request { $member: named(name), tags: vec![register::tag()?], relay: None };
-                match state.civilization.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await? {
-                    Answer::Tagged => Ok(true),
-                    Answer::NotFound => Ok(false),
-                    Answer::Forbidden => Err(format!("the civilization does not let this tool tag the {what} it made")),
-                    Answer::Error(error) => Err(format!("the {what} could not be tagged: {}", error.0)),
-                }
-            }
-
-            /// The one `reference` names, as the civilization has it.
-            pub async fn read(state: &Shared, reference: reference::$reference) -> Result<Option<$record>, String> {
-                use $family::get::client::execute::execute;
-                use $family::get::client::request::Frame as Request;
-                use $family::get::server::response::Frame as Answer;
-                let what = KIND.called();
-                let request = &Request { $member: reference, relay: None };
-                match state.civilization.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await? {
-                    Answer::Found(agent) => Ok(Some(agent)),
-                    Answer::NotFound => Ok(None),
-                    Answer::Forbidden => Err(format!("the civilization does not let this tool read that {what}")),
-                    Answer::Error(error) => Err(format!("the {what} could not be read: {}", error.0)),
-                }
-            }
-
-            /// The ones `made`, as the civilization lists them: the ones it
-            /// has, in no order.
-            pub async fn listed(state: &Shared, made: &[Made]) -> Result<Vec<$record>, String> {
-                use $family::list::client::execute::execute;
-                use $family::list::client::request::{Filter, Frame as Request};
-                use $family::list::server::response::Frame as Answer;
-                if made.is_empty() {
-                    return Ok(Vec::new());
-                }
-                let what = KIND.called();
-                let keys = made.iter().filter_map(|made| made.index.map(|index| Key { template: made.template.clone(), index })).collect();
-                let request = &Request { filter: Filter { $keys: keys, ..Filter::default() }, count: None, relay: None };
-                let (mut answers, cancel) = state.civilization.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await?;
-                let mut found: Vec<$record> = Vec::new();
-                let key = |agent: &$record| (agent.template.clone(), agent.index);
-                let outcome = loop {
-                    match answers.next().await {
-                        Some(Ok(Answer::Added(item) | Answer::Changed(item))) => {
-                            let (template, index) = key(&item);
-                            found.retain(|known| !(known.template == template && known.index == index));
-                            found.push(item);
-                        }
-                        Some(Ok(Answer::Removed(item))) => {
-                            let (template, index) = key(&item);
-                            found.retain(|known| !(known.template == template && known.index == index));
-                        }
-                        Some(Ok(Answer::Listed)) => break Ok(found),
-                        Some(Ok(Answer::Forbidden)) => break Err(format!("the civilization does not let this tool list its {what}s")),
-                        Some(Ok(Answer::Error(error))) => break Err(error.0.to_string()),
-                        Some(Err(error)) => break Err(error.to_string()),
-                        None => break Err("the civilization ended the list before it was whole".to_string()),
-                    }
-                };
-                let _ = cancel.cancel().await;
-                outcome
-            }
-
-            /// Have the civilization delete the one `reference` names.
-            pub async fn remove(state: &Shared, reference: reference::$reference) -> Result<Deleted, String> {
-                use $family::delete::client::execute::execute;
-                use $family::delete::client::request::Frame as Request;
-                use $family::delete::server::response::Frame as Answer;
-                let what = KIND.called();
-                let request = &Request { $member: reference, relay: None };
-                match state.civilization.open(&state.client, what, |handle| async move { execute(&handle, request).await }).await? {
-                    Answer::Deleted | Answer::NotFound => Ok(Deleted::Gone),
-                    Answer::$held => Ok(Deleted::Held),
-                    Answer::Forbidden => Err(format!("the civilization does not let this tool delete that {what}")),
-                    Answer::Error(error) => Err(format!("the {what} could not be deleted: {}", error.0)),
-                }
-            }
-
-            /// Rule 3: what is left of a making that died is cleaned
-            /// up. Nothing here fails a list: what cannot be cleaned
-            /// now is cleaned at the next.
-            pub async fn sweep(state: &Shared) {
-                let (Ok(namespace), Ok(owner)) = (register::namespace(), register::agent()) else { return };
-                let Ok(pool) = state.store.pool(&state.client).await else { return };
-                for left in made::abandoned(pool, Whose { namespace, owner: &owner }, KIND).await.unwrap_or_default() {
-                    let Ok(tagged) = tag(state, &left.name).await else { continue };
-                    if tagged {
-                        match read(state, named(&left.name)).await {
-                            // What this tool made, and never took up.
-                            Ok(Some(record)) if register::is_this_tool(&record.creator) => {
-                                if remove(state, named(&left.name)).await != Ok(Deleted::Gone) {
-                                    continue;
-                                }
-                            }
-                            // Another's, of the same name: it is left.
-                            Ok(_) => {}
-                            Err(_) => continue,
-                        }
-                    }
-                    let _ = made::forget(pool, KIND, &left.name).await;
-                }
-            }
-
-            /// The instance at `at`, where it is `whose`: rule 1.
-            pub async fn owned(state: &Shared, whose: Whose<'_>, at: &At) -> Result<Made, String> {
-                made::instance(state.store.pool(&state.client).await?, whose, KIND, at.template.trim(), at.index).await?.ok_or_else(|| unowned(KIND, at))
-            }
-
-            /// One instance of `owner`'s, as the civilization has it: rules 1
-            /// and 5.
-            pub async fn get(state: &Shared, owner: &Owner, at: At) -> Result<Value, String> {
-                let whose = Whose { namespace: register::namespace()?, owner };
-                let kept = owned(state, whose, &at).await?;
-                match read(state, self::at(&kept.template, at.index)).await? {
-                    Some(record) => Ok(stated(&record)),
-                    None => {
-                        made::forget(state.store.pool(&state.client).await?, KIND, &kept.name).await?;
-                        Err(format!("the civilization no longer has the {} {} of the template {}: it is this agent's no longer", KIND.called(), at.index, kept.template))
+    /// Rule 3: what is left of a making that died is cleaned up. Nothing
+    /// here fails a list: what cannot be cleaned now is cleaned at the
+    /// next.
+    async fn sweep(state: &Shared) {
+        let (Ok(namespace), Ok(owner)) = (register::namespace(), register::agent()) else { return };
+        let Ok(pool) = state.store.pool(&state.client).await else { return };
+        let why = For::agent(&owner);
+        for left in made::abandoned(pool, Whose { namespace, owner: &owner }, Kind::Agent).await.unwrap_or_default() {
+            let named = || reference::Agent::Name { name: left.name.clone() };
+            match read(state, why, named()).await {
+                // What this tool made, and never took up.
+                Ok(Some(record)) if record.template == left.template && register::is_this_tool(&record.creator) => {
+                    let called = format!("the agent named {}, whose making was not finished", left.name);
+                    if !matches!(remove(state, why, &called, named()).await, Ok(None)) {
+                        continue;
                     }
                 }
+                // Another's, of the same name: it is left.
+                Ok(_) => {}
+                Err(_) => continue,
             }
+            let _ = made::forget(pool, Kind::Agent, &left.name).await;
+        }
+    }
 
-            /// A page of `owner`'s instances, by template and by number
-            /// in each, with `more_before` and `more_after`: rules 1,
-            /// 3 and 5.
-            pub async fn list(state: &Shared, owner: &Owner, parameters: List, under: &str) -> Result<Value, String> {
-                let whose = Whose { namespace: register::namespace()?, owner };
-                sweep(state).await;
-                let pool = state.store.pool(&state.client).await?;
-                let all = made::instances(pool, whose, KIND, parameters.template.as_deref().map(str::trim)).await?;
-                let (page, more_before, more_after) = paged(all, &parameters)?;
-                let mut found = listed(state, &page).await?;
-                let mut stating = Vec::with_capacity(page.len());
-                for kept in &page {
-                    match found.iter().position(|record| record.template == kept.template && Some(record.index) == kept.index) {
-                        Some(at) => stating.push(stated(&found.swap_remove(at))),
-                        // Rule 5.
-                        None => made::forget(pool, KIND, &kept.name).await?,
-                    }
-                }
-                Ok(page::answered(under, stating, more_before, more_after))
+    /// The agent at `at`, where it is `whose`: rule 1.
+    pub async fn owned(state: &Shared, whose: Whose<'_>, at: &At) -> Result<Made, String> {
+        made::instance(state.store.pool(&state.client).await?, whose, Kind::Agent, at.template.trim(), at.index).await?.ok_or_else(|| unowned(Kind::Agent, at))
+    }
+
+    /// `get_agent_instance`: one agent of `owner`'s, as the civilization
+    /// has it. Rules 1 and 5.
+    pub async fn get(state: &Shared, owner: &Owner, at: At) -> Result<Value, String> {
+        let whose = Whose { namespace: register::namespace()?, owner };
+        let kept = owned(state, whose, &at).await?;
+        match read(state, For::agent(owner), target::agent(&kept.template, at.index)).await? {
+            Some(record) => Ok(stated(&record)),
+            None => {
+                made::forget(state.store.pool(&state.client).await?, Kind::Agent, &kept.name).await?;
+                Err(format!("the civilization no longer has the agent {} of the template {}: it is this agent's no longer", at.index, kept.template))
             }
         }
-    };
+    }
+
+    /// `list_agent_instances`: a page of `owner`'s agents, by template and
+    /// by number in each, as `agents`, with `more_before` and
+    /// `more_after`. Rules 1, 3 and 5.
+    pub async fn list(state: &Shared, owner: &Owner, parameters: List) -> Result<Value, String> {
+        let whose = Whose { namespace: register::namespace()?, owner };
+        sweep(state).await;
+        let pool = state.store.pool(&state.client).await?;
+        let all = made::instances(pool, whose, Kind::Agent, parameters.template.as_deref().map(str::trim)).await?;
+        let (page, more_before, more_after) = paged(all, &parameters)?;
+        let mut found = listed(state, For::agent(owner), &page).await?;
+        let mut stating = Vec::with_capacity(page.len());
+        for kept in &page {
+            match found.iter().position(|record| record.template == kept.template && Some(record.index) == kept.index) {
+                Some(at) => stating.push(stated(&found.swap_remove(at))),
+                // Rule 5.
+                None => made::forget(pool, Kind::Agent, &kept.name).await?,
+            }
+        }
+        Ok(page::answered("agents", stating, more_before, more_after))
+    }
+
+    /// `delete_agent_instance`: rules 1 and 4. The answer is `deleted`,
+    /// true.
+    pub async fn delete(state: &Shared, owner: &Owner, parameters: Delete) -> Result<Value, String> {
+        let whose = Whose { namespace: register::namespace()?, owner };
+        let why = For::asked(owner, &parameters.justification)?;
+        let kept = owned(state, whose, &At { template: parameters.template, index: parameters.index }).await?;
+        let called = format!("the agent {}/{}", kept.template, parameters.index);
+        match remove(state, why, &called, target::agent(&kept.template, parameters.index)).await? {
+            None => {
+                made::forget(state.store.pool(&state.client).await?, Kind::Agent, &kept.name).await?;
+                Ok(json!({ "deleted": true }))
+            }
+            Some(why) => Err(format!("{called} was not deleted, and nothing was done: {why}")),
+        }
+    }
 }
 
-family!(agent, agents, Kind::Agent, Agent, agent, agents::list::server::response::Agent, agents, permission::agents::Key, Active);
-
-/// What a making begins with: the template is the caller's, and a row
-/// is kept under the name it is made by. Rules 1 and 3.
-async fn begun(state: &Shared, whose: Whose<'_>, parameters: &Create) -> Result<(String, String), String> {
+/// `create_agent_instance`: an agent made from a template of
+/// `owner`'s. Rules 1 to 3. The answer is `template`, `index` and
+/// `name`.
+pub async fn create(state: &Shared, owner: &Owner, parameters: Create) -> Result<Value, String> {
+    let why = For::asked(owner, &parameters.justification)?;
+    let whose = Whose { namespace: register::namespace()?, owner };
     let template = parameters.template.trim().to_string();
-    if let Some(why) = parameters.name.as_deref().and_then(refused).or_else(|| parameters.provider.as_ref().and_then(crate::push::unnamed)) {
+    if let Some(why) = parameters.name.as_deref().and_then(refused) {
         return Err(why);
     }
     let pool = state.store.pool(&state.client).await?;
@@ -344,99 +292,50 @@ async fn begun(state: &Shared, whose: Whose<'_>, parameters: &Create) -> Result<
     if !made::begin(pool, whose, Kind::Agent, &template, &name).await? {
         return Err(format!("this tool made an agent named {name} already: a name is no other's"));
     }
-    Ok((template, name))
-}
-
-/// What a making asks the civilization to make.
-fn inner(template: &str, provider: Option<&Provider>) -> Inner {
-    Inner { template: template.to_string(), provider: provider.map(sync::identity), volume_mounts: Vec::new(), fuse_file_mounts: Vec::new(), fuse_directory_mounts: Vec::new() }
-}
-
-/// `create_agent_instance`: an agent made from a template of
-/// `owner`'s. Rules 1 to 3. The answer is `template`, `index` and
-/// `name`.
-pub async fn create_agent(state: &Shared, owner: &Owner, parameters: Create) -> Result<Value, String> {
-    use agents::create::client::execute::execute;
-    use agents::create::client::request::Frame as Request;
-    use agents::create::server::response::Frame as Answer;
-    let whose = Whose { namespace: register::namespace()?, owner };
-    let (template, name) = begun(state, whose, &parameters).await?;
-    let pool = state.store.pool(&state.client).await?;
-    let request = &Request { inner: inner(&template, parameters.provider.as_ref()), name: Some(name.clone()), relay: None };
-    let unmade = match state.civilization.open(&state.client, "the agent", |handle| async move { execute(&handle, request).await }).await {
-        Ok(Answer::Created) => None,
-        Ok(Answer::InUse) => Some(format!("the civilization has an agent named {name} already: a name is no other's")),
-        Ok(Answer::Forbidden) => Some("the civilization does not let this tool make an agent".to_string()),
-        Ok(Answer::Error(error)) => Some(error.0.to_string()),
-        Err(why) => Some(why),
-    };
-    // Nothing was made: nothing is kept.
-    if let Some(why) = unmade {
-        made::forget(pool, Kind::Agent, &name).await?;
-        return Err(format!("the agent was not made: {why}"));
-    }
-    let index = numbered(state, &name).await?;
-    Ok(json!({ "template": template, "index": index, "name": name }))
-}
-
-/// The agent just made under `name`, tagged, and its number read back
-/// and kept: rule 2. One that cannot be tagged or read now keeps its
-/// row, and is cleaned up as rule 3 says.
-async fn numbered(state: &Shared, name: &str) -> Result<u64, String> {
-    let left = |why: String| format!("the agent {name} was made, and could not be taken up: {why}. What was made of it is deleted when agents are next listed");
-    if !agent::tag(state, name).await.map_err(left)? {
-        return Err(left("the civilization has none of that name".to_string()));
-    }
-    let index = agent::read(state, reference::Agent::Name { name: name.to_string() }).await.map_err(left)?.map(|record| record.index).ok_or_else(|| left("the civilization has none of that name".to_string()))?;
-    made::place(state.store.pool(&state.client).await?, Kind::Agent, name, index).await?;
-    Ok(index)
-}
-
-/// `get_agent_instance`.
-pub async fn get_agent(state: &Shared, owner: &Owner, at: At) -> Result<Value, String> {
-    agent::get(state, owner, at).await
-}
-
-/// `list_agent_instances`: a page of `owner`'s agents, as `agents`.
-pub async fn list_agents(state: &Shared, owner: &Owner, parameters: List) -> Result<Value, String> {
-    agent::list(state, owner, parameters, "agents").await
-}
-
-/// `delete_agent_instance`: rules 1 and 4. The answer is `deleted`,
-/// true.
-pub async fn delete_agent(state: &Shared, owner: &Owner, at: At) -> Result<Value, String> {
-    let whose = Whose { namespace: register::namespace()?, owner };
-    let kept = agent::owned(state, whose, &at).await?;
-    match agent::remove(state, agent::at(&kept.template, at.index)).await? {
-        Deleted::Gone => {
-            made::forget(state.store.pool(&state.client).await?, Kind::Agent, &kept.name).await?;
-            Ok(json!({ "deleted": true }))
+    let made: Result<Option<u64>, Fault> = asked!(state, agents::create, why, format!("make an agent named {name} of the agent template {template}"), { inner: Inner { template: template.clone() }, name: Some(name.clone()) }, {
+        Answer::Created(created) => Ok(Some(created.index)),
+        Answer::InUse => Ok(None),
+    });
+    let index = match made {
+        Ok(Some(index)) => index,
+        // Rule 3: the answer was lost, and only a name made up here says which agent it is.
+        Err(Fault::Lost(lost)) => match parameters.name {
+            None => match agent::read(state, why, reference::Agent::Name { name: name.clone() }).await? {
+                Some(record) if register::is_this_tool(&record.creator) => record.index,
+                _ => return Err(format!("the agent was not made: {lost}")),
+            },
+            Some(_) => return Err(format!("whether the agent {name} was made is not known: {lost}. If it was, it is deleted when agents are next listed, ten minutes from now or later")),
+        },
+        // Nothing was made: nothing is kept.
+        unmade => {
+            made::forget(pool, Kind::Agent, &name).await?;
+            return Err(match unmade {
+                Err(fault) => format!("the agent was not made: {fault}"),
+                _ => format!("the agent was not made: the civilization has an agent named {name} already, and a name is no other's"),
+            });
         }
-        Deleted::Held => Err(format!("the agent {} of the template {} is in a run, or a tool of its own is working, and an agent is deleted only while it is idle: nothing was done", at.index, kept.template)),
-    }
+    };
+    made::place(pool, Kind::Agent, &name, index).await?;
+    // The shared tools it has by its template are the caller's from here.
+    tools::shared(state, whose, why, &name).await;
+    Ok(json!({ "template": template, "index": index, "name": name }))
 }
 
 /// `get_agent_instance_self`: the calling agent, as the civilization has it.
 /// Rule 6.
 pub async fn itself(state: &Shared, owner: &Owner) -> Result<Value, String> {
-    match agent::read(state, agent::at(&owner.template, owner.index)).await? {
+    match agent::read(state, For::agent(owner), target::agent(&owner.template, owner.index)).await? {
         Some(record) => Ok(stated(&record)),
-        None => Err("the civilization has no record of the calling agent that this tool may read: it reads the agent that has it".to_string()),
+        None => Err("the civilization has no record of the calling agent".to_string()),
     }
 }
 
 /// `get_tool_developer`: this tool, as the civilization has it. Rule 6.
-pub async fn developer(state: &Shared) -> Result<Value, String> {
-    use diverge_sdk::civilization::endpoints::tools::get::client::execute::execute;
-    use diverge_sdk::civilization::endpoints::tools::get::client::request::Frame as Request;
-    use diverge_sdk::civilization::endpoints::tools::get::server::response::Frame as Answer;
-    let (template, owner) = register::this()?;
-    let request = &Request { tool: crate::target::tool(template, Some(&(owner.template.clone(), owner.index))), arguments: false, relay: None };
-    match state.civilization.open(&state.client, "this tool", |handle| async move { execute(&handle, request).await }).await? {
-        Answer::Found(record) => Ok(stated(&record)),
-        Answer::NotFound => Err("the civilization has no record of this tool that it may read".to_string()),
-        Answer::Forbidden => Err("the civilization does not let this tool read itself".to_string()),
-        Answer::Error(error) => Err(error.0.to_string()),
+pub async fn developer(state: &Shared, owner: &Owner) -> Result<Value, String> {
+    let named = (register::registered()?.template.clone(), Some((owner.template.clone(), owner.index)));
+    match tools::read(state, For::agent(owner), &named, false).await? {
+        Some(record) => Ok(stated(&record)),
+        None => Err("the civilization has no record of this tool".to_string()),
     }
 }
 
@@ -446,11 +345,14 @@ mod tests {
 
     #[test]
     fn the_parameters_are_read() {
-        let create: Create = serde_json::from_value(json!({ "template": "ab" })).expect("a creation");
-        assert!(create.name.is_none() && create.provider.is_none());
-        assert!(serde_json::from_value::<Create>(json!({ "template": "ab", "name": "main", "provider": { "issuer": "i", "subject": "s" } })).is_ok());
-        assert!(serde_json::from_value::<Create>(json!({ "name": "main" })).is_err());
-        assert!(serde_json::from_value::<Create>(json!({ "template": "ab", "arguments": {} })).is_err());
+        let create: Create = serde_json::from_value(json!({ "template": "ab", "justification": "why" })).expect("a creation");
+        assert!(create.name.is_none());
+        assert!(serde_json::from_value::<Create>(json!({ "template": "ab", "name": "main", "justification": "why" })).is_ok());
+        assert!(serde_json::from_value::<Create>(json!({ "name": "main", "justification": "why" })).is_err());
+        assert!(serde_json::from_value::<Create>(json!({ "template": "ab", "arguments": {}, "justification": "why" })).is_err());
+        // No provider is chosen, and why it is made is always said.
+        assert!(serde_json::from_value::<Create>(json!({ "template": "ab", "provider": null, "justification": "why" })).is_err());
+        assert!(serde_json::from_value::<Create>(json!({ "template": "ab" })).is_err());
         assert!(serde_json::from_value::<At>(json!({ "template": "ab", "index": 0 })).is_ok());
         assert!(serde_json::from_value::<At>(json!({ "template": "ab" })).is_err());
         assert!(serde_json::from_value::<Nothing>(json!({})).is_ok());

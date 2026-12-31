@@ -19,11 +19,14 @@ use rmcp::model::ContentBlock;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::fault::{Fault, once_more};
 use crate::github::{self, Failed};
+use crate::sandboxes::Owner;
 use crate::state::Shared;
+use crate::why::For;
 
 /// `add_github_account`'s parameters.
-#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Add {
     /// Who is asked to sign in: any of accounts, agents and tools,
@@ -37,6 +40,8 @@ pub struct Add {
     /// minutes.
     #[serde(default)]
     pub timeout_seconds: Option<u64>,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// What the request says: where to go, the code to enter there, and
@@ -48,19 +53,24 @@ fn asked(page: &str, code: &str, minutes: u64) -> String {
     )
 }
 
+/// What is asked of the civilization.
+const DOING: &str = "ask for a GitHub account to be signed in, which this Developer tool then keeps";
+
 /// The request, made: read to the civilization's `created`. A request that
-/// goes to nobody, or that the civilization does not let the tool make, is
+/// goes to nobody, or that the authorizer does not let the tool make, is
 /// the failure, and no sign-in is waited for.
-async fn made(answers: &mut (impl futures_util::Stream<Item = Result<Answer, impl std::fmt::Display>> + Unpin)) -> Result<(), String> {
+async fn made(answers: &mut (impl futures_util::Stream<Item = Result<Answer, impl std::fmt::Display>> + Unpin)) -> Result<(), Fault> {
     loop {
         return match answers.next().await {
             Some(Ok(Answer::Created(_))) => Ok(()),
             Some(Ok(Answer::Responded(_))) => continue,
-            Some(Ok(Answer::NoRecipient)) => Err("the request to sign in would go to nobody: none of the recipients named exists and may be asked".to_string()),
-            Some(Ok(Answer::Forbidden)) => Err("the civilization does not let the tool put a request to anyone".to_string()),
-            Some(Ok(Answer::Error(error))) => Err(error.0.to_string()),
-            Some(Err(error)) => Err(format!("the request to sign in could not be made: {error}")),
-            None => Err("the civilization ended the request to sign in before it was made".to_string()),
+            Some(Ok(Answer::NoRecipient)) => Err(Fault::Settled("the request to sign in would go to nobody: none of the recipients named exists and may be asked".to_string())),
+            Some(Ok(Answer::Unauthorized)) => Err(Fault::refused(DOING, None)),
+            Some(Ok(Answer::UnauthorizedWithMessage(message))) => Err(Fault::refused(DOING, Some(message))),
+            Some(Ok(Answer::UnauthorizedWithError(error))) => Err(Fault::undecided(DOING, &error)),
+            Some(Ok(Answer::Error(error))) => Err(Fault::failed(DOING, &error)),
+            Some(Err(error)) => Err(Fault::Settled(format!("the request to sign in could not be made: {error}"))),
+            None => Err(Fault::Settled("the civilization ended the request to sign in before it was made".to_string())),
         };
     }
 }
@@ -86,18 +96,23 @@ async fn made(answers: &mut (impl futures_util::Stream<Item = Result<Answer, imp
 /// 7. **An account signed in is kept**, in place of what was kept of
 ///    it before. The answer is its `login`, its `id` and the `scopes`
 ///    its token has. The token is not answered.
-pub async fn add(state: &Shared, parameters: Add) -> Result<Value, String> {
+pub async fn add(state: &Shared, owner: &Owner, parameters: Add) -> Result<Value, String> {
     if parameters.timeout_seconds == Some(0) {
         return Err("`timeout_seconds` is how long to wait, and is at least 1".to_string());
     }
+    let why = For::asked(owner, &parameters.justification)?;
     // Rule 1.
     let device = github::begin(&state.http).await?;
     // Rule 4.
     let seconds = parameters.timeout_seconds.map_or(device.expires_in, |asked| asked.min(device.expires_in));
     // Rule 2.
-    let request = &Request { request: vec![ContentBlock::text(asked(&device.verification_uri, &device.user_code, device.expires_in / 60))], to: parameters.recipients.map_or(To::All, To::Only), respondable: false, relay: None };
-    let (mut answers, withdraw) = state.civilization.open(&state.client, "the request to sign in", |handle| async move { execute(&handle, request).await }).await?;
-    made(&mut answers).await?;
+    let request = &Request { justification: Some(why.says(DOING)), request: vec![ContentBlock::text(asked(&device.verification_uri, &device.user_code, device.expires_in / 60))], to: parameters.recipients.map_or(To::All, To::Only), respondable: false, relay: None };
+    let (mut answers, withdraw) = once_more(|| async {
+        let (mut answers, withdraw) = state.civilization.open(&state.client, |handle| async move { execute(&handle, request).await }).await?;
+        made(&mut answers).await?;
+        Ok((answers, withdraw))
+    })
+    .await?;
     // Rule 3.
     let waited = async {
         let signing_in = device.wait(&state.http);
@@ -144,14 +159,15 @@ mod tests {
 
     #[test]
     fn the_parameters_are_read() {
-        let add: Add = serde_json::from_value(json!({})).expect("nothing is required");
+        let add: Add = serde_json::from_value(json!({ "justification": "why" })).expect("nothing more is required");
         assert!(add.recipients.is_none() && add.timeout_seconds.is_none());
         let add: Add = serde_json::from_value(json!({
             "timeout_seconds": 120,
             "recipients": { "accounts": [{ "issuer": "https://identity.diverge.network", "subject": "ronald.admin" }], "agent_tags": ["oncall"] },
+            "justification": "why",
         }))
         .expect("every member");
         assert_eq!(add.recipients.expect("recipients").accounts.len(), 1);
-        assert!(serde_json::from_value::<Add>(json!({ "issuer": "github" })).is_err());
+        assert!(serde_json::from_value::<Add>(json!({ "issuer": "github", "justification": "why" })).is_err());
     }
 }

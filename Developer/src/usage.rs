@@ -10,8 +10,7 @@
 //! The rules:
 //!
 //! 1. **A tracker is of one thing the caller owns**: an agent it
-//!    made, a tool that an agent it made has, or a tool it was given
-//!    by `add_tool`. See [`target`](crate::target). It is the agent's
+//!    made, or a tool of its own. See [`target`](crate::target). It is the agent's
 //!    that started it, and no other agent reads it or stops it.
 //! 2. **It runs for the time it was started with**, at most
 //!    [`LONGEST`] seconds, and is stopped sooner by its agent. Every
@@ -26,8 +25,8 @@
 //!    is counted only while it is up.
 //! 5. **A provider that does not count is not asked.** The tracker
 //!    then says that count is unsupported, and has no samples of it.
-//! 6. **A thing that is gone ends its tracker**, which says why. What
-//!    was kept of it is still read.
+//! 6. **A thing that is gone ends its tracker**, which says why, and so
+//!    does a count the authorizer refused. What was kept of it is still read.
 //! 7. **What is kept is kept in the database**: a tracker and its
 //!    samples outlive the container of this tool. A tracker that was
 //!    running when the container stopped goes on when it next starts,
@@ -43,19 +42,21 @@ use std::time::Duration;
 use diverge_sdk::civilization::endpoints as civilization;
 use diverge_sdk::civilization::endpoints::tools::list::client::request::{Filter, Frame as Held};
 use diverge_sdk::civilization::endpoints::tools::list::server::response::Frame as Change;
-use diverge_sdk::civilization::usage::Frame as Counted;
 use futures_util::StreamExt as _;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row as _};
 
+use crate::civilization::asked;
+use crate::fault::Fault;
 use crate::owned::Whose;
 use crate::page::{self, Asked};
 use crate::sandboxes::Owner;
 use crate::state::Shared;
 use crate::store::failed;
 use crate::target::{self, Reached, Target};
+use crate::why::For;
 use crate::{image, register, templates, tools};
 
 /// How long a tracker runs at most, in seconds: rule 2.
@@ -529,31 +530,19 @@ enum Read {
     NotDeployed,
     /// The provider does not count it: rule 5.
     Unsupported,
-    /// The thing is gone, or is not this tool's to ask of: rule 6.
-    Gone(&'static str),
+    /// The thing is gone, or the authorizer refused: rule 6.
+    Gone(String),
     /// It could not be asked this once.
     Failed,
-}
-
-/// What the civilization's answer says.
-fn read(answer: Result<Counted, String>) -> Read {
-    match answer {
-        Ok(Counted::Usage(usage)) => Read::Bytes(usage.bytes),
-        Ok(Counted::NotDeployed) => Read::NotDeployed,
-        Ok(Counted::Unsupported) => Read::Unsupported,
-        Ok(Counted::NotFound) => Read::Gone("the civilization no longer has what it tracked"),
-        Ok(Counted::Forbidden) => Read::Gone("the civilization no longer lets this tool ask what it tracked"),
-        Ok(Counted::Error(_)) | Err(_) => Read::Failed,
-    }
 }
 
 /// One sample, of what the civilization answered of the memory and of the
 /// disk, and which of the two the provider does not count: rules 4 and
 /// 5. Why the tracker ends, where the thing is gone: rule 6.
-fn sampled(memory: &Read, disk: &Read) -> Result<(Sample, bool, bool), &'static str> {
+fn sampled(memory: &Read, disk: &Read) -> Result<(Sample, bool, bool), String> {
     for answer in [memory, disk] {
         if let Read::Gone(why) = answer {
-            return Err(why);
+            return Err(why.clone());
         }
     }
     let bytes = |answer: &Read| match answer {
@@ -564,23 +553,32 @@ fn sampled(memory: &Read, disk: &Read) -> Result<(Sample, bool, bool), &'static 
     Ok((Sample { deployed, memory: bytes(memory).filter(|_| deployed), disk: bytes(disk).filter(|_| deployed) }, *memory == Read::Unsupported, *disk == Read::Unsupported))
 }
 
-/// Ask the civilization for one count of one kind of thing: `$family` is the
-/// SDK's module of that kind's requests, `$count` the count's module
-/// in it, and `$member` the request's member that names the thing.
+/// Ask the civilization for one count of the thing `$reached`: `$family` is
+/// the SDK's module of that kind's requests, `$count` the count's module in
+/// it, `$member` the request's member that names the thing, and `$what`
+/// what is counted.
 macro_rules! counted {
-    ($state:expr, $family:ident, $count:ident, $member:ident, $reference:expr) => {{
-        use civilization::$family::$count::client::execute::execute;
-        use civilization::$family::$count::client::request::Frame as Request;
-        let request = &Request { $member: $reference, relay: None };
-        read($state.civilization.open(&$state.client, "the usage", |handle| async move { execute(&handle, request).await }).await)
+    ($state:expr, $why:expr, $reached:expr, $family:ident, $count:ident, $member:ident, $reference:expr, $what:literal) => {{
+        let counted: Result<Read, Fault> = asked!($state, civilization::$family::$count, $why, format!("count the {} {} is using", $what, $reached.called()), { $member: $reference }, {
+            Answer::Usage(usage) => Ok(Read::Bytes(usage.bytes)),
+            Answer::NotDeployed => Ok(Read::NotDeployed),
+            Answer::Unsupported => Ok(Read::Unsupported),
+            Answer::NotFound => Ok(Read::Gone("the civilization no longer has what it tracked".to_string())),
+        });
+        match counted {
+            Ok(read) => read,
+            // It is respected: nothing more is asked.
+            Err(Fault::Refused(why)) => Read::Gone(why),
+            Err(_) => Read::Failed,
+        }
     }};
 }
 
 /// The memory and the disk of `reached`, asked of the civilization now.
-async fn poll(state: &Shared, reached: &Reached) -> (Read, Read) {
+async fn poll(state: &Shared, why: For<'_>, reached: &Reached) -> (Read, Read) {
     match reached {
-        Reached::Agent { template, index } => (counted!(state, agents, memory_usage, agent, target::agent(template, *index)), counted!(state, agents, disk_usage, agent, target::agent(template, *index))),
-        Reached::Tool { template, owner } => (counted!(state, tools, memory_usage, tool, target::tool(template, owner.as_ref())), counted!(state, tools, disk_usage, tool, target::tool(template, owner.as_ref()))),
+        Reached::Agent { template, index } => (counted!(state, why, reached, agents, memory_usage, agent, target::agent(template, *index), "memory"), counted!(state, why, reached, agents, disk_usage, agent, target::agent(template, *index), "disk")),
+        Reached::Tool { template, owner } => (counted!(state, why, reached, tools, memory_usage, tool, target::tool(template, owner.as_ref()), "memory"), counted!(state, why, reached, tools, disk_usage, tool, target::tool(template, owner.as_ref()), "disk")),
     }
 }
 
@@ -588,15 +586,14 @@ async fn poll(state: &Shared, reached: &Reached) -> (Read, Read) {
 /// tracker does.
 async fn run(state: Shared, id: i64, reached: Reached) {
     use civilization::tools::list::client::execute::execute;
-    // Rule 8. Where the list cannot be opened, the tracker runs for as
-    // long as something else keeps this tool's container up.
-    let mut held = match register::tag() {
-        Ok(tag) => {
-            let request = &Held { filter: Filter { all_tags: vec![tag], ..Filter::default() }, arguments: false, count: None, relay: None };
-            state.civilization.open(&state.client, "this tool's tools", |handle| async move { execute(&handle, request).await }).await.ok()
-        }
-        Err(_) => None,
-    };
+    let (Ok(own), Ok(owner)) = (register::registered(), register::agent()) else { return };
+    let why = For::agent(&owner);
+    // Rule 8: a list of this tool alone. Where it cannot be opened, the
+    // tracker runs for as long as something else keeps this tool's
+    // container up.
+    let itself = tools::exactly(&(own.template.clone(), Some((owner.template.clone(), owner.index))));
+    let request = &Held { justification: Some(why.says("stay up while a usage tracker runs")), filter: Filter { tools: vec![itself], ..Filter::default() }, arguments: false, count: None, relay: None };
+    let mut held = state.civilization.open(&state.client, |handle| async move { execute(&handle, request).await }).await.ok();
     let mut ticks = tokio::time::interval(Duration::from_secs(EVERY));
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let (mut memory_uncounted, mut disk_uncounted) = (false, false);
@@ -615,11 +612,11 @@ async fn run(state: Shared, id: i64, reached: Reached) {
             }
         }
         let Ok(pool) = state.store.pool(&state.client).await else { break };
-        let (memory, disk) = poll(&state, &reached).await;
+        let (memory, disk) = poll(&state, why, &reached).await;
         match sampled(&memory, &disk) {
             // Rule 6.
             Err(why) => {
-                let _ = end(pool, id, why).await;
+                let _ = end(pool, id, &why).await;
                 break;
             }
             Ok((sample, no_memory, no_disk)) => {
@@ -656,15 +653,15 @@ pub fn resume(state: &Shared) {
 /// What `reached` was allotted, in bytes: what its image asks for, and
 /// what its template adds to that. Its memory and its disk, each where
 /// it could be read.
-async fn allotted(state: &Shared, reached: &Reached) -> (Option<u64>, Option<u64>) {
+async fn allotted(state: &Shared, why: For<'_>, reached: &Reached) -> (Option<u64>, Option<u64>) {
     let said = match reached {
-        Reached::Agent { template, .. } => templates::agent::read(state, template).await.ok().flatten().map(|listed| (listed.template.image.digest, json!(listed.template.image.references), listed.template.extra_memory, listed.template.extra_disk)),
-        Reached::Tool { template, owner } => tools::read(state, &(template.clone(), owner.clone())).await.ok().flatten().map(|listed| (listed.template.image.digest, json!(listed.template.image.references), listed.template.extra_memory, listed.template.extra_disk)),
+        Reached::Agent { template, .. } => templates::agent::read(state, why, template, false).await.ok().flatten().map(|listed| (listed.template.image.digest, json!(listed.template.image.references), listed.template.extra_memory, listed.template.extra_disk)),
+        Reached::Tool { template, owner } => tools::read(state, why, &(template.clone(), owner.clone()), false).await.ok().flatten().map(|listed| (listed.template.image.digest, json!(listed.template.image.references), listed.template.extra_memory, listed.template.extra_disk)),
     };
     let Some((digest, references, extra_memory, extra_disk)) = said else { return (None, None) };
     // The registries that hold the image, where a template names any.
     let references = serde_json::from_value(references).unwrap_or_default();
-    let Ok((document, _)) = image::document(state, &digest, references).await else { return (None, None) };
+    let Ok((document, _)) = image::document(state, why, &digest, references).await else { return (None, None) };
     (document["memory"].as_u64().map(|own| own.saturating_add(extra_memory)), document["disk"].as_u64().map(|own| own.saturating_add(extra_disk)))
 }
 
@@ -681,8 +678,8 @@ pub async fn start(state: &Shared, owner: &Owner, parameters: Start) -> Result<V
         return Err(why);
     }
     // Rule 1.
-    let reached = target::reach(state, owner, &parameters.of).await?;
-    let allotted = allotted(state, &reached).await;
+    let reached = target::reach(state, owner, For::agent(owner), &parameters.of).await?;
+    let allotted = allotted(state, For::agent(owner), &reached).await;
     let whose = Whose { namespace: register::namespace()?, owner };
     let pool = state.store.pool(&state.client).await?;
     let (id, replaced) = begin(pool, whose, &register::this_tool()?, &reached, parameters.duration_seconds, allotted).await?;
@@ -781,20 +778,20 @@ mod tests {
 
     #[test]
     fn a_sample_is_what_the_civilization_answered_of_both_counts() {
-        let counted = |bytes| read(Ok(Counted::Usage(serde_json::from_value(json!({ "bytes": bytes })).expect("a count"))));
+        let counted = Read::Bytes;
         // Both counted.
         assert_eq!(sampled(&counted(1024), &counted(4096)), Ok((Sample { deployed: true, memory: Some(1024), disk: Some(4096) }, false, false)));
         // No container running: a sample that says so, with no count.
-        assert_eq!(sampled(&read(Ok(Counted::NotDeployed)), &read(Ok(Counted::NotDeployed))), Ok((Sample { deployed: false, memory: None, disk: None }, false, false)));
+        assert_eq!(sampled(&Read::NotDeployed, &Read::NotDeployed), Ok((Sample { deployed: false, memory: None, disk: None }, false, false)));
         // It stopped between the two askings: the one count is not kept without the other's container.
-        assert_eq!(sampled(&counted(1024), &read(Ok(Counted::NotDeployed))), Ok((Sample { deployed: false, memory: None, disk: None }, false, false)));
+        assert_eq!(sampled(&counted(1024), &Read::NotDeployed), Ok((Sample { deployed: false, memory: None, disk: None }, false, false)));
         // A provider that counts one and not the other.
-        assert_eq!(sampled(&counted(1024), &read(Ok(Counted::Unsupported))), Ok((Sample { deployed: true, memory: Some(1024), disk: None }, false, true)));
+        assert_eq!(sampled(&counted(1024), &Read::Unsupported), Ok((Sample { deployed: true, memory: Some(1024), disk: None }, false, true)));
         // One that could not be asked this once is a sample without it.
-        assert_eq!(sampled(&read(Err("the civilization is away".to_string())), &counted(4096)), Ok((Sample { deployed: true, memory: None, disk: Some(4096) }, false, false)));
-        // A thing that is gone ends the tracker.
-        assert!(sampled(&read(Ok(Counted::NotFound)), &counted(4096)).is_err());
-        assert!(sampled(&counted(1024), &read(Ok(Counted::Forbidden))).is_err());
+        assert_eq!(sampled(&Read::Failed, &counted(4096)), Ok((Sample { deployed: true, memory: None, disk: Some(4096) }, false, false)));
+        // A thing that is gone ends the tracker, and so does a refusal, in its own words.
+        assert!(sampled(&Read::Gone("it is gone".to_string()), &counted(4096)).is_err());
+        assert_eq!(sampled(&counted(1024), &Read::Gone("not authorized: no".to_string())), Err("not authorized: no".to_string()));
     }
 
     #[test]

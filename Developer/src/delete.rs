@@ -30,12 +30,12 @@
 //!    two owners deleting at once do not each find the other still
 //!    there, and leave the image on the provider for nobody.
 
-use diverge_sdk::civilization::endpoints::images::delete::client::execute::execute;
-use diverge_sdk::civilization::endpoints::images::delete::client::request::Frame as Request;
-use diverge_sdk::civilization::endpoints::images::delete::server::response::Frame as Answer;
+use diverge_sdk::civilization::endpoints::images;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::civilization::asked;
+use crate::fault::Fault;
 use crate::owned::{self, Whose};
 use crate::providers::Provider;
 use crate::register;
@@ -43,6 +43,7 @@ use crate::sandboxes::Owner;
 use crate::state::Shared;
 use crate::store::failed;
 use crate::sync::{self, Seen};
+use crate::why::For;
 
 /// `delete_image`'s parameters.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -56,6 +57,8 @@ pub struct Delete {
     /// to go: as `linux/arm64`. Absent or empty, the whole image.
     #[serde(default)]
     pub platforms: Vec<String>,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// What is to be done about an image, from who else owns it and
@@ -108,31 +111,23 @@ fn plan(others: u64, brought: bool, asked: &[String], held: Option<&[String]>) -
     if left.is_empty() { Plan::Whole } else { Plan::Platforms { dropped: asked.to_vec(), left } }
 }
 
-/// What the civilization said of a deletion, as whether it is done: `Ok` for
-/// done, and for an image the provider has not, which is none to
-/// delete; else why not. Rule 3.
-fn done(answer: Result<Answer, String>) -> Result<(), String> {
-    match answer {
-        Ok(Answer::Deleted | Answer::NotFound) => Ok(()),
-        Ok(Answer::InUse) => Err("a container is running from it".to_string()),
-        Ok(Answer::PlatformNotHeld) => Err("the provider holds no such platform of it".to_string()),
-        Ok(Answer::Unsupported) => Err("the provider keeps no Store".to_string()),
-        Ok(Answer::Forbidden) => Err("the civilization does not let this tool delete images on that provider".to_string()),
-        Ok(Answer::Error(error)) => Err(error.0.to_string()),
-        Err(why) => Err(why),
-    }
-}
-
 /// Have the civilization delete the image `digest` from `provider`, or only
-/// `platforms` of it.
-async fn deleted(state: &Shared, provider: &Provider, digest: &str, platforms: &[String]) -> Result<(), String> {
-    let request = &Request { provider: sync::identity(provider), digest: digest.to_string(), platforms: platforms.to_vec(), relay: None };
-    done(state.civilization.open(&state.client, "the deletion", |handle| async move { execute(&handle, request).await }).await)
+/// `platforms` of it. One the provider has not is none to delete: rule 3.
+async fn deleted(state: &Shared, why: For<'_>, provider: &Provider, digest: &str, platforms: &[String]) -> Result<(), Fault> {
+    let settled = |why: &str| Err(Fault::Settled(why.to_string()));
+    let what = if platforms.is_empty() { String::new() } else { format!("the platforms {} of ", platforms.join(", ")) };
+    asked!(state, images::delete, why, format!("delete {what}the image {digest} from the provider {}", provider.subject), { provider: sync::identity(provider), digest: digest.to_string(), platforms: platforms.to_vec() }, {
+        Answer::Deleted | Answer::NotFound => Ok(()),
+        Answer::InUse => settled("a container is running from it"),
+        Answer::PlatformNotHeld => settled("the provider holds no such platform of it"),
+        Answer::Unsupported => settled("the provider keeps no Store"),
+    })
 }
 
 /// `delete_image`: rules 1 to 6.
 pub async fn delete(state: &Shared, owner: Owner, parameters: Delete) -> Result<Value, String> {
-    let Delete { provider, digest, platforms } = parameters;
+    let Delete { provider, digest, platforms, justification } = parameters;
+    let reason = For::asked(&owner, &justification)?;
     if let Some(why) = crate::push::unnamed(&provider) {
         return Err(why);
     }
@@ -148,7 +143,7 @@ pub async fn delete(state: &Shared, owner: Owner, parameters: Delete) -> Result<
     // What the provider holds of it now is asked only where platforms are to go.
     let held = match platforms.is_empty() {
         true => None,
-        false => match sync::seen(state, &provider, &digest).await {
+        false => match sync::seen(state, reason, &provider, &digest).await {
             Seen::Found(facts) => Some(facts.platforms),
             _ => None,
         },
@@ -157,14 +152,14 @@ pub async fn delete(state: &Shared, owner: Owner, parameters: Delete) -> Result<
     let answer = match plan(others, brought, &platforms, held.as_deref()) {
         // Rule 3.
         Plan::Whole => {
-            deleted(state, &provider, &digest, &[]).await.map_err(|why| format!("{named} was not deleted, and is still this agent's: {why}"))?;
+            deleted(state, reason, &provider, &digest, &[]).await.map_err(|why| format!("{named} was not deleted, and is still this agent's: {why}"))?;
             owned::forget(&mut transaction, image.seq).await?;
             owned::unbring(&mut transaction, &provider, &digest).await?;
             json!({ "deleted": true, "provider": place, "digest": digest, "removed_from_provider": true })
         }
         // Rule 5.
         Plan::Platforms { dropped, left } => {
-            deleted(state, &provider, &digest, &dropped).await.map_err(|why| format!("no platform was dropped from {named}: {why}"))?;
+            deleted(state, reason, &provider, &digest, &dropped).await.map_err(|why| format!("no platform was dropped from {named}: {why}"))?;
             owned::say(&mut transaction, image.seq, &left, None).await?;
             json!({ "deleted": false, "provider": place, "digest": digest, "dropped": dropped, "platforms": left })
         }
@@ -190,12 +185,12 @@ mod tests {
     #[test]
     fn the_parameters_are_read() {
         let provider = json!({ "issuer": "i", "subject": "s" });
-        let whole: Delete = serde_json::from_value(json!({ "provider": provider, "digest": "sha256:aa" })).expect("a deletion");
+        let whole: Delete = serde_json::from_value(json!({ "provider": provider, "digest": "sha256:aa", "justification": "why" })).expect("a deletion");
         assert!(whole.platforms.is_empty());
-        let some: Delete = serde_json::from_value(json!({ "provider": provider, "digest": "sha256:aa", "platforms": ["linux/arm64"] })).expect("a deletion");
+        let some: Delete = serde_json::from_value(json!({ "provider": provider, "digest": "sha256:aa", "platforms": ["linux/arm64"], "justification": "why" })).expect("a deletion");
         assert_eq!(some.platforms, ["linux/arm64"]);
-        assert!(serde_json::from_value::<Delete>(json!({ "digest": "sha256:aa" })).is_err());
-        assert!(serde_json::from_value::<Delete>(json!({ "provider": provider, "digest": "sha256:aa", "force": true })).is_err());
+        assert!(serde_json::from_value::<Delete>(json!({ "digest": "sha256:aa", "justification": "why" })).is_err());
+        assert!(serde_json::from_value::<Delete>(json!({ "provider": provider, "digest": "sha256:aa", "force": true, "justification": "why" })).is_err());
     }
 
     #[test]
@@ -221,14 +216,5 @@ mod tests {
         }
         // A platform it does not hold is named, with the ones it does.
         assert!(matches!(plan(0, true, &platforms(&["linux/riscv64"]), Some(&both)), Plan::Refused(why) if why.contains("linux/riscv64") && why.contains("linux/amd64, linux/arm64")));
-    }
-
-    #[test]
-    fn a_deletion_is_done_where_the_provider_did_it_or_has_none_to_do() {
-        assert_eq!(done(Ok(Answer::Deleted)), Ok(()));
-        assert_eq!(done(Ok(Answer::NotFound)), Ok(()));
-        assert!(done(Ok(Answer::InUse)).is_err_and(|why| why.contains("running from it")));
-        assert!(done(Ok(Answer::PlatformNotHeld)).is_err());
-        assert!(done(Err("the civilization could not be reached".to_string())).is_err());
     }
 }

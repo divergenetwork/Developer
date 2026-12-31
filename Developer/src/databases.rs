@@ -9,9 +9,8 @@
 //! The rules:
 //!
 //! 1. **A database is the caller's where it is the database of
-//!    something the caller owns**: an agent it made, a tool that an
-//!    agent it made has, however long that tool has been there, or a
-//!    tool it was given by `add_tool`. See [`target`](crate::target).
+//!    something the caller owns**: an agent it made, or a tool of its
+//!    own. See [`target`](crate::target).
 //! 2. **A database is named by what it is of, and its scope.** One
 //!    that several things share is the same database, whichever of
 //!    them it is named by, and is listed once.
@@ -20,9 +19,8 @@
 //! 4. **A database is there only once its program has opened it.** The
 //!    civilization makes one at its first connection. One never opened is
 //!    listed as not made, and is neither queried nor deleted.
-//! 5. **This tool did not make it, so it tags it** with its own tag
-//!    once the caller is shown to own it, and reaches it by that tag:
-//!    see [`register`](crate::register).
+//! 5. **Reaching into one says why**: the agent's own reason goes to
+//!    whoever authorizes the request, and the SQL does not.
 //! 6. **A query runs as the database's owner**, with nothing refused
 //!    and nothing read on the way: see [`pg`](crate::pg).
 //! 7. **A query may name a target**: another database of the caller's,
@@ -35,13 +33,17 @@
 //!    tool, and a `template` database with its template.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use diverge_sdk::civilization::endpoints::postgres::Container;
 use diverge_sdk::civilization::endpoints::postgres::compartments::{self as civilization, Compartment, Kind as Family};
 use futures_util::StreamExt as _;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use tokio::sync::OnceCell;
 
+use crate::civilization::asked;
+use crate::fault::{Fault, once_more};
 use crate::made::{self, Kind};
 use crate::owned::Whose;
 use crate::page::{self, Asked};
@@ -49,6 +51,7 @@ use crate::pg::{self, Failure, Outward};
 use crate::sandboxes::Owner;
 use crate::state::Shared;
 use crate::target::{self, Reached, Target};
+use crate::why::For;
 use crate::{register, templates, tools};
 
 /// How many rows a query answers at most, where it says no other.
@@ -141,9 +144,11 @@ pub struct Query {
     #[serde(default)]
     pub max_rows: Option<u64>,
     /// Put the result into a new table of another database, and answer
-    /// none of it: rule 7.
+    /// none of it.
     #[serde(default)]
     pub target: Option<Carry>,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// `delete_database`'s parameters.
@@ -152,6 +157,8 @@ pub struct Query {
 pub struct Delete {
     /// The database to delete.
     pub database: Named,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// The compartment that is the database of `scope` of `reached`:
@@ -174,41 +181,25 @@ fn compartment(reached: &Reached, scope: Scope, image: Option<&str>) -> Result<C
 
 /// The image of `reached`, by digest: what its `image` database is
 /// named by.
-async fn image(state: &Shared, reached: &Reached) -> Result<String, String> {
+async fn image(state: &Shared, why: For<'_>, reached: &Reached) -> Result<String, String> {
     let digest = match reached {
-        Reached::Agent { template, .. } => templates::agent::read(state, template).await?.map(|listed| listed.template.image.digest),
-        Reached::Tool { template, owner } => tools::read(state, &(template.clone(), owner.clone())).await?.map(|listed| listed.template.image.digest),
+        Reached::Agent { template, .. } => templates::agent::read(state, why, template, false).await?.map(|listed| listed.template.image.digest),
+        Reached::Tool { template, owner } => tools::read(state, why, &(template.clone(), owner.clone()), false).await?.map(|listed| listed.template.image.digest),
     };
-    digest.ok_or_else(|| format!("the image of {} is not known: the civilization no longer has its template", reached.called()))
+    digest.ok_or_else(|| reached.absent())
 }
 
-/// Tag the database `compartment`: rule 5. `false` where the civilization
-/// has none such: rule 4.
-async fn tag(state: &Shared, compartment: &Compartment) -> Result<bool, String> {
-    use civilization::tag::client::execute::execute;
-    use civilization::tag::client::request::Frame as Request;
-    use civilization::tag::server::response::Frame as Answer;
-    let request = &Request { compartment: compartment.clone(), tags: vec![register::tag()?], relay: None };
-    match state.civilization.open(&state.client, "the database", |handle| async move { execute(&handle, request).await }).await? {
-        Answer::Tagged => Ok(true),
-        Answer::NotFound => Ok(false),
-        Answer::Forbidden => Err("the civilization does not let this tool tag that database".to_string()),
-        Answer::Error(error) => Err(format!("the database could not be tagged: {}", error.0)),
-    }
+/// The database of `scope` of `reached`, in words.
+fn called(reached: &Reached, scope: Scope) -> String {
+    format!("the `{}` database of {}", scope.word(), reached.called())
 }
 
-/// The database `compartment`, as the civilization has it.
-async fn read(state: &Shared, compartment: &Compartment) -> Result<Option<civilization::list::server::response::Listed>, String> {
-    use civilization::get::client::execute::execute;
-    use civilization::get::client::request::Frame as Request;
-    use civilization::get::server::response::Frame as Answer;
-    let request = &Request { compartment: compartment.clone(), relay: None };
-    match state.civilization.open(&state.client, "the database", |handle| async move { execute(&handle, request).await }).await? {
+/// The database `compartment`, called `called`, as the civilization has it.
+async fn read(state: &Shared, why: For<'_>, called: &str, compartment: &Compartment) -> Result<Option<civilization::list::server::response::Listed>, Fault> {
+    asked!(state, civilization::get, why, format!("read of {called} whether it is made and in use"), { compartment: compartment.clone() }, {
         Answer::Found(listed) => Ok(Some(listed)),
         Answer::NotFound => Ok(None),
-        Answer::Forbidden => Err("the civilization does not let this tool read that database".to_string()),
-        Answer::Error(error) => Err(format!("the database could not be read: {}", error.0)),
-    }
+    })
 }
 
 /// The civilization's end of a connection into a database: where what a
@@ -225,38 +216,54 @@ impl Outward for Carried {
     }
 }
 
-/// A Postgres client in the database `compartment`: rule 6.
-async fn connect(state: &Shared, compartment: &Compartment) -> Result<(tokio_postgres::Client, Failure), String> {
+/// A Postgres client in the database `compartment`, called `called`: rule
+/// 6. `doing` is what is done there.
+async fn connect(state: &Shared, why: For<'_>, doing: &str, called: &str, compartment: &Compartment) -> Result<(tokio_postgres::Client, Failure), Fault> {
     use civilization::connect::client::execute::execute;
     use civilization::connect::client::request::Frame as Request;
     use civilization::connect::server::response::Frame as Answer;
-    let request = &Request { compartment: compartment.clone(), relay: None };
-    let (answers, connection) = state.civilization.open(&state.client, "the database", |handle| async move { execute(&handle, request).await }).await?;
-    let inward = answers.map(|answer| match answer {
-        Ok(Answer::Bytes(bytes)) => Ok(bytes),
-        Ok(Answer::NotFound) => Err("the civilization has no such database".to_string()),
-        Ok(Answer::Forbidden) => Err("the civilization does not let this tool connect to that database".to_string()),
-        Ok(Answer::Error(error)) => Err(error.0.to_string()),
-        Err(error) => Err(error.to_string()),
-    });
-    let (stream, failure) = pg::carried(Carried(connection), inward);
-    let client = pg::client(stream, &failure).await.map_err(|why| format!("the database could not be connected to: {why}"))?;
-    Ok((client, failure))
+    let doing = &format!("{doing} {called}");
+    let request = &Request { justification: Some(why.says(doing)), compartment: compartment.clone(), relay: None };
+    once_more(|| async {
+        let (answers, connection) = state.civilization.open(&state.client, |handle| async move { execute(&handle, request).await }).await?;
+        // What the civilization answered in place of the connection.
+        let refused = Arc::new(OnceCell::new());
+        let (told, doing) = (refused.clone(), doing.clone());
+        let inward = answers.map(move |answer| {
+            let fault = match answer {
+                Ok(Answer::Bytes(bytes)) => return Ok(bytes),
+                Ok(Answer::NotFound) => Fault::Settled("the civilization has no such database".to_string()),
+                Ok(Answer::Unauthorized) => Fault::refused(&doing, None),
+                Ok(Answer::UnauthorizedWithMessage(message)) => Fault::refused(&doing, Some(message)),
+                Ok(Answer::UnauthorizedWithError(error)) => Fault::undecided(&doing, &error),
+                Ok(Answer::Error(error)) => Fault::failed(&doing, &error),
+                Err(error) => Fault::Settled(error.to_string()),
+            };
+            let said = fault.to_string();
+            let _ = told.set(fault);
+            Err(said)
+        });
+        let (stream, failure) = pg::carried(Carried(connection), inward);
+        match pg::client(stream, &failure).await {
+            Ok(client) => Ok((client, failure)),
+            Err(why) => Err(refused.get().cloned().unwrap_or_else(|| Fault::Settled(format!("{called} could not be connected to: {why}")))),
+        }
+    })
+    .await
 }
 
-/// The database `named`, where it is `owner`'s and is made, tagged:
-/// rules 1 to 5.
-async fn reach(state: &Shared, owner: &Owner, named: &Named) -> Result<(Reached, Compartment), String> {
-    // Rule 1.
-    let reached = target::reach(state, owner, &named.of).await?;
+/// The database `named`, where it is the agent's `why` is for: rules 1 to
+/// 3.
+async fn reach(state: &Shared, why: For<'_>, named: &Named) -> Result<(Reached, Compartment), String> {
+    let reached = target::reach(state, why.owner(), why, &named.of).await?;
     let image = match named.scope {
-        Scope::Image => Some(image(state, &reached).await?),
+        Scope::Image => Some(image(state, why, &reached).await?),
         _ => None,
     };
     let compartment = compartment(&reached, named.scope, image.as_deref())?;
-    // Rules 4 and 5.
-    if !tag(state, &compartment).await? {
-        return Err(format!("the `{}` database of {} is not made yet: a database is made when its program first opens it", named.scope.word(), reached.called()));
+    // Rule 4.
+    if read(state, why, &called(&reached, named.scope), &compartment).await?.is_none() {
+        return Err(format!("{} is not made: a database is made when its program first opens it, and goes with what it is of", called(&reached, named.scope)));
     }
     Ok((reached, compartment))
 }
@@ -283,24 +290,21 @@ fn supposed(target: &Target) -> Reached {
 
 /// Everything of `owner`'s that has databases, each with its image, by
 /// digest, where that is known: rule 1.
-async fn things(state: &Shared, owner: &Owner, of: Option<&Target>) -> Result<Vec<(Reached, Option<String>)>, String> {
+async fn things(state: &Shared, why: For<'_>, of: Option<&Target>) -> Result<Vec<(Reached, Option<String>)>, String> {
     if let Some(of) = of {
-        let reached = target::reach(state, owner, of).await?;
-        let image = image(state, &reached).await.ok();
-        return Ok(vec![(reached, image)]);
+        let reached = target::reach(state, why.owner(), why, of).await?;
+        let image = image(state, why, &reached).await?;
+        return Ok(vec![(reached, Some(image))]);
     }
-    let whose = Whose { namespace: register::namespace()?, owner };
+    let whose = Whose { namespace: register::namespace()?, owner: why.owner() };
     let pool = state.store.pool(&state.client).await?;
-    let mut things = Vec::new();
-    let distinct = |made: &[made::Made]| made.iter().map(|made| made.template.clone()).collect::<HashSet<_>>().into_iter().collect::<Vec<_>>();
     let agents = made::instances(pool, whose, Kind::Agent, None).await?;
-    let images: HashMap<String, String> = templates::agent::listed(state, &distinct(&agents)).await?.into_iter().map(|listed| (listed.id, listed.template.image.digest)).collect();
-    things.extend(agents.iter().filter_map(|made| made.index.map(|index| (Reached::Agent { template: made.template.clone(), index }, images.get(&made.template).cloned()))));
-    let had: Vec<tools::Named> = tools::had(state, whose, None).await?.into_iter().map(|(_, named)| named).collect();
-    for listed in tools::listed(state, &had).await? {
-        if let Some((template, owner)) = tools::named(&listed) {
-            things.push((Reached::Tool { template, owner }, Some(listed.template.image.digest)));
-        }
+    let distinct: Vec<String> = agents.iter().map(|made| made.template.clone()).collect::<HashSet<_>>().into_iter().collect();
+    let images: HashMap<String, String> = templates::agent::listed(state, why, &distinct, false).await?.into_iter().map(|listed| (listed.id, listed.template.image.digest)).collect();
+    let mut things: Vec<(Reached, Option<String>)> = agents.iter().filter_map(|made| made.index.map(|index| (Reached::Agent { template: made.template.clone(), index }, images.get(&made.template).cloned()))).collect();
+    for (_, listed) in tools::had(state, whose, why, None).await? {
+        let (template, owner) = tools::named(&listed);
+        things.push((Reached::Tool { template, owner }, Some(listed.template.image.digest)));
     }
     Ok(things)
 }
@@ -309,9 +313,10 @@ async fn things(state: &Shared, owner: &Owner, of: Option<&Target>) -> Result<Ve
 /// `databases`, with `more_before` and `more_after`. Each is named by
 /// `of` and `scope`, and says whether it is `made`; one that is says
 /// when it was `created`, how many `connections` are open in it, and
-/// whether it is `deletable`. Rules 1 to 5.
+/// whether it is `deletable`. Rules 1 to 4.
 pub async fn list(state: &Shared, owner: &Owner, parameters: List) -> Result<Value, String> {
-    let things = things(state, owner, parameters.of.as_ref()).await?;
+    let why = For::agent(owner);
+    let things = things(state, why, parameters.of.as_ref()).await?;
     let mut all: Vec<(String, Reached, Scope, Compartment)> = Vec::new();
     for (reached, image) in &things {
         for scope in Scope::ALL {
@@ -334,8 +339,8 @@ pub async fn list(state: &Shared, owner: &Owner, parameters: List) -> Result<Val
         let mut database = Map::new();
         database.insert("of".to_string(), reached.named());
         database.insert("scope".to_string(), json!(scope.word()));
-        // Rules 4 and 5.
-        let listed = if tag(state, compartment).await? { read(state, compartment).await? } else { None };
+        // Rule 4.
+        let listed = read(state, why, &called(reached, *scope), compartment).await?;
         database.insert("made".to_string(), json!(listed.is_some()));
         if let Some(listed) = listed {
             database.insert("created".to_string(), json!(listed.created));
@@ -369,19 +374,21 @@ pub async fn query(state: &Shared, owner: &Owner, parameters: Query) -> Result<V
             return Err(why);
         }
     }
-    let (reached, compartment) = reach(state, owner, &parameters.database).await?;
-    let within = format!("the `{}` database of {}", parameters.database.scope.word(), reached.called());
+    let why = For::asked(owner, &parameters.justification)?;
+    let (reached, compartment) = reach(state, why, &parameters.database).await?;
+    let within = called(&reached, parameters.database.scope);
     match &parameters.target {
         None => {
-            let (client, failure) = connect(state, &compartment).await?;
+            let (client, failure) = connect(state, why, "run SQL in", &within, &compartment).await?;
             pg::answer(&client, &failure, &parameters.sql, parameters.max_rows.unwrap_or(ROWS)).await.map_err(|why| format!("the SQL did not run in {within}: {why}"))
         }
         // Rule 7.
         Some(into) => {
-            let (reached_target, target) = reach(state, owner, &into.database).await?;
-            let (source, source_failure) = connect(state, &compartment).await?;
-            let (mut target, target_failure) = connect(state, &target).await?;
-            let mut put = pg::carry((&source, &source_failure), (&mut target, &target_failure), &parameters.sql, into.table.trim()).await.map_err(|why| format!("the result of the query in {within} was not put into the `{}` database of {}, and no table was made: {why}", into.database.scope.word(), reached_target.called()))?;
+            let (reached_target, target) = reach(state, why, &into.database).await?;
+            let there = called(&reached_target, into.database.scope);
+            let (source, source_failure) = connect(state, why, &format!("copy what a query answers into {there}, from"), &within, &compartment).await?;
+            let (mut target, target_failure) = connect(state, why, &format!("put what a query of {within} answers into a new table of"), &there, &target).await?;
+            let mut put = pg::carry((&source, &source_failure), (&mut target, &target_failure), &parameters.sql, into.table.trim()).await.map_err(|why| format!("the result of the query in {within} was not put into {there}, and no table was made: {why}"))?;
             put["database"] = json!({ "of": reached_target.named(), "scope": into.database.scope.word() });
             Ok(put)
         }
@@ -392,7 +399,7 @@ pub async fn query(state: &Shared, owner: &Owner, parameters: Query) -> Result<V
 /// `reached`: rule 8.
 fn kept(reached: &Reached, scope: Scope) -> String {
     match (scope, reached) {
-        (Scope::Instance, Reached::Tool { .. }) => format!("it is {}'s own, and goes when no agent has that tool any more", reached.called()),
+        (Scope::Instance, Reached::Tool { .. }) => format!("it is {}'s own, and goes when that tool is deleted", reached.called()),
         (Scope::Instance, _) => format!("it is {}'s own, and goes when that is deleted", reached.called()),
         (Scope::Template, _) => "it is its template's, and goes when the template is deleted".to_string(),
         (Scope::Image, _) => "a template still uses that image: it is deleted once none does".to_string(),
@@ -402,21 +409,18 @@ fn kept(reached: &Reached, scope: Scope) -> String {
 /// `delete_database`: rules 1 to 5 and 8. The answer is `deleted`,
 /// true.
 pub async fn delete(state: &Shared, owner: &Owner, parameters: Delete) -> Result<Value, String> {
-    use civilization::delete::client::execute::execute;
-    use civilization::delete::client::request::Frame as Request;
-    use civilization::delete::server::response::Frame as Answer;
-    let (reached, compartment) = reach(state, owner, &parameters.database).await?;
-    let (scope, request) = (parameters.database.scope, &Request { compartment, relay: None });
-    let what = format!("the `{}` database of {}", scope.word(), reached.called());
-    match state.civilization.open(&state.client, "the database", |handle| async move { execute(&handle, request).await }).await? {
+    let why = For::asked(owner, &parameters.justification)?;
+    let (reached, compartment) = reach(state, why, &parameters.database).await?;
+    let scope = parameters.database.scope;
+    let what = called(&reached, scope);
+    let deleted: Result<Value, Fault> = asked!(state, civilization::delete, why, format!("delete {what}"), { compartment: compartment.clone() }, {
         Answer::Deleted => Ok(json!({ "deleted": true })),
-        Answer::NotFound => Err(format!("{what} is gone already")),
+        Answer::NotFound => Err(Fault::Settled(format!("{what} is gone already"))),
         // Rule 8.
-        Answer::NotDeletable => Err(format!("{what} was not deleted: {}", kept(&reached, scope))),
-        Answer::InUse => Err(format!("{what} was not deleted: a connection is open in it. `list_databases` says how many")),
-        Answer::Forbidden => Err("the civilization does not let this tool delete that database".to_string()),
-        Answer::Error(error) => Err(format!("{what} was not deleted: {}", error.0)),
-    }
+        Answer::NotDeletable => Err(Fault::Settled(format!("{what} was not deleted: {}", kept(&reached, scope)))),
+        Answer::InUse => Err(Fault::Settled(format!("{what} was not deleted: a connection is open in it. `list_databases` says how many"))),
+    });
+    Ok(deleted?)
 }
 
 #[cfg(test)]
@@ -465,19 +469,19 @@ mod tests {
     #[test]
     fn the_parameters_are_read() {
         let database = json!({ "of": { "type": "agent", "template": "ab", "index": 2 }, "scope": "instance" });
-        let least: Query = serde_json::from_value(json!({ "database": database, "sql": "select 1" })).expect("a query");
+        let least: Query = serde_json::from_value(json!({ "database": database, "sql": "select 1", "justification": "why" })).expect("a query");
         assert!(least.max_rows.is_none() && least.target.is_none());
-        let carried: Query = serde_json::from_value(json!({ "database": database, "sql": "select 1", "target": { "database": { "of": { "type": "agent", "template": "ab", "index": 3 }, "scope": "template" }, "table": "moved" } })).expect("a query");
+        let carried: Query = serde_json::from_value(json!({ "database": database, "sql": "select 1", "target": { "database": { "of": { "type": "agent", "template": "ab", "index": 3 }, "scope": "template" }, "table": "moved" }, "justification": "why" })).expect("a query");
         assert_eq!(carried.target.map(|into| (into.table, into.database.scope)), Some(("moved".to_string(), Scope::Template)));
         // No scope, a scope there is none of, parameters, and a target with no table are refused.
         assert!(serde_json::from_value::<Named>(json!({ "of": { "type": "agent", "template": "ab", "index": 2 } })).is_err());
         assert!(serde_json::from_value::<Named>(json!({ "of": { "type": "agent", "template": "ab", "index": 2 }, "scope": "shared" })).is_err());
-        assert!(serde_json::from_value::<Query>(json!({ "database": database, "sql": "select $1", "parameters": [1] })).is_err());
-        assert!(serde_json::from_value::<Query>(json!({ "database": database, "sql": "select 1", "target": { "database": database } })).is_err());
+        assert!(serde_json::from_value::<Query>(json!({ "database": database, "sql": "select $1", "parameters": [1], "justification": "why" })).is_err());
+        assert!(serde_json::from_value::<Query>(json!({ "database": database, "sql": "select 1", "target": { "database": database }, "justification": "why" })).is_err());
         assert!(serde_json::from_value::<List>(json!({})).is_ok());
         assert!(serde_json::from_value::<List>(json!({ "of": { "type": "tool", "template": "ef" }, "after": database, "count": 3 })).is_ok());
-        assert!(serde_json::from_value::<Delete>(json!({ "database": database })).is_ok());
-        assert!(serde_json::from_value::<Delete>(json!({})).is_err());
+        assert!(serde_json::from_value::<Delete>(json!({ "database": database, "justification": "why" })).is_ok());
+        assert!(serde_json::from_value::<Delete>(json!({ "database": database })).is_err());
         // A table's name is one Postgres can hold.
         assert_eq!(refused("moved"), None);
         assert!(refused("").is_some() && refused(&"x".repeat(64)).is_some());
@@ -487,8 +491,8 @@ mod tests {
     fn what_is_not_deleted_says_what_it_goes_with() {
         assert!(kept(&agent(), Scope::Instance).contains("the agent 2"));
         assert!(kept(&agent(), Scope::Template).contains("template is deleted"));
-        // A tool's own goes with the tool, which goes when no agent has it; its template's with the template.
-        assert!(kept(&own(), Scope::Instance).contains("no agent has that tool"));
+        // A tool's own goes with the tool; its template's with the template.
+        assert!(kept(&own(), Scope::Instance).contains("that tool is deleted"));
         assert!(kept(&shared(), Scope::Template).contains("template is deleted"));
         assert!(kept(&agent(), Scope::Image).contains("image"));
     }

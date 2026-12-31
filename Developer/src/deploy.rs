@@ -11,13 +11,14 @@
 //!    it or reached by it: see [`sandboxes`](crate::sandboxes).
 //! 3. **Deploying gives, and deleting takes.** A sandbox deployed is
 //!    the agent's to use at once, its tools named
-//!    `sandbox-<name>_<tool>`. One deleted is taken from the agent,
-//!    and is gone with that: a tool is there only while an agent has
-//!    it.
-//! 4. **A delete the civilization refuses is not given up.** The civilization
-//!    takes no tool from an agent in the middle of a call into it. The
-//!    sandbox stays listed, as `deleting`, and is tried again until
-//!    it goes: see [`reaper`](crate::reaper).
+//!    `sandbox-<name>_<tool>`. One deleted is taken from the agent and
+//!    deleted, with everything in it.
+//! 4. **A delete that has to wait is not given up.** The civilization
+//!    detaches no tool from an agent in the middle of a call into it,
+//!    and deletes none that another agent has. The sandbox stays
+//!    listed, as `deleting`, and is tried again until it goes: see
+//!    [`reaper`](crate::reaper). One that is refused is asked for again
+//!    only by its agent.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -25,6 +26,7 @@ use serde_json::{Value, json};
 use crate::page::{self, Asked};
 use crate::sandboxes::{DELETING, Owner, Sandbox, Which};
 use crate::state::Shared;
+use crate::why::For;
 use crate::{reaper, register, sandbox};
 
 /// How long a sandbox's name is at most, in characters: what the
@@ -49,6 +51,8 @@ pub struct Deploy {
     /// Disk beyond the sandbox's own 1 GiB, in bytes. Absent, 0.
     #[serde(default)]
     pub extra_disk: Option<u64>,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// `list_sandboxes`' parameters.
@@ -74,6 +78,8 @@ pub struct List {
 pub struct Delete {
     /// The sandbox's name, as `list_sandboxes` gives it.
     pub name: String,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// What is wrong with a sandbox's name, or `None` where nothing is.
@@ -132,25 +138,27 @@ pub async fn deploy(state: &Shared, owner: Owner, parameters: Deploy) -> Result<
         return Err("this Developer tool was built before the sandbox's image was released, and has no image to deploy: a later release of it does".to_string());
     }
     let (extra_memory, extra_disk) = (parameters.extra_memory.unwrap_or(0), parameters.extra_disk.unwrap_or(0));
-    let (namespace, name) = (register::namespace()?, parameters.name.as_str());
-    let developer = register::own()?;
-    let which = Which { namespace, owner: &owner, name };
+    let why = For::asked(&owner, &parameters.justification)?;
+    let (own, name) = (register::registered()?, parameters.name.as_str());
+    let which = Which { namespace: register::namespace()?, owner: &owner, name };
     // No two sandboxes of one agent have one name. The civilization says
     // what the agent has, whichever Developer tool deployed it; this
     // tool's own rows say what is being deployed or deleted now.
-    if sandbox::names(state, &owner.template, owner.index).await.map_err(|why| format!("the sandboxes this agent has could not be read, so none was deployed: {why}"))?.iter().any(|taken| taken == name) && state.store.one(&state.client, which).await?.is_none() {
-        return Err(format!("this agent has a sandbox named {name} already, which another Developer tool deployed, and no two of an agent's sandboxes have one name: delete it with the tool that deployed it, or choose another name"));
+    if sandbox::names(state, why, &owner).await.map_err(|why| format!("the sandboxes this agent has could not be read, so none was deployed: {why}"))?.iter().any(|taken| taken == name) && state.store.one(&state.client, which).await?.is_none() {
+        return Err(format!("this agent has a sandbox named {name} already, which this Developer tool did not deploy, and no two of an agent's sandboxes have one name: choose another name, or have that one taken from this agent"));
     }
     // Rule 1.
-    if !state.store.begin(&state.client, which, extra_memory, extra_disk).await? {
+    if !state.store.begin(&state.client, which, extra_memory, extra_disk, &parameters.justification).await? {
         return Err(format!("this agent has a sandbox named {name} already, and no two of an agent's sandboxes have one name: `list_sandboxes` lists the ones this tool deployed, and a Developer tool of another namespace may have deployed that one. A name is free once its sandbox is deleted, and not while it is `deleting`"));
     }
     let deployed = async {
         // Rule 2.
-        let template = sandbox::make_template(state, sandbox::template(name, extra_memory, extra_disk, developer)).await?;
+        let template = sandbox::make_template(state, why, name, &sandbox::template(name, extra_memory, extra_disk, own)).await?;
+        // Kept before it is given: a sandbox asks this tool for its
+        // accounts as it starts, and is answered by this record of it.
         state.store.place(&state.client, which, &template).await?;
         // Rule 3.
-        sandbox::give(state, &template, &owner.template, owner.index).await?;
+        sandbox::give(state, why, name, &template, &owner).await?;
         state.store.attached(&state.client, which).await?;
         Ok::<_, String>(template)
     }
@@ -160,7 +168,7 @@ pub async fn deploy(state: &Shared, owner: Owner, parameters: Deploy) -> Result<
         Ok(template) => Ok(json!({ "name": name, "prefix": sandbox::prefix(name), "template": template, "memory": sandbox::MEMORY.saturating_add(extra_memory), "disk": sandbox::DISK.saturating_add(extra_disk) })),
         // Rule 4.
         Err(why) => {
-            let _ = state.store.deleting(&state.client, which).await;
+            let _ = state.store.deleting(&state.client, which, "its deployment failed").await;
             reaper::wake(state);
             Err(format!("the sandbox {name} was not deployed: {why}. What was made of it is being deleted"))
         }
@@ -184,31 +192,38 @@ pub async fn list(state: &Shared, owner: Owner, parameters: List) -> Result<Valu
 fn answered(attempt: &reaper::Attempt) -> Value {
     let mut answered = json!({ "deleted": attempt.deleted });
     if let Some(why) = &attempt.waiting_on {
-        answered["retrying"] = json!(format!("{why}. It is tried again every {} seconds until it is deleted, and is listed as `deleting` until then", reaper::INTERVAL));
+        answered[if attempt.refused { "refused" } else { "retrying" }] = json!(match attempt.refused {
+            true => format!("{why}. It is not asked for again until `delete_sandbox` is called again"),
+            false => format!("{why}. It is tried again every {} seconds until it is deleted, and is listed as `deleting` until then", reaper::INTERVAL),
+        });
     }
     answered
 }
 
 /// `delete_sandbox`: the sandbox `name` of the calling agent, taken
-/// from it, and so gone from the civilization.
+/// from it and deleted.
 ///
 /// The rules:
 ///
 /// 1. It is marked to be deleted before the civilization is asked for
 ///    anything, so that nothing forgets it.
-/// 2. It is taken from the agent at once. The answer is `deleted`.
-/// 3. Where it is not deleted, the answer has `retrying`, why not: it
-///    is tried again until it goes. That is no failure of this tool.
+/// 2. It is deleted at once. The answer is `deleted`.
+/// 3. Where it has to wait, the answer has `retrying`, why: it is tried
+///    again until it goes. That is no failure of this tool.
+/// 4. Where it was refused, the answer has `refused`, why: it is asked
+///    for again only when this is called again.
 pub async fn delete(state: &Shared, owner: Owner, parameters: Delete) -> Result<Value, String> {
     let (namespace, name) = (register::namespace()?, parameters.name.trim());
+    For::asked(&owner, &parameters.justification)?;
     let which = Which { namespace, owner: &owner, name };
-    let kept = state.store.one(&state.client, which).await?.ok_or_else(|| format!("this agent has no sandbox named {name}: `list_sandboxes` lists the ones it has"))?;
+    let mut kept = state.store.one(&state.client, which).await?.ok_or_else(|| format!("this agent has no sandbox named {name}: `list_sandboxes` lists the ones it has"))?;
     // Rule 1.
-    state.store.deleting(&state.client, which).await?;
+    state.store.deleting(&state.client, which, &parameters.justification).await?;
+    kept.reason = parameters.justification.clone();
     // Rule 2.
     let attempt = reaper::attempt(state, namespace, &kept).await;
     // Rule 3.
-    if !attempt.deleted {
+    if !attempt.deleted && !attempt.refused {
         reaper::wake(state);
     }
     Ok(answered(&attempt))
@@ -220,12 +235,12 @@ mod tests {
 
     #[test]
     fn the_parameters_are_read() {
-        let deploy: Deploy = serde_json::from_value(json!({ "name": "main" })).expect("the name alone");
+        let deploy: Deploy = serde_json::from_value(json!({ "name": "main", "justification": "why" })).expect("the name alone");
         assert_eq!((deploy.extra_memory, deploy.extra_disk), (None, None));
-        assert!(serde_json::from_value::<Deploy>(json!({ "name": "main", "extra_memory": 1073741824u64, "extra_disk": 0 })).is_ok());
-        assert!(serde_json::from_value::<Deploy>(json!({})).is_err());
+        assert!(serde_json::from_value::<Deploy>(json!({ "name": "main", "extra_memory": 1073741824u64, "extra_disk": 0, "justification": "why" })).is_ok());
+        assert!(serde_json::from_value::<Deploy>(json!({ "name": "main" })).is_err());
         // A sandbox takes no volume, and nothing else.
-        assert!(serde_json::from_value::<Deploy>(json!({ "name": "main", "volume_mounts": [] })).is_err());
+        assert!(serde_json::from_value::<Deploy>(json!({ "name": "main", "volume_mounts": [], "justification": "why" })).is_err());
         assert!(serde_json::from_value::<List>(json!({})).is_ok());
         assert!(serde_json::from_value::<Delete>(json!({})).is_err());
     }
@@ -246,7 +261,7 @@ mod tests {
 
     #[test]
     fn a_sandbox_is_stated_with_what_it_has_in_all() {
-        let mut kept = Sandbox { owner: Owner { template: "a".to_string(), index: 0 }, name: "main".to_string(), template: Some("t".to_string()), extra_memory: 1024, extra_disk: 0, status: "attached".to_string(), waiting_on: Some("left over".to_string()), created: 7 };
+        let mut kept = Sandbox { owner: Owner { template: "a".to_string(), index: 0 }, name: "main".to_string(), template: Some("t".to_string()), extra_memory: 1024, extra_disk: 0, status: "attached".to_string(), waiting_on: Some("left over".to_string()), refused: false, reason: "why".to_string(), created: 7 };
         assert_eq!(stated(&kept), json!({ "name": "main", "prefix": "sandbox-main", "template": "t", "memory": sandbox::MEMORY + 1024, "disk": sandbox::DISK, "created": 7, "status": "attached" }));
         // Why it waits is said only while it is being deleted.
         kept.status = DELETING.to_string();
@@ -255,9 +270,12 @@ mod tests {
 
     #[test]
     fn a_delete_says_what_was_done_and_what_is_tried_again() {
-        assert_eq!(answered(&reaper::Attempt { deleted: true, waiting_on: None }), json!({ "deleted": true }));
-        let waiting = answered(&reaper::Attempt { deleted: false, waiting_on: Some("its agent is in a call into it".to_string()) });
+        assert_eq!(answered(&reaper::Attempt { deleted: true, waiting_on: None, refused: false }), json!({ "deleted": true }));
+        let waiting = answered(&reaper::Attempt { deleted: false, waiting_on: Some("its agent is in a call into it".to_string()), refused: false });
         assert_eq!((waiting.get("detached"), waiting["deleted"].clone()), (None, json!(false)));
         assert!(waiting["retrying"].as_str().is_some_and(|why| why.starts_with("its agent is in a call into it. It is tried again every 60 seconds")), "{waiting}");
+        // A refusal is respected: it is asked for again only by the agent.
+        let refused = answered(&reaper::Attempt { deleted: false, waiting_on: Some("not authorized: keep it".to_string()), refused: true });
+        assert_eq!(refused, json!({ "deleted": false, "refused": "not authorized: keep it. It is not asked for again until `delete_sandbox` is called again" }));
     }
 }

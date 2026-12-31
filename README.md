@@ -19,7 +19,7 @@ page says how to set it up and what an agent then has:
 - [Developer-Sandbox](Developer-Sandbox/.diverge/DIVERGE.md): the
   sandbox the agent deploys with it. You do not set one up yourself.
 
-Both are built for Diverge 1.0.6.
+Both are built for Diverge 1.1.3.
 
 What follows is for working on this repository.
 
@@ -45,8 +45,7 @@ Each image is released by hand, from Actions: **release developer** or
 in the image's own `Cargo.toml`.
 
 The Developer tool names the sandbox it deploys by its digest, in
-`Developer/src/sandbox.rs`, and the identity tool it asks, in
-`Developer/src/identity.rs`. A release of either is a new digest
+`Developer/src/sandbox.rs`. A release of the sandbox is a new digest
 there, and a release of the Developer tool after it. The sandbox's
 image carries the two scaffolds, so a change to a scaffold is a
 release of the sandbox.

@@ -22,7 +22,8 @@
 //!    They are the same bytes, since an image is named by its digest.
 //! 4. **A push that ends with the image on the provider makes it the
 //!    agent's there**: see [`owned`](crate::owned). So does one that
-//!    found it there already, where nothing moved.
+//!    found it there already, where nothing moved. Where it was built is
+//!    kept with it: see [`origin`](crate::origin).
 //! 5. **This tool brought an image onto a provider only where the
 //!    civilization said it was not there before the push**, and the push then
 //!    put it there. Where the civilization could not say, it is taken to have
@@ -43,6 +44,8 @@ use futures_util::StreamExt as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::fault::{Fault, once_more, said};
+use crate::origin;
 use crate::owned::{self, Whose};
 use crate::providers::Provider;
 use crate::register;
@@ -51,6 +54,7 @@ use crate::sandboxes::{ATTACHED, Owner, Which};
 use crate::state::Shared;
 use crate::store::failed;
 use crate::sync::{self, Seen, Verdict};
+use crate::why::For;
 
 /// `push_image`'s parameters.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -61,6 +65,8 @@ pub struct Push {
     pub provider: Provider,
     /// Where the image is pushed from.
     pub source: Source,
+    /// Why, for whoever authorizes it.
+    pub justification: String,
 }
 
 /// Where an image is pushed from: rule 1.
@@ -133,51 +139,53 @@ pub struct Landed {
     pub pushed: bool,
 }
 
-/// Why a push did not end with the image on the provider: rule 6, in
-/// the civilization's word for it.
-fn why(answer: Option<Result<Answer, String>>, platforms: &[String]) -> String {
+/// Why a push, which is `doing`, did not end with the image on the
+/// provider: rule 6, in the civilization's word for it.
+fn why(doing: &str, answer: Option<Result<Answer, String>>, platforms: &[String]) -> Fault {
+    let settled = |why: &str| Fault::Settled(why.to_string());
     match answer {
-        Some(Ok(Answer::InsufficientCapacity)) => "the provider's Store has no room for it".to_string(),
-        Some(Ok(Answer::Unavailable)) => "the provider asked for a part of the image and was not answered".to_string(),
-        Some(Ok(Answer::ProofFailed)) => "the provider could not be shown that the image is held whole".to_string(),
-        Some(Ok(Answer::Malformed)) => "the provider does not take the image as it was sent".to_string(),
-        Some(Ok(Answer::Unsupported)) => "the provider keeps no Store".to_string(),
-        Some(Ok(Answer::Forbidden)) => "the civilization does not let this tool push to that provider".to_string(),
-        Some(Ok(Answer::NotFound)) => "the civilization has no record of that provider".to_string(),
-        Some(Ok(Answer::PlatformNotFound)) => format!("the provider did not find the platform {} in the image", platforms.join(", ")),
-        Some(Ok(Answer::Error(error))) => error.0.to_string(),
-        Some(Err(error)) => error,
+        Some(Ok(Answer::Unauthorized)) => Fault::refused(doing, None),
+        Some(Ok(Answer::UnauthorizedWithMessage(message))) => Fault::refused(doing, Some(message)),
+        Some(Ok(Answer::UnauthorizedWithError(error))) => Fault::undecided(doing, &error),
+        Some(Ok(Answer::InsufficientCapacity)) => settled("the provider's Store has no room for it"),
+        Some(Ok(Answer::Unavailable)) => settled("the provider asked for a part of the image and was not answered"),
+        Some(Ok(Answer::ProofFailed)) => settled("the provider could not be shown that the image is held whole"),
+        Some(Ok(Answer::Malformed)) => settled("the provider does not take the image as it was sent"),
+        Some(Ok(Answer::Unsupported)) => settled("the provider keeps no Store"),
+        Some(Ok(Answer::NotFound)) => settled("the civilization has no record of that provider"),
+        Some(Ok(Answer::PlatformNotFound)) => settled(&format!("the provider did not find the platform {} in the image", platforms.join(", "))),
+        Some(Ok(Answer::Error(error))) => settled(&said(&error)),
+        Some(Err(error)) => settled(&error),
         // Not an end: said only where the civilization ended on one.
-        Some(Ok(Answer::Blob(_) | Answer::Added(_) | Answer::Pushed(_) | Answer::Exists(_))) | None => "the civilization ended the push before saying how it ended".to_string(),
+        Some(Ok(Answer::Blob(_) | Answer::Added(_) | Answer::Pushed(_) | Answer::Exists(_))) | None => settled("the civilization ended the push before saying how it ended"),
     }
 }
 
 /// Push the image `digest`, of `platforms`, to `provider`, with `store`
 /// answering what the provider asks where `from` is the client: the
 /// civilization's `images::push`, read to its end. Rules 4 and 6.
-pub async fn pushed<O: OciStore + 'static>(state: &Shared, provider: &Provider, digest: &str, platforms: &[String], from: From, store: Arc<O>) -> Result<Landed, String> {
-    let request = &Request { provider: sync::identity(provider), image: Image { digest: digest.to_string(), references: Vec::new() }, source: from, platforms: platforms.to_vec(), relay: None };
-    let mut answers = state
-        .civilization
-        .open(&state.client, "the push", |handle| {
-            let store = store.clone();
-            async move { execute(&handle, request, store).await }
-        })
-        .await?;
-    loop {
-        match answers.next().await {
-            // Progress: a blob the provider took, platforms it now holds.
-            Some(Ok(Answer::Blob(_) | Answer::Added(_))) => {}
-            Some(Ok(Answer::Pushed(pushed))) => return Ok(Landed { digest: pushed.digest, platforms: pushed.platforms, bytes: Some(pushed.bytes), pushed: true }),
-            Some(Ok(Answer::Exists(exists))) => return Ok(Landed { digest: exists.digest, platforms: platforms.to_vec(), bytes: None, pushed: false }),
-            other => return Err(why(other.map(|answer| answer.map_err(|error| error.to_string())), platforms)),
+async fn pushed<O: OciStore + 'static>(state: &Shared, reason: For<'_>, provider: &Provider, digest: &str, platforms: &[String], from: From, store: Arc<O>) -> Result<Landed, Fault> {
+    let doing = &format!("push the image {digest} to the provider {}", provider.subject);
+    let request = &Request { justification: Some(reason.says(doing)), provider: sync::identity(provider), image: Image { digest: digest.to_string(), references: Vec::new() }, source: from, platforms: platforms.to_vec(), relay: None };
+    let store = &store;
+    once_more(|| async {
+        let mut answers = state.civilization.open(&state.client, |handle| async move { execute(&handle, request, store.clone()).await }).await?;
+        loop {
+            match answers.next().await {
+                // Progress: a blob the provider took, platforms it now holds.
+                Some(Ok(Answer::Blob(_) | Answer::Added(_))) => {}
+                Some(Ok(Answer::Pushed(pushed))) => return Ok(Landed { digest: pushed.digest, platforms: pushed.platforms, bytes: Some(pushed.bytes), pushed: true }),
+                Some(Ok(Answer::Exists(exists))) => return Ok(Landed { digest: exists.digest, platforms: platforms.to_vec(), bytes: None, pushed: false }),
+                other => return Err(why(doing, other.map(|answer| answer.map_err(|error| error.to_string())), platforms)),
+            }
         }
-    }
+    })
+    .await
 }
 
 /// The image that landed is `whose`, on `provider`: rules 4 and 5.
 /// `was_there` is whether the civilization said it was there before the push.
-pub async fn kept(state: &Shared, whose: Whose<'_>, provider: &Provider, landed: &Landed, was_there: bool, origin: &Value) -> Result<(), String> {
+async fn kept(state: &Shared, whose: Whose<'_>, provider: &Provider, landed: &Landed, was_there: bool, origin: &Value) -> Result<(), String> {
     let mut transaction = state.store.pool(&state.client).await?.begin().await.map_err(failed)?;
     owned::lock(&mut transaction, provider, &landed.digest).await?;
     owned::keep(&mut transaction, whose, provider, &landed.digest, &landed.platforms, landed.bytes, origin).await?;
@@ -202,7 +210,8 @@ fn answered(provider: &Provider, landed: &Landed) -> Value {
 
 /// Rule 2: the image `digest` of the sandbox `name`, pushed to
 /// `provider` and kept as `owner`'s.
-async fn from_sandbox(state: &Shared, owner: &Owner, provider: &Provider, name: &str, digest: &str) -> Result<Value, String> {
+async fn from_sandbox(state: &Shared, justification: &str, owner: &Owner, provider: &Provider, name: &str, digest: &str) -> Result<Value, String> {
+    let reason = For::asked(owner, justification)?;
     let namespace = register::namespace()?;
     let name = name.trim();
     // Rule 1.
@@ -210,29 +219,30 @@ async fn from_sandbox(state: &Shared, owner: &Owner, provider: &Provider, name: 
     let Some(template) = kept_sandbox.template.as_deref().filter(|_| kept_sandbox.status == ATTACHED) else {
         return Err(format!("the sandbox {name} is not deployed now, so nothing can be pushed from it: it is {}", kept_sandbox.status));
     };
-    let sandbox = Arc::new(Sandbox { state: state.clone(), template: template.to_string(), agent: (owner.template.clone(), owner.index) });
+    let sandbox = Arc::new(Sandbox { state: state.clone(), name: name.to_string(), template: template.to_string(), owner: owner.clone(), reason: justification.to_string() });
     // The export is held until this ends, however it ends: dropped, the sandbox removes it.
     let export = relay::open(&*sandbox, digest).await.map_err(|why| format!("the sandbox {name} did not write the image out: {why}"))?;
     let stated = &export.stated;
     // Rule 5, before anything moves.
-    let was_there = !matches!(sync::seen(state, provider, &stated.digest).await, Seen::NotFound);
+    let was_there = !matches!(sync::seen(state, reason, provider, &stated.digest).await, Seen::NotFound);
     let relay = Relay::new(sandbox, stated);
-    let landed = pushed(state, provider, &stated.digest, std::slice::from_ref(&stated.platform), From::Client, relay.clone()).await.map_err(|why| {
+    let landed = pushed(state, reason, provider, &stated.digest, std::slice::from_ref(&stated.platform), From::Client, relay.clone()).await.map_err(|why| {
         // Rule 6.
         match relay.failure() {
             Some(first) => format!("the image {} was not pushed: {first}. The provider then said: {why}", stated.digest),
             None => format!("the image {} was not pushed: {why}", stated.digest),
         }
     })?;
-    kept(state, Whose { namespace, owner }, provider, &landed, was_there, &json!({ "sandbox": name, "built": digest })).await?;
+    kept(state, Whose { namespace, owner }, provider, &landed, was_there, &origin::sandbox(name, template, digest, stated)).await?;
     drop(export);
     Ok(answered(provider, &landed))
 }
 
 /// Rule 3: the image `digest`, which `owner` has on the provider
 /// `from`, copied to `provider` and kept as `owner`'s there too.
-async fn from_provider(state: &Shared, owner: &Owner, provider: &Provider, from: &Provider, digest: &str) -> Result<Value, String> {
+async fn from_provider(state: &Shared, justification: &str, owner: &Owner, provider: &Provider, from: &Provider, digest: &str) -> Result<Value, String> {
     let whose = Whose { namespace: register::namespace()?, owner };
+    let reason = For::asked(owner, justification)?;
     if from == provider {
         return Err("the image is pushed from one provider to another, and `source` names the provider it is pushed to".to_string());
     }
@@ -240,21 +250,21 @@ async fn from_provider(state: &Shared, owner: &Owner, provider: &Provider, from:
     let unowned = || format!("this agent owns no image {digest} on the provider {} of {}: `list_images` lists the ones it owns", from.subject, from.issuer);
     let image = owned::held(state.store.pool(&state.client).await?, whose, from, digest).await?.ok_or_else(unowned)?;
     // One that is gone from there is the agent's no longer.
-    let Some((image, verdict)) = sync::synchronize(state, vec![image]).await?.into_iter().next() else {
+    let Some((image, verdict)) = sync::synchronize(state, reason, vec![image]).await?.into_iter().next() else {
         return Err(format!("the image {digest} is gone from the provider {} of {}, and is this agent's there no longer", from.subject, from.issuer));
     };
     // What its provider holds of it now, or what was last known where it cannot be asked.
     let platforms = match verdict {
         Verdict::Live(facts) => facts.platforms,
-        _ => image.platforms,
+        _ => image.platforms.clone(),
     };
     if platforms.is_empty() {
         return Err(format!("nothing is known of which platforms the image {digest} has, so there is nothing to ask the civilization to copy: its provider cannot be asked now"));
     }
     // Rule 5, before anything moves.
-    let was_there = !matches!(sync::seen(state, provider, digest).await, Seen::NotFound);
-    let landed = pushed(state, provider, digest, &platforms, From::Civilization, Arc::new(Nobody)).await.map_err(|why| format!("the image {digest} was not pushed: {why}"))?;
-    kept(state, whose, provider, &landed, was_there, &json!({ "provider": { "issuer": from.issuer, "subject": from.subject } })).await?;
+    let was_there = !matches!(sync::seen(state, reason, provider, digest).await, Seen::NotFound);
+    let landed = pushed(state, reason, provider, digest, &platforms, From::Civilization, Arc::new(Nobody)).await.map_err(|why| format!("the image {digest} was not pushed: {why}"))?;
+    kept(state, whose, provider, &landed, was_there, &json!({ "provider": { "issuer": from.issuer, "subject": from.subject }, "of": image.origin })).await?;
     Ok(answered(provider, &landed))
 }
 
@@ -268,13 +278,13 @@ pub async fn push(state: &Shared, owner: Owner, parameters: Push) -> Result<Valu
             if let Some(why) = refused(digest) {
                 return Err(why);
             }
-            from_sandbox(state, &owner, &parameters.provider, sandbox, digest).await
+            from_sandbox(state, &parameters.justification, &owner, &parameters.provider, sandbox, digest).await
         }
         Source::Provider { provider, digest } => {
             if let Some(why) = unnamed(provider).or_else(|| refused(digest)) {
                 return Err(why);
             }
-            from_provider(state, &owner, &parameters.provider, provider, digest).await
+            from_provider(state, &parameters.justification, &owner, &parameters.provider, provider, digest).await
         }
     }
 }
@@ -290,15 +300,15 @@ mod tests {
     #[test]
     fn the_parameters_are_read() {
         let provider = json!({ "issuer": "https://identity.diverge.network", "subject": "ronald.provider" });
-        let push: Push = serde_json::from_value(json!({ "provider": provider, "source": { "sandbox": "main", "digest": digest() } })).expect("a push");
+        let push: Push = serde_json::from_value(json!({ "provider": provider, "source": { "sandbox": "main", "digest": digest() }, "justification": "why" })).expect("a push");
         assert!(matches!(&push.source, Source::Sandbox { sandbox, .. } if sandbox == "main"));
-        let mirrored: Push = serde_json::from_value(json!({ "provider": provider, "source": { "provider": { "issuer": "i", "subject": "other" }, "digest": digest() } })).expect("a push");
+        let mirrored: Push = serde_json::from_value(json!({ "provider": provider, "source": { "provider": { "issuer": "i", "subject": "other" }, "digest": digest() }, "justification": "why" })).expect("a push");
         assert!(matches!(&mirrored.source, Source::Provider { provider, .. } if provider.subject == "other"));
         // A source is one thing, named whole, and one kind of thing.
         for source in [json!({}), json!({ "sandbox": "main" }), json!({ "digest": digest() }), json!("main"), json!({ "sandbox": "main", "provider": provider, "digest": digest() }), json!({ "provider": "other", "digest": digest() })] {
-            assert!(serde_json::from_value::<Push>(json!({ "provider": provider, "source": source })).is_err(), "{source}");
+            assert!(serde_json::from_value::<Push>(json!({ "provider": provider, "source": source, "justification": "why" })).is_err(), "{source}");
         }
-        assert!(serde_json::from_value::<Push>(json!({ "source": { "sandbox": "main", "digest": digest() } })).is_err());
+        assert!(serde_json::from_value::<Push>(json!({ "source": { "sandbox": "main", "digest": digest() }, "justification": "why" })).is_err());
         assert_eq!(refused(&digest()), None);
         for wrong in ["", "sha256:abc", "5d1e"] {
             assert!(refused(wrong).is_some(), "{wrong}");
@@ -321,9 +331,9 @@ mod tests {
     #[test]
     fn every_other_end_is_said_in_words() {
         let platforms = ["linux/amd64".to_string()];
-        assert!(why(Some(Ok(Answer::InsufficientCapacity)), &platforms).contains("no room"));
-        assert!(why(Some(Ok(Answer::PlatformNotFound)), &platforms).contains("linux/amd64"));
-        assert!(why(Some(Err("the connection ended".to_string())), &platforms).contains("the connection ended"));
-        assert!(why(None, &platforms).contains("before saying how it ended"));
+        assert!(why("push it", Some(Ok(Answer::InsufficientCapacity)), &platforms).to_string().contains("no room"));
+        assert!(why("push it", Some(Ok(Answer::PlatformNotFound)), &platforms).to_string().contains("linux/amd64"));
+        assert!(why("push it", Some(Err("the connection ended".to_string())), &platforms).to_string().contains("the connection ended"));
+        assert!(why("push it", None, &platforms).to_string().contains("before saying how it ended"));
     }
 }

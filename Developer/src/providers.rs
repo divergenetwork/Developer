@@ -7,15 +7,17 @@
 
 use std::cmp::Ordering;
 
-use diverge_sdk::civilization::endpoints::providers::Status;
-use diverge_sdk::civilization::endpoints::providers::list::client::execute::execute;
-use diverge_sdk::civilization::endpoints::providers::list::client::request::{Filter, Frame as Request};
-use diverge_sdk::civilization::endpoints::providers::list::server::response::{Frame as Answer, Provider as Record};
-use futures_util::StreamExt as _;
+use diverge_sdk::civilization::endpoints::providers::list::client::request::Filter;
+use diverge_sdk::civilization::endpoints::providers::list::server::response::Provider as Record;
+use diverge_sdk::civilization::endpoints::providers::{self as civilization, Status};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use crate::civilization::gathered;
+use crate::fault::Fault;
+use crate::sandboxes::Owner;
 use crate::state::Shared;
+use crate::why::For;
 
 /// How many providers a list answers where `count` is absent.
 const COUNT: u64 = 50;
@@ -99,7 +101,7 @@ fn page<T>(sorted: Vec<T>, list: &List, identity: impl Fn(&T) -> (&str, &str)) -
 ///    another version than the civilization's is used for nothing.
 /// 3. It keeps a Store, which is what a push goes into.
 fn takes_a_push(record: &Record) -> bool {
-    record.enabled && matches!(&record.status, Status::Connected { info } if info.capabilities.images.store.is_some())
+    record.enabled && matches!(&record.status, Status::Connected { info } if info.capabilities.images.store)
 }
 
 /// One provider, as the list answers it: `provider`, its identity as
@@ -121,41 +123,23 @@ fn entry(record: &Record) -> Value {
     Value::Object(entry)
 }
 
-/// Every provider the civilization lets this tool see that an image can be
-/// pushed to: its list, read to its end, and let go. The civilization is
-/// asked for the enabled and connected ones, and each is held to
-/// [`takes_a_push`] here.
-async fn records(state: &Shared) -> Result<Vec<Record>, String> {
-    let request = &Request { filter: Filter { connected: Some(true), enabled: Some(true), ..Filter::default() }, ..Request::default() };
-    let (mut answers, cancel) = state.civilization.open(&state.client, "the providers", |handle| async move { execute(&handle, request).await }).await?;
-    let mut records: Vec<Record> = Vec::new();
-    let outcome = loop {
-        match answers.next().await {
-            Some(Ok(Answer::Added(record) | Answer::Changed(record))) => {
-                records.retain(|known| known.identity != record.identity);
-                records.push(record);
-            }
-            Some(Ok(Answer::Removed(record))) => records.retain(|known| known.identity != record.identity),
-            Some(Ok(Answer::Listed)) => break Ok(records.into_iter().filter(takes_a_push).collect()),
-            Some(Ok(Answer::Forbidden)) => break Err("the civilization does not let this tool list its providers".to_string()),
-            Some(Ok(Answer::Error(error))) => break Err(error.0.to_string()),
-            Some(Err(error)) => break Err(error.to_string()),
-            None => break Err("the civilization ended the list before it was whole".to_string()),
-        }
-    };
-    let _ = cancel.cancel().await;
-    outcome
+/// Every provider an image can be pushed to: the civilization is asked for
+/// the enabled and connected ones, and each is held to [`takes_a_push`]
+/// here.
+async fn records(state: &Shared, why: For<'_>) -> Result<Vec<Record>, Fault> {
+    let listed = gathered!(state, civilization::list, why, "list the providers an image can be pushed to", { filter: Filter { connected: Some(true), enabled: Some(true), ..Filter::default() } }, |one: &Record, other: &Record| one.identity == other.identity)?;
+    Ok(listed.into_iter().filter(takes_a_push).collect())
 }
 
 /// `list_providers`: a page of the providers an image can be pushed
 /// to, in the list's order, as `providers`; and `more_before` and
 /// `more_after`, whether there are such providers before the page and
 /// after it.
-pub async fn list(state: &Shared, parameters: List) -> Result<Value, String> {
+pub async fn list(state: &Shared, owner: &Owner, parameters: List) -> Result<Value, String> {
     if parameters.count == Some(0) {
         return Err("`count` is how many providers to answer at most, and is at least 1".to_string());
     }
-    let mut records = records(state).await?;
+    let mut records = records(state, For::agent(owner)).await?;
     records.sort_by(|a, b| order(&a.identity.issuer, &a.identity.subject, &b.identity.issuer, &b.identity.subject));
     let (page, more_before, more_after) = page(records, &parameters, |record| (&record.identity.issuer, &record.identity.subject));
     Ok(json!({ "providers": page.iter().map(entry).collect::<Vec<_>>(), "more_before": more_before, "more_after": more_after }))
@@ -212,7 +196,7 @@ mod tests {
     /// A provider's record: enabled or not, of `status`, with or
     /// without a Store.
     fn record(enabled: bool, status: &str, store: bool) -> Record {
-        let images = if store { json!({ "store": {}, "registries": ["docker.io"] }) } else { json!({ "registries": ["docker.io"] }) };
+        let images = if store { json!({ "store": true, "registries": ["docker.io"] }) } else { json!({ "store": false, "registries": ["docker.io"] }) };
         let status = match status {
             "disconnected" => json!({ "type": "disconnected", "reason": "refused" }),
             other => json!({ "type": other, "info": { "version": "1.0.3", "capabilities": { "containers": { "platforms": ["linux/amd64"] }, "images": images } } }),
