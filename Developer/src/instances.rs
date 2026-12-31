@@ -67,7 +67,7 @@ pub struct Create {
     pub justification: String,
 }
 
-/// One instance, as a caller names it: rule 2.
+/// One instance, as a caller names it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct At {

@@ -61,7 +61,7 @@ use crate::why::For;
 /// The record the civilization answers of one.
 pub type Listed = civilization::list::server::response::Listed;
 
-/// A tool, as a caller names it: rule 1.
+/// A tool, as a caller names it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct One {

@@ -57,7 +57,7 @@ use crate::{register, templates, tools};
 /// How many rows a query answers at most, where it says no other.
 const ROWS: u64 = 500;
 
-/// Which of a container's three databases: rule 2.
+/// Which of a container's three databases.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
@@ -83,7 +83,7 @@ impl Scope {
     }
 }
 
-/// A database, as a caller names it: rule 2.
+/// A database, as a caller names it.
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Named {
@@ -118,7 +118,7 @@ pub struct List {
     pub count: Option<u64>,
 }
 
-/// Where a query's result is put: rule 7.
+/// Where a query's result is put.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Carry {

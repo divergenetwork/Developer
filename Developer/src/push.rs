@@ -69,7 +69,7 @@ pub struct Push {
     pub justification: String,
 }
 
-/// Where an image is pushed from: rule 1.
+/// Where an image is pushed from.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Source {

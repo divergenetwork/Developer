@@ -193,8 +193,82 @@ async fn call(state: &Shared, name: &str, arguments: JsonObject, meta: &MetaObje
 
 /// A tool, its input schema the JSON Schema of its parameters.
 fn tool<P: JsonSchema>(name: &'static str, description: &'static str) -> Tool {
-    let schema = serde_json::to_value(schemars::schema_for!(P)).ok().and_then(|value| value.as_object().cloned()).unwrap_or_default();
+    let mut schema = serde_json::to_value(schemars::schema_for!(P)).ok().and_then(|value| value.as_object().cloned()).unwrap_or_default();
+    schema.remove("description");
+    let mut schema = Value::Object(schema);
+    trim(&mut schema);
+    // Definitions that only something trimmed named, until none is left.
+    while let Some(definitions) = schema.get("$defs").and_then(Value::as_object) {
+        let text = schema.to_string();
+        let unnamed: Vec<String> = definitions.keys().filter(|name| !text.contains(&format!("\"#/$defs/{name}\""))).cloned().collect();
+        if unnamed.is_empty() {
+            break;
+        }
+        for name in unnamed {
+            schema["$defs"].as_object_mut().map(|definitions| definitions.remove(&name));
+        }
+    }
+    let schema = schema.as_object().cloned().unwrap_or_default();
     Tool::new(name, description, Arc::new(schema))
+}
+
+/// Take from `schema`, all through it, what tells a caller nothing: every
+/// agent reads it at every start. It takes the same values after as before.
+fn trim(schema: &mut Value) {
+    let Value::Object(members) = schema else {
+        if let Value::Array(schemas) = schema {
+            schemas.iter_mut().for_each(trim);
+        }
+        return;
+    };
+    for said in ["$schema", "title", "format"] {
+        members.remove(said);
+    }
+    // One that is absent is null: `required` says which may be.
+    if members.get("default").is_some_and(Value::is_null) {
+        members.remove("default");
+    }
+    if let Some(Value::String(description)) = members.get_mut("description") {
+        *description = plain(description);
+    }
+    for (member, value) in members.iter_mut() {
+        match member.as_str() {
+            // Here the members are names, and not the schema's own words.
+            "properties" | "$defs" => {
+                if let Value::Object(named) = value {
+                    // A content block's, which MCP lets be left out.
+                    named.remove("_meta");
+                    named.remove("annotations");
+                    named.values_mut().for_each(trim);
+                }
+            }
+            "const" | "enum" | "default" | "examples" => {}
+            _ => trim(value),
+        }
+    }
+}
+
+/// A description on one line. The SDK's own types are described for whoever
+/// writes a program with it, with links into its source: of one of those,
+/// only what comes before its first aside or its second sentence.
+fn plain(description: &str) -> String {
+    let line = description.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !line.contains("[`") && !line.contains("](") {
+        return line;
+    }
+    let end = [". ", " \u{2014} ", ": see [", ", see ["].iter().filter_map(|end| line.find(end)).min().unwrap_or(line.len());
+    // A link is what it says: its brackets go, and where it leads.
+    let mut said = String::new();
+    let mut rest = line[..end].trim_end_matches('.');
+    while let Some((before, linked)) = rest.split_once('[') {
+        said.push_str(before);
+        let (text, after) = linked.split_once(']').unwrap_or((linked, ""));
+        said.push_str(text);
+        rest = after.strip_prefix('(').and_then(|after| after.split_once(')')).map_or(after, |(_, after)| after);
+    }
+    said.push_str(rest);
+    said.push('.');
+    said
 }
 
 /// The call's arguments, read as the tool's parameters.
@@ -236,7 +310,31 @@ mod tests {
         for tool in &tools {
             let description = tool.description.as_deref().unwrap_or_default();
             assert!(!description.is_empty() && !description.contains('\n') && !description.contains("  "), "{}: {description:?}", tool.name);
+            // A rule's number is for whoever reads the source.
+            let schema = Value::Object((*tool.input_schema).clone()).to_string();
+            assert!(!schema.contains(": rule ") && !schema.contains(": see [`") && !schema.contains("](crate::"), "{}: {schema}", tool.name);
         }
     }
 
+    #[test]
+    fn a_schema_loses_only_what_says_nothing() {
+        let mut schema = json!({ "$schema": "x", "title": "T", "type": "object", "properties": { "title": { "type": "string", "description": "A\ntitle." }, "count": { "type": ["integer", "null"], "format": "uint64", "default": null, "minimum": 0 }, "on": { "type": "boolean", "default": false }, "_meta": { "$ref": "#/$defs/M" } }, "$defs": { "M": { "type": "object" } }, "required": ["title"] });
+        trim(&mut schema);
+        assert_eq!(schema, json!({ "type": "object", "properties": { "title": { "type": "string", "description": "A title." }, "count": { "type": ["integer", "null"], "minimum": 0 }, "on": { "type": "boolean", "default": false } }, "$defs": { "M": { "type": "object" } }, "required": ["title"] }));
+        assert_eq!(plain("One door of a\ntool, at a [public](super) URL: see [`expose`](super).\n\n# Which\n\nMore."), "One door of a tool, at a public URL.");
+        assert_eq!(plain("The image \u{2014} what [`read`](crate::read) asks about."), "The image.");
+        assert_eq!(plain("As `[\"sh\", \"-c\"]`. Then more."), "As `[\"sh\", \"-c\"]`. Then more.");
+        // Every definition that is named is there, and none that is not.
+        for tool in all() {
+            let schema = Value::Object((*tool.input_schema).clone());
+            let text = schema.to_string();
+            for part in text.split("\"#/$defs/").skip(1) {
+                let name = part.split('"').next().unwrap_or_default();
+                assert!(schema["$defs"].get(name).is_some(), "{} names {name}", tool.name);
+            }
+            for name in schema.get("$defs").and_then(Value::as_object).into_iter().flat_map(|definitions| definitions.keys()) {
+                assert!(text.contains(&format!("\"#/$defs/{name}\"")), "{} does not name {name}", tool.name);
+            }
+        }
+    }
 }
