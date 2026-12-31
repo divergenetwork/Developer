@@ -60,6 +60,8 @@ Its digest is written in:
 
 - `DIGEST`, in `Developer/src/sandbox.rs`
 
+The page of `developer` also names the digest and version of `identity-diverge-network`, of another repository: write a newer one there, in `Developer/.diverge/DIVERGE.md`, when there is one.
+
 ## A newer buildah or proot
 
 The sandbox's image builds both from their own source, with the patches in `Developer-Sandbox/buildah/` and `Developer-Sandbox/proot/`. Each source is named by its commit, in `Developer-Sandbox/Containerfile`. To move to a newer one:

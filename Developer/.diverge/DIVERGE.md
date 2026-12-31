@@ -140,7 +140,10 @@ is withdrawn when you have signed in, or after about fifteen minutes.
 Make the tool template of Identity-Diverge-Network, as
 [its page](https://diverge.network/registry/diverge/identity-diverge-network)
 says, sign an account in there and give it a username. The username is
-the namespace the agent's repositories go under at the registry.
+the namespace the agent's repositories go under at the registry. Its
+image, version 1.0.8, is
+`sha256:a7469a240153dc8ac7006fe4caa0502507da3709b587e018b1aa8fabc278d78f`,
+at `registry.diverge.network` as `diverge/identity-diverge-network`.
 
 Then name that template in this tool's arguments:
 
